@@ -19,4 +19,4 @@ open -> accepted -> consumed
 - successor runtime 必须独立完成鉴权和 MCP/tool capability 装配。
 - `source_sequence` 和 `source_checkpoint` 用于检测源会话的版本边界。
 
-MCP 层通过 `session_handoff.create/list/get/accept` 暴露这些操作。
+MCP 层通过 `session_handoff.create/list/get/accept/consume` 暴露这些操作。

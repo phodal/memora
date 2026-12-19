@@ -71,6 +71,7 @@ MCP 工具为：
 - `session_handoff.list`
 - `session_handoff.get`
 - `session_handoff.accept`
+- `session_handoff.consume`
 
 handoff 状态为 `open -> accepted -> consumed`，也支持 `cancelled` 和 `expired`。创建支持幂等 key，接受时要求 successor runtime 已重新鉴权并独立装配能力。敏感字段、绝对路径和 NUL 字符会被拒绝。
 

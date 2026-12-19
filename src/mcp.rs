@@ -90,6 +90,13 @@ struct HandoffAccept {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct HandoffConsume {
+    id: i64,
+    successor_session_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct HandoffId {
     id: i64,
 }
@@ -361,6 +368,14 @@ impl Server {
             db.handoffs()?
                 .accept(p.id, &p.actor, &p.successor_session_id, now())
         })
+    }
+
+    #[tool(
+        name = "session_handoff.consume",
+        description = "Mark an accepted handoff consumed after the successor session has imported its context."
+    )]
+    fn handoff_consume(&self, Parameters(p): Parameters<HandoffConsume>) -> Reply {
+        self.call(|db| db.handoffs()?.consume(p.id, &p.successor_session_id))
     }
 }
 #[tool_handler(router = self.tool_router)]

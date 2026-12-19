@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, ensure};
 use memora_storage::{Connection, apply_sql, sensitive};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::path::Path;
+use std::path::{Component, Path};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,6 +107,25 @@ impl HandoffDraft {
             self.source_agent_id.chars().count() <= 256,
             "source agent is too long"
         );
+        for text in [&self.source_session_id, &self.source_agent_id] {
+            ensure!(!text.contains('\0'), "handoff identifier contains NUL");
+            ensure!(!sensitive(text), "possible secret in handoff identifier");
+        }
+        if let Some(checkpoint) = &self.source_checkpoint {
+            ensure!(
+                !checkpoint.trim().is_empty(),
+                "source checkpoint must not be empty"
+            );
+            ensure!(
+                checkpoint.chars().count() <= 512,
+                "source checkpoint is too long"
+            );
+            ensure!(!checkpoint.contains('\0'), "source checkpoint contains NUL");
+            ensure!(
+                !sensitive(checkpoint),
+                "possible secret in source checkpoint"
+            );
+        }
         ensure!(self.decisions.len() <= 64, "too many decisions");
         ensure!(self.pending_steps.len() <= 64, "too many pending steps");
         ensure!(self.blockers.len() <= 64, "too many blockers");
@@ -154,10 +173,21 @@ impl HandoffDraft {
                 !Path::new(path).is_absolute(),
                 "changed files must be project-relative"
             );
+            ensure!(
+                !Path::new(path).components().any(|component| {
+                    matches!(
+                        component,
+                        Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                    )
+                }),
+                "changed files must stay within the project"
+            );
         }
         if let Some(key) = &self.idempotency_key {
             ensure!(!key.trim().is_empty(), "idempotency key must not be empty");
             ensure!(key.chars().count() <= 256, "idempotency key is too long");
+            ensure!(!key.contains('\0'), "idempotency key contains NUL");
+            ensure!(!sensitive(key), "possible secret in idempotency key");
         }
         Ok(())
     }
@@ -301,10 +331,20 @@ impl<'a> HandoffStore<'a> {
             !successor_session_id.trim().is_empty(),
             "successor session is required"
         );
+        ensure!(!actor.contains('\0'), "accepting actor contains NUL");
+        ensure!(
+            !successor_session_id.contains('\0'),
+            "successor session contains NUL"
+        );
+        ensure!(!sensitive(actor), "possible secret in accepting actor");
+        ensure!(
+            !sensitive(successor_session_id),
+            "possible secret in successor session"
+        );
         let current = self.get(id)?.context("handoff not found")?;
         match current.status {
             HandoffStatus::Open => {
-                self.db.execute(
+                let changed = self.db.execute(
                     "UPDATE session_handoff
                      SET status='accepted',accepted_at=?1,accepted_by=?2,successor_session_id=?3
                      WHERE project=?4 AND id=?5 AND status='open'",
@@ -316,7 +356,19 @@ impl<'a> HandoffStore<'a> {
                         id
                     ],
                 )?;
-                self.get(id)?.context("accepted handoff disappeared")
+                if changed == 0 {
+                    let observed = self.get(id)?.context("accepted handoff disappeared")?;
+                    if observed.status == HandoffStatus::Accepted
+                        && observed.successor_session_id.as_deref()
+                            == Some(successor_session_id.trim())
+                    {
+                        Ok(observed)
+                    } else {
+                        anyhow::bail!("handoff already accepted by another successor")
+                    }
+                } else {
+                    self.get(id)?.context("accepted handoff disappeared")
+                }
             }
             HandoffStatus::Accepted
                 if current.successor_session_id.as_deref() == Some(successor_session_id.trim()) =>
@@ -336,6 +388,14 @@ impl<'a> HandoffStore<'a> {
         ensure!(
             !successor_session_id.trim().is_empty(),
             "successor session is required"
+        );
+        ensure!(
+            !successor_session_id.contains('\0'),
+            "successor session contains NUL"
+        );
+        ensure!(
+            !sensitive(successor_session_id),
+            "possible secret in successor session"
         );
         let current = self.get(id)?.context("handoff not found")?;
         ensure!(
@@ -451,6 +511,25 @@ mod tests {
         let mut secret = draft();
         secret.summary = "Authorization: Bearer abc".into();
         assert!(store.create(secret, 1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_scalar_secrets_and_parent_paths() -> Result<()> {
+        let db = open_in_memory()?;
+        let store = HandoffStore::new(&db, "/tmp/project")?;
+
+        let mut scalar_secret = draft();
+        scalar_secret.source_session_id = "Authorization: Bearer secret".into();
+        assert!(store.create(scalar_secret, 100).is_err());
+
+        let mut checkpoint_secret = draft();
+        checkpoint_secret.source_checkpoint = Some("api_key=secret".into());
+        assert!(store.create(checkpoint_secret, 100).is_err());
+
+        let mut escaping_path = draft();
+        escaping_path.changed_files = vec!["src/../secrets.txt".into()];
+        assert!(store.create(escaping_path, 100).is_err());
         Ok(())
     }
 }

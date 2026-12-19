@@ -39,8 +39,10 @@ def run(binary, root, server=None):
             result = send("tools/call", {"name": "code.search", "arguments": {"query": "project_marker"}}, 3)
             hits = json.loads(result["content"][0]["text"])
             assert hits["hits"][0]["path"] == "lib.rs" and "history" not in hits
-        assert names == {"memory." + s for s in
-                         ("list", "search", "recall", "explain", "store", "update", "supersede")}
+        assert names == ({"memory." + s for s in
+                          ("list", "search", "recall", "explain", "store", "update", "supersede")}
+                         | {"session_handoff." + s for s in
+                            ("create", "list", "get", "accept", "consume")})
         seq = 2
 
         def call(name, expect_error=False, **args):
@@ -51,13 +53,21 @@ def run(binary, root, server=None):
             if not expect_error:
                 return json.loads(result["content"][0]["text"])
 
-        return proc, call
+        def raw(name, arguments, expect_error=False):
+            nonlocal seq
+            seq += 1
+            result = send("tools/call", {"name": name, "arguments": arguments}, seq)
+            assert bool(result.get("isError")) == expect_error, result
+            if not expect_error:
+                return json.loads(result["content"][0]["text"])
 
-    enabled, _ = client("project", code=True)
+        return proc, call, raw
+
+    enabled, _, _ = client("project", code=True)
     enabled.stdin.close()
     assert enabled.wait(timeout=5) == 0
-    writer, write = client("writer")
-    reader, read = client("reader")
+    writer, write, write_raw = client("writer")
+    reader, read, _ = client("reader")
     try:
         first = write("store", kind="decision", topic="cache", content="Cache uses oak")
         assert read("list") == []
@@ -87,6 +97,35 @@ def run(binary, root, server=None):
         read("recall", True, include_pending=True, **hints)
         cli("review", rule, "revoke")
         assert read("recall", **hints)["selected"] == []
+
+        handoff = write_raw("session_handoff.create", {
+            "source_session_id": "source-session",
+            "source_agent_id": "writer",
+            "allowed_agent_ids": ["reader"],
+            "required_capabilities": ["memory"],
+            "objective": "Continue the cache task",
+            "summary": "The source session completed the first pass",
+            "decisions": ["Keep the existing cache key"],
+            "pending_steps": ["Run the integration test"],
+            "blockers": [],
+            "changed_files": ["src/cache.rs"],
+            "artifact_refs": ["report://cache"],
+            "source_sequence": 3,
+            "source_checkpoint": "checkpoint-1",
+            "idempotency_key": "check-mcp-handoff",
+        })
+        assert handoff["status"] == "open"
+        accepted = write_raw("session_handoff.accept", {
+            "id": handoff["id"],
+            "actor": "reader",
+            "successor_session_id": "successor-session",
+        })
+        assert accepted["status"] == "accepted"
+        consumed = write_raw("session_handoff.consume", {
+            "id": handoff["id"],
+            "successor_session_id": "successor-session",
+        })
+        assert consumed["status"] == "consumed"
     finally:
         for proc in (writer, reader):
             proc.stdin.close()
