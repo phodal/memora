@@ -85,6 +85,61 @@ impl VectorCache {
         timer.lap("matrix.merge", scores.len());
         Some(matrix.briefs)
     }
+
+    /// Score every resident row for action/anchor evidence. Unlike the primary
+    /// scan, this keeps the full set and does not apply the 0.3 cutoff.
+    pub(super) fn score_goals(
+        &self,
+        index: &CodeIndex<'_>,
+        action: Option<&Unit>,
+        anchor: Option<&Unit>,
+        scores: &mut Scores,
+    ) -> Option<()> {
+        if action.is_none() && anchor.is_none() {
+            return Some(());
+        }
+        if std::env::var_os("MEMORA_INDEX_MATRIX").as_deref() == Some(std::ffi::OsStr::new("0")) {
+            return None;
+        }
+        let Ok(mut guard) = self.0.lock() else {
+            return None;
+        };
+        let mut timer = IndexTimer::start();
+        match Snapshot::sync(index, &mut guard) {
+            Ok(Some(_)) => {}
+            Ok(None) => return None,
+            Err(_) => {
+                *guard = None;
+                return None;
+            }
+        }
+        let matrix = guard.as_ref()?;
+        let action_dots = action.map(|query| multiply(&matrix.vectors, query.values()));
+        let anchor_dots = anchor.map(|query| multiply(&matrix.vectors, query.values()));
+        timer.lap(
+            "matrix.goals",
+            action_dots.as_ref().map_or(0, Vec::len) + anchor_dots.as_ref().map_or(0, Vec::len),
+        );
+        for (i, &(symbol, chunk)) in matrix.rows.iter().enumerate() {
+            if index.refine && chunk.is_some() {
+                continue;
+            }
+            let candidate = scores.entry(symbol).or_default();
+            if let Some(dots) = &action_dots {
+                let score = dots[i].clamp(-1., 1.);
+                if score.is_finite() {
+                    candidate.action = Some(candidate.action.unwrap_or(-1.).max(score));
+                }
+            }
+            if let Some(dots) = &anchor_dots {
+                let score = dots[i].clamp(-1., 1.);
+                if score.is_finite() {
+                    candidate.anchor = Some(candidate.anchor.unwrap_or(-1.).max(score));
+                }
+            }
+        }
+        Some(())
+    }
 }
 
 // Keep the best passage per definition before selecting semantic candidates.
@@ -308,5 +363,111 @@ mod tests {
         rows[2][1] = 1.;
         assert!(multiply(&[], &q).is_empty());
         assert_eq!(multiply(&rows, &q), [0.25, -0.75, 0.]);
+    }
+
+    #[test]
+    fn goal_scores_match_the_sqlite_vector_scan() -> Result<()> {
+        use crate::TrackedTree;
+        use std::{fs, process::Command};
+
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        fs::write(
+            root.join("save.rs"),
+            "fn save_invoice() { persist(); }\nfn persist() {}\n",
+        )?;
+        fs::write(root.join("load.rs"), "fn load_invoice() { fetch(); }\n")?;
+        git(&["add", "."]);
+        let db = rusqlite::Connection::open(root.join("index.sqlite"))?;
+        let index = CodeIndex::new(&db, root.to_str().unwrap());
+        index.refresh()?;
+        let tree = TrackedTree::read(root.to_str().unwrap())?;
+        index.bind_worktree(&tree, &[7; 32], || Ok(()))?;
+        let mut queue = index.automatic_queue(&[], &[])?;
+        let mut serial = 0usize;
+        while let Some(batch) = queue.take(false, 32, 3000)? {
+            let vectors = batch
+                .texts()
+                .iter()
+                .map(|_| {
+                    serial += 1;
+                    let mut values = vec![0.01; DIM];
+                    values[serial % DIM] = 1.0;
+                    Unit::new(values)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            queue.commit(batch, vectors)?;
+        }
+        let cache = VectorCache::default();
+        let index = index.with_cache(&cache);
+        let mut action_values = vec![0.02; DIM];
+        action_values[3] = 1.0;
+        let action = Unit::new(action_values)?;
+        let mut anchor_values = vec![0.03; DIM];
+        anchor_values[5] = 1.0;
+        let anchor = Unit::new(anchor_values)?;
+        let mut matrix_scores = Scores::new();
+        cache
+            .score_goals(&index, Some(&action), Some(&anchor), &mut matrix_scores)
+            .expect("resident matrix");
+        let mut sql_scores = Scores::new();
+        let mut stmt = db.prepare(
+            "SELECT r.symbol,v.vector FROM code_ref r
+             JOIN code_vector v ON v.id=r.input
+             WHERE r.scope=(SELECT id FROM code_scope WHERE project=?1)
+               AND r.symbol IS NOT NULL AND v.vector IS NOT NULL
+             UNION ALL
+             SELECT c.symbol,v.vector FROM code_ref r
+             CROSS JOIN code_vector v ON v.id=r.input CROSS JOIN code_chunk c ON c.id=r.chunk
+             WHERE r.scope=(SELECT id FROM code_scope WHERE project=?1)
+               AND r.chunk IS NOT NULL AND v.vector IS NOT NULL",
+        )?;
+        let mut rows = stmt.query([root.to_str().unwrap()])?;
+        while let Some(row) = rows.next()? {
+            let blob = row.get_ref(1)?.as_blob()?;
+            let candidate = sql_scores.entry(row.get(0)?).or_default();
+            if let Some(score) = action.similarity(blob) {
+                candidate.action = Some(candidate.action.unwrap_or(-1.).max(score));
+            }
+            if let Some(score) = anchor.similarity(blob) {
+                candidate.anchor = Some(candidate.anchor.unwrap_or(-1.).max(score));
+            }
+        }
+        assert!(!sql_scores.is_empty());
+        assert_eq!(matrix_scores.len(), sql_scores.len());
+        for (id, expected) in &sql_scores {
+            let got = &matrix_scores[id];
+            assert!((got.action.unwrap() - expected.action.unwrap()).abs() < 1e-5);
+            assert!((got.anchor.unwrap() - expected.anchor.unwrap()).abs() < 1e-5);
+        }
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS local_models(id INTEGER PRIMARY KEY, settings TEXT NOT NULL)",
+        )?;
+        let encoder = |_: u16, text: &str| {
+            let mut values = vec![0.02; DIM];
+            values[text.len() % DIM] = 1.0;
+            Unit::new(values)
+        };
+        let index = index.with_query_encoder(&encoder);
+        let task = "保存逻辑在哪里实现数据库写入";
+        let goal =
+            super::super::first::Goal::parse(task, super::super::expand::Intent::detect(task));
+        assert!(goal.action.is_some());
+        assert!(goal.anchor.is_none());
+        let results = index.search(task, 8, true, &[])?;
+        assert!(results.semantic);
+        assert!(!results.offline);
+        Ok(())
     }
 }

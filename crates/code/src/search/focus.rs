@@ -3,7 +3,6 @@
 //! the heading and late diagnostics independently without extra model calls.
 use super::{CodeIndex, Scores, query, terms};
 use anyhow::Result;
-use rusqlite::params;
 use std::collections::BTreeSet;
 
 pub(super) struct Focus<'a> {
@@ -91,9 +90,7 @@ impl<'a> Focus<'a> {
     }
 
     pub(super) fn retrieve(&self, index: &CodeIndex<'_>, scores: &mut Scores) -> Result<()> {
-        let mut stmt = index
-            .db
-            .prepare_cached(index.definition_sql(index.document_lookup()?))?;
+        let lookup = index.document_lookup()?;
         let support = if self.clues.trim().is_empty() {
             self.detail.as_str()
         } else {
@@ -104,11 +101,8 @@ impl<'a> Focus<'a> {
             if q.is_empty() {
                 continue;
             }
-            for (i, id) in stmt
-                .query_map(params![index.project, q], |r| r.get::<_, i64>(0))?
-                .enumerate()
-            {
-                scores.entry(id?).or_default().focus += weight * (10. / (10 + i) as f32);
+            for (i, id) in index.definition_ids(lookup, &q)?.into_iter().enumerate() {
+                scores.entry(id).or_default().focus += weight * (10. / (10 + i) as f32);
             }
         }
         Ok(())

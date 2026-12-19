@@ -349,8 +349,13 @@ impl CodeIndex<'_> {
             unit
         };
         let mut briefs = 0;
-        if automatic && let Some(n) = self.cache.and_then(|cache| cache.scan(self, &q, scores)) {
-            briefs = n;
+        let matrix_used = automatic
+            && self
+                .cache
+                .and_then(|cache| cache.scan(self, &q, scores))
+                .inspect(|&n| briefs = n)
+                .is_some();
+        if matrix_used {
             // Explicit full vectors without a content fingerprint stay local
             // to the project and are never put in the shared matrix.
             stmt = self.db.prepare(manual)?;
@@ -385,9 +390,17 @@ impl CodeIndex<'_> {
                     .collect::<Result<Vec<_>>>()?,
                 None => embedding::encode(&embedding::client(5), port, &texts)?,
             };
-            // Action and anchor similarities stay on the full vector set, including
-            // rows served from the resident matrix for the primary query.
-            let mut extra_stmt = self.db.prepare(&sql)?;
+            // Action and anchor similarities stay on the full vector set. When the
+            // resident matrix already holds that set, score it in memory and only
+            // stream the project-local manual vectors that the matrix excludes.
+            let action = has_action.then(|| &extras[0]);
+            let anchor = has_anchor.then(|| &extras[usize::from(has_action)]);
+            let matrix_scored = matrix_used
+                && self
+                    .cache
+                    .is_some_and(|cache| cache.score_goals(self, action, anchor, scores).is_some());
+            let extra_sql = if matrix_scored { manual } else { sql.as_str() };
+            let mut extra_stmt = self.db.prepare(extra_sql)?;
             let mut extra_rows = extra_stmt.query(args)?;
             while let Some(r) = extra_rows.next()? {
                 let blob = r.get_ref(1)?.as_blob()?;
@@ -669,12 +682,8 @@ impl CodeIndex<'_> {
             timer.record("search.lookup", lookup.label(), 1, 0);
             if !q.is_empty() {
                 // Full definitions and individual passages have separate rankings.
-                let mut symbols = self.db.prepare_cached(self.definition_sql(lookup))?;
-                for (i, id) in symbols
-                    .query_map(params![self.project, q], |r| r.get::<_, i64>(0))?
-                    .enumerate()
-                {
-                    scores.entry(id?).or_default().lexical = Some(i + 1);
+                for (i, id) in self.definition_ids(lookup, &q)?.into_iter().enumerate() {
+                    scores.entry(id).or_default().lexical = Some(i + 1);
                 }
             }
             timer.lap("search.definitions", scores.len());

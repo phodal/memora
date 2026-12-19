@@ -509,8 +509,12 @@ impl<'a> CodeIndex<'a> {
             && report.updated > 32
             && previous.len() > 32
             && previous.values().filter(|digest| digest.is_empty()).count() > previous.len() / 2;
+        // A first build writes every posting in parser order and leaves the
+        // same fragmented segments as a bulk reparse. Compact those two tables
+        // once, still skipping ordinary saves and shared databases.
+        let first_build = checks.is_none() && previous.is_empty() && report.updated > 32;
         if optimize
-            || (bulk_reparse
+            || ((bulk_reparse || first_build)
                 && !tx
                     .prepare("SELECT 1 FROM code_file WHERE project<>? LIMIT 1")?
                     .exists([self.project])?)

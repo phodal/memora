@@ -193,26 +193,18 @@ impl CodeIndex<'_> {
         } else {
             BTreeSet::new()
         };
-        let sql = self.passage_sql(self.document_lookup()?);
-        let light;
-        let sql = if literals.is_empty() && context.is_empty() {
-            light = sql.replacen("c.id,c.body FROM", "c.id,NULL FROM", 1);
-            light.as_str()
-        } else {
-            sql
-        };
-        let mut stmt = self.db.prepare_cached(sql)?;
+        let lookup = self.document_lookup()?;
+        let with_body = !literals.is_empty() || !context.is_empty();
         for q in [query, anchor.as_str()] {
             if q.is_empty() {
                 continue;
             }
             let mut rank = 0;
-            let mut rows = stmt.query(params![self.project, q])?;
-            while let Some(r) = rows.next()? {
-                let id = r.get(0)?;
+            for row in self.passage_rows(lookup, q, with_body)? {
+                let id = row.symbol;
                 let c = scores.entry(id).or_default();
                 if !literals.is_empty() && c.literal < 2 {
-                    let body = r.get_ref(2)?.as_str()?;
+                    let body = row.body.as_deref().unwrap_or("");
                     let matched = literals
                         .iter()
                         .filter(|s| matches_clue(body, s))
@@ -220,13 +212,13 @@ impl CodeIndex<'_> {
                         .count();
                     if matched > c.literal {
                         c.literal = matched;
-                        c.lexical_chunk = Some(r.get(1)?);
+                        c.lexical_chunk = Some(row.chunk);
                     }
                 }
                 // The same byte limit may occur across unrelated languages.
                 // Prefer a passage containing multiple distinct query terms too.
                 if q == anchor && !context.is_empty() && c.literal < 2 {
-                    let text = terms(r.get_ref(2)?.as_str()?);
+                    let text = terms(row.body.as_deref().unwrap_or(""));
                     let words = text
                         .split_whitespace()
                         .map(|w| w.trim_end_matches('s'))
@@ -239,7 +231,7 @@ impl CodeIndex<'_> {
                         == 2
                     {
                         c.literal = 2;
-                        c.lexical_chunk = Some(r.get(1)?);
+                        c.lexical_chunk = Some(row.chunk);
                     }
                 }
                 // One vote per definition, including definitions outside the
@@ -253,7 +245,7 @@ impl CodeIndex<'_> {
                     rank += 1;
                     *route = Some(rank);
                     if c.literal == 0 {
-                        c.lexical_chunk = Some(r.get(1)?);
+                        c.lexical_chunk = Some(row.chunk);
                     }
                 }
             }

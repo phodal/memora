@@ -126,6 +126,7 @@ fn compact_fts_after_parser_upgrade_and_on_explicit_request() -> Result<()> {
             .collect())
     };
     index.refresh()?;
+    assert_eq!(segments()?, (1, 1));
     for i in 0..3 {
         fs::write(
             root.join(format!("task{i}.rs")),
