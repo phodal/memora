@@ -211,6 +211,29 @@ impl MemoraService {
             .consume(current.id, successor_session_id, now)
     }
 
+    pub fn handoff_complete(
+        &self,
+        key: &str,
+        actor: &str,
+        outcome: serde_json::Value,
+        now: i64,
+    ) -> Result<Handoff> {
+        let current = self.handoff_get(key, now)?;
+        self.handoff_store()?
+            .complete(current.id, actor, outcome, now)
+    }
+
+    pub fn handoff_reject(
+        &self,
+        key: &str,
+        actor: &str,
+        reason: &str,
+        now: i64,
+    ) -> Result<Handoff> {
+        let current = self.handoff_get(key, now)?;
+        self.handoff_store()?.reject(current.id, actor, reason, now)
+    }
+
     pub fn handoff_cancel(&self, key: &str, now: i64) -> Result<Handoff> {
         let current = self.handoff_get(key, now)?;
         self.handoff_store()?.cancel(current.id, now)
@@ -283,8 +306,13 @@ impl MemoraService {
                 warnings
             },
         };
+        let persisted = self.handoff_store()?.save_context_pack(
+            handoff.id,
+            &serde_json::to_value(&context_pack)?,
+            now,
+        )?;
         Ok(ResumePack {
-            handoff,
+            handoff: persisted,
             workspace,
             memory_context,
             context_pack,

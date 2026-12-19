@@ -124,6 +124,7 @@ fn cloud_clone_pushes_and_local_clone_resumes() -> Result<()> {
         resume.workspace.status,
         memora_runtime::handoff::FreshnessStatus::Aligned
     );
+    assert!(resume.handoff.context_pack.is_some());
 
     assert!(
         local_service
@@ -158,6 +159,16 @@ fn cloud_clone_pushes_and_local_clone_resumes() -> Result<()> {
     let consumed =
         local_service.handoff_consume(&pulled.handoff.portable_id, "local-session", 260)?;
     assert_eq!(consumed.status, HandoffStatus::Consumed);
+    let completed = local_service.handoff_complete(
+        &pulled.handoff.portable_id,
+        "local",
+        serde_json::json!({"tests":"passed"}),
+        270,
+    )?;
+    assert_eq!(
+        completed.outcome_status,
+        Some(memora_handoff::HandoffOutcomeStatus::Completed)
+    );
     Ok(())
 }
 

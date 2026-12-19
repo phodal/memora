@@ -16,6 +16,30 @@ pub enum HandoffStatus {
     Expired,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HandoffOutcomeStatus {
+    Completed,
+    Rejected,
+}
+
+impl HandoffOutcomeStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "completed" => Ok(Self::Completed),
+            "rejected" => Ok(Self::Rejected),
+            _ => anyhow::bail!("unknown handoff outcome: {value}"),
+        }
+    }
+}
+
 impl HandoffStatus {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -159,6 +183,13 @@ pub struct Handoff {
     pub accepted_by: Option<String>,
     pub successor_session_id: Option<String>,
     pub idempotency_key: Option<String>,
+    pub context_pack: Option<serde_json::Value>,
+    pub context_pack_digest: Option<String>,
+    pub context_pack_created_at: Option<i64>,
+    pub outcome_status: Option<HandoffOutcomeStatus>,
+    pub outcome: Option<serde_json::Value>,
+    pub outcome_at: Option<i64>,
+    pub outcome_by: Option<String>,
 }
 
 impl Handoff {

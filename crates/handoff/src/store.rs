@@ -1,18 +1,21 @@
 use crate::model::{
-    Handoff, HandoffDraft, HandoffPayload, HandoffStatus, content_hash, new_portable_id,
+    Handoff, HandoffDraft, HandoffOutcomeStatus, HandoffPayload, HandoffStatus, content_hash,
+    new_portable_id,
 };
 use crate::validate;
 use anyhow::{Context as _, Result, ensure};
-use memora_storage::{Connection, apply_sql};
+use memora_storage::{Connection, add_column_if_missing, apply_sql};
 use rusqlite::{OptionalExtension, params};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 const SELECT: &str =
     "SELECT id,project,portable_id,source_session_id,source_agent_id,source_runtime,
         target_constraints,objective,summary,decisions,pending_steps,blockers,changed_files,
         artifact_refs,source_sequence,source_checkpoint,git_branch,base_commit,head_commit,
         content_hash,created_at,expires_at,status,accepted_at,accepted_by,successor_session_id,
-        idempotency_key
+        idempotency_key,context_pack_json,context_pack_digest,context_pack_created_at,
+        outcome_status,outcome_json,outcome_at,outcome_by
      FROM session_handoff";
 
 pub struct HandoffStore<'a> {
@@ -22,7 +25,15 @@ pub struct HandoffStore<'a> {
 
 impl<'a> HandoffStore<'a> {
     pub fn ensure_schema(db: &Connection) -> Result<()> {
-        apply_sql(db, include_str!("schema.sql"))
+        apply_sql(db, include_str!("schema.sql"))?;
+        add_column_if_missing(db, "session_handoff", "context_pack_json", "TEXT")?;
+        add_column_if_missing(db, "session_handoff", "context_pack_digest", "TEXT")?;
+        add_column_if_missing(db, "session_handoff", "context_pack_created_at", "INTEGER")?;
+        add_column_if_missing(db, "session_handoff", "outcome_status", "TEXT")?;
+        add_column_if_missing(db, "session_handoff", "outcome_json", "TEXT")?;
+        add_column_if_missing(db, "session_handoff", "outcome_at", "INTEGER")?;
+        add_column_if_missing(db, "session_handoff", "outcome_by", "TEXT")?;
+        Ok(())
     }
 
     pub fn new(db: &'a Connection, project: &'a str) -> Result<Self> {
@@ -250,6 +261,96 @@ impl<'a> HandoffStore<'a> {
         Ok(record)
     }
 
+    pub fn save_context_pack(&self, id: i64, context_pack: &Value, now: i64) -> Result<Handoff> {
+        let handoff = self.get(id, now)?.context("handoff not found")?;
+        let serialized = serde_json::to_vec(context_pack)?;
+        validate_json_blob(&serialized, "context pack", 128_000)?;
+        let digest = format!("blake3:{}", blake3::hash(&serialized).to_hex());
+        self.db.execute(
+            "UPDATE session_handoff
+             SET context_pack_json=?1,context_pack_digest=?2,context_pack_created_at=?3
+             WHERE project=?4 AND id=?5",
+            params![
+                String::from_utf8(serialized)?,
+                digest,
+                now,
+                self.project,
+                handoff.id
+            ],
+        )?;
+        self.get(handoff.id, now)?
+            .context("saved context pack disappeared")
+    }
+
+    pub fn complete(&self, id: i64, actor: &str, outcome: Value, now: i64) -> Result<Handoff> {
+        validate::text(actor, "completing actor", 256, true)?;
+        let current = self.get(id, now)?.context("handoff not found")?;
+        let serialized = serde_json::to_vec(&outcome)?;
+        validate_json_blob(&serialized, "handoff outcome", 64_000)?;
+        if current.outcome_status == Some(HandoffOutcomeStatus::Completed) {
+            ensure!(
+                current.outcome.as_ref() == Some(&outcome),
+                "handoff already completed with different result"
+            );
+            return Ok(current);
+        }
+        ensure!(
+            current.outcome_status.is_none()
+                && matches!(
+                    current.status,
+                    HandoffStatus::Accepted | HandoffStatus::Consumed
+                ),
+            "handoff must be accepted or consumed before completion"
+        );
+        self.db.execute(
+            "UPDATE session_handoff
+             SET outcome_status='completed',outcome_json=?1,outcome_at=?2,outcome_by=?3
+             WHERE project=?4 AND id=?5 AND outcome_status IS NULL",
+            params![
+                String::from_utf8(serialized)?,
+                now,
+                actor.trim(),
+                self.project,
+                id
+            ],
+        )?;
+        self.get(id, now)?.context("completed handoff disappeared")
+    }
+
+    pub fn reject(&self, id: i64, actor: &str, reason: &str, now: i64) -> Result<Handoff> {
+        validate::text(actor, "rejecting actor", 256, true)?;
+        validate::text(reason, "rejection reason", 8_000, true)?;
+        let current = self.get(id, now)?.context("handoff not found")?;
+        if current.outcome_status == Some(HandoffOutcomeStatus::Rejected) {
+            return Ok(current);
+        }
+        ensure!(
+            current.outcome_status.is_none(),
+            "handoff already has an outcome"
+        );
+        ensure!(
+            matches!(
+                current.status,
+                HandoffStatus::Open | HandoffStatus::Accepted
+            ),
+            "handoff cannot be rejected in its current state"
+        );
+        let outcome = serde_json::json!({"reason": reason.trim()});
+        self.db.execute(
+            "UPDATE session_handoff
+             SET outcome_status='rejected',outcome_json=?1,outcome_at=?2,outcome_by=?3
+             WHERE project=?4 AND id=?5 AND outcome_status IS NULL",
+            params![
+                serde_json::to_string(&outcome)?,
+                now,
+                actor.trim(),
+                self.project,
+                id
+            ],
+        )?;
+        self.get(id, now)?.context("rejected handoff disappeared")
+    }
+
     pub fn cancel(&self, id: i64, now: i64) -> Result<Handoff> {
         let current = self.get(id, now)?.context("handoff not found")?;
         match current.status {
@@ -466,6 +567,13 @@ fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<Handoff> {
         accepted_by: row.get(24)?,
         successor_session_id: row.get(25)?,
         idempotency_key: row.get(26)?,
+        context_pack: optional_json(row, 27)?,
+        context_pack_digest: row.get(28)?,
+        context_pack_created_at: row.get(29)?,
+        outcome_status: optional_outcome(row, 30)?,
+        outcome: optional_json(row, 31)?,
+        outcome_at: row.get(32)?,
+        outcome_by: row.get(33)?,
     })
 }
 
@@ -492,4 +600,43 @@ fn json<T: DeserializeOwned>(row: &rusqlite::Row<'_>, index: usize) -> rusqlite:
             Box::new(error),
         )
     })
+}
+
+fn optional_json(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<Value>> {
+    let value: Option<String> = row.get(index)?;
+    value
+        .map(|value| {
+            serde_json::from_str(&value).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    index,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })
+        })
+        .transpose()
+}
+
+fn optional_outcome(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<HandoffOutcomeStatus>> {
+    let value: Option<String> = row.get(index)?;
+    value
+        .map(|value| {
+            HandoffOutcomeStatus::parse(&value).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    index,
+                    rusqlite::types::Type::Text,
+                    error.into(),
+                )
+            })
+        })
+        .transpose()
+}
+
+fn validate_json_blob(bytes: &[u8], label: &str, max_bytes: usize) -> Result<()> {
+    ensure!(bytes.len() <= max_bytes, "{label} is too large");
+    let text = std::str::from_utf8(bytes).context("JSON blob is not UTF-8")?;
+    validate::text(text, label, max_bytes, true)
 }

@@ -363,6 +363,20 @@ enum HandoffCmd {
         #[arg(long)]
         session: String,
     },
+    Complete {
+        id: String,
+        #[arg(long, default_value = "local")]
+        actor: String,
+        #[arg(long, default_value = "{}")]
+        result: String,
+    },
+    Reject {
+        id: String,
+        #[arg(long, default_value = "local")]
+        actor: String,
+        #[arg(long)]
+        reason: String,
+    },
     /// Cancel an open or accepted handoff.
     Cancel { id: String },
     /// Assemble a local resume context pack without changing status.
@@ -742,6 +756,14 @@ fn main() -> Result<()> {
             } => output(service.handoff_accept(&id, &actor, &session, &capabilities, t)?),
             HandoffCmd::Consume { id, session } => {
                 output(service.handoff_consume(&id, &session, t)?)
+            }
+            HandoffCmd::Complete { id, actor, result } => {
+                let result =
+                    serde_json::from_str(&result).context("--result must be valid JSON")?;
+                output(service.handoff_complete(&id, &actor, result, t)?)
+            }
+            HandoffCmd::Reject { id, actor, reason } => {
+                output(service.handoff_reject(&id, &actor, &reason, t)?)
             }
             HandoffCmd::Cancel { id } => output(service.handoff_cancel(&id, t)?),
             HandoffCmd::Resume { id } => output(service.handoff_resume(&id, t)?),

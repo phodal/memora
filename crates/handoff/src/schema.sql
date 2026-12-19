@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS session_handoff(
     accepted_by TEXT,
     successor_session_id TEXT,
     idempotency_key TEXT,
+    context_pack_json TEXT,
+    context_pack_digest TEXT,
+    context_pack_created_at INTEGER,
+    outcome_status TEXT,
+    outcome_json TEXT,
+    outcome_at INTEGER,
+    outcome_by TEXT,
     UNIQUE(project, portable_id),
     UNIQUE(project, idempotency_key)
 );

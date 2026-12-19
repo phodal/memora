@@ -56,7 +56,7 @@ def run(binary, root, server=None):
                 assert kind in capabilities["relation_types"], capabilities
         handoff_tools = {"session_handoff." + s for s in
                          ("create", "list", "get", "accept", "consume", "cancel",
-                          "export", "import", "pull", "resume")}
+                          "complete", "reject", "export", "import", "pull", "resume")}
         memory_tools = {"memory." + s for s in
                         ("list", "search", "recall", "explain", "store", "update", "supersede")}
         assert names == memory_tools | handoff_tools
@@ -78,13 +78,13 @@ def run(binary, root, server=None):
             if not expect_error:
                 return json.loads(result["content"][0]["text"])
 
-        return proc, call, handoff
+        return proc, call, handoff, send
 
-    enabled, _, _ = client("project", code=True)
+    enabled, _, _, _ = client("project", code=True)
     enabled.stdin.close()
     assert enabled.wait(timeout=5) == 0
-    writer, write, write_handoff = client("writer")
-    reader, read, read_handoff = client("reader")
+    writer, write, write_handoff, _ = client("writer")
+    reader, read, read_handoff, read_send = client("reader")
     try:
         first = write("store", kind="decision", topic="cache", content="Cache uses oak")
         assert read("list") == []
@@ -131,6 +131,22 @@ def run(binary, root, server=None):
         assert listed[0]["id"] == created["id"]
         fetched = read_handoff("get", id=str(created["id"]))
         assert fetched["objective"] == "Resume the review inbox"
+        templates = read_send("resources/templates/list", {}, 100)
+        template_uris = {item["uriTemplate"] for item in templates["resourceTemplates"]}
+        assert "handoff://{id}" in template_uris
+        resumed = read_handoff("resume", id=str(created["id"]))
+        resource = read_send(
+            "resources/read",
+            {"uri": f"handoff://{created['portable_id']}"},
+            101,
+        )
+        assert "Resume the review inbox" in resource["contents"][0]["text"]
+        summary_resource = read_send(
+            "resources/read",
+            {"uri": f"session://{created['portable_id']}/summary"},
+            102,
+        )
+        assert json.loads(summary_resource["contents"][0]["text"])["handoff_id"] == created["portable_id"]
         write_handoff("create", True, source_session_id="cloud-session", source_agent_id="cursor",
                       objective="Resume the review inbox", summary="Authorization: Bearer abc",
                       source_sequence=3)

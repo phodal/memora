@@ -21,8 +21,8 @@ pub use git::{
     push_object, push_ref, read_ref, write_ref, write_ref_object,
 };
 pub use model::{
-    ENVELOPE_SCHEMA, GIT_REF_PREFIX, Handoff, HandoffDraft, HandoffEnvelope, HandoffPayload,
-    HandoffStatus, TargetConstraints, content_hash,
+    ENVELOPE_SCHEMA, GIT_REF_PREFIX, Handoff, HandoffDraft, HandoffEnvelope, HandoffOutcomeStatus,
+    HandoffPayload, HandoffStatus, TargetConstraints, content_hash,
 };
 pub use store::HandoffStore;
 
@@ -220,6 +220,74 @@ mod tests {
         let open = store.create(expiring, 120)?;
         let expired = store.get(open.id, 150)?.unwrap();
         assert_eq!(expired.status, HandoffStatus::Expired);
+        Ok(())
+    }
+
+    #[test]
+    fn context_pack_and_outcome_are_persistent_and_idempotent() -> Result<()> {
+        let db = open_in_memory()?;
+        let store = HandoffStore::new(&db, "/tmp/project")?;
+        let created = store.create(draft(), 100)?;
+        let saved = store.save_context_pack(
+            created.id,
+            &serde_json::json!({"objective":"Finish the rate limiter"}),
+            110,
+        )?;
+        assert!(saved.context_pack.is_some());
+        assert!(
+            saved
+                .context_pack_digest
+                .as_deref()
+                .is_some_and(|v| v.starts_with("blake3:"))
+        );
+        let accepted = store.accept(created.id, "claude", "successor-1", &["code".into()], 120)?;
+        let consumed = store.consume(accepted.id, "successor-1", 130)?;
+        let completed = store.complete(
+            consumed.id,
+            "claude",
+            serde_json::json!({"tests":"passed"}),
+            140,
+        )?;
+        assert_eq!(
+            completed.outcome_status,
+            Some(HandoffOutcomeStatus::Completed)
+        );
+        assert_eq!(
+            store.complete(
+                completed.id,
+                "claude",
+                serde_json::json!({"tests":"passed"}),
+                150
+            )?,
+            completed
+        );
+        assert!(
+            store
+                .complete(
+                    completed.id,
+                    "claude",
+                    serde_json::json!({"tests":"failed"}),
+                    160
+                )
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejection_is_recorded_and_idempotent() -> Result<()> {
+        let db = open_in_memory()?;
+        let store = HandoffStore::new(&db, "/tmp/project")?;
+        let created = store.create(draft(), 100)?;
+        let rejected = store.reject(created.id, "claude", "capability unavailable", 110)?;
+        assert_eq!(
+            rejected.outcome_status,
+            Some(HandoffOutcomeStatus::Rejected)
+        );
+        assert_eq!(
+            store.reject(created.id, "claude", "different", 120)?,
+            rejected
+        );
         Ok(())
     }
 
