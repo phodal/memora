@@ -30,6 +30,7 @@ memora-context = { path = "../context" }
 memora-memory = { path = "../memory" }
 memora-model = { path = "../model" }
 memora-storage = { path = "../storage" }
+memora-handoff = { path = "../handoff" }
 rusqlite = { version = "0.41", features = ["bundled"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }

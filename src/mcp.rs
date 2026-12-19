@@ -1,5 +1,6 @@
 use crate::{Center, Kind, MemoraService, Proposal, State};
 use anyhow::{Result, ensure};
+use memora_handoff::{HandoffDraft, HandoffStatus, TargetConstraints};
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -44,6 +45,53 @@ struct Id {
 struct Update {
     id: i64,
     content: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HandoffCreate {
+    source_session_id: String,
+    source_agent_id: String,
+    #[serde(default)]
+    allowed_agent_ids: Vec<String>,
+    #[serde(default)]
+    required_capabilities: Vec<String>,
+    objective: String,
+    summary: String,
+    #[serde(default)]
+    decisions: Vec<String>,
+    #[serde(default)]
+    pending_steps: Vec<String>,
+    #[serde(default)]
+    blockers: Vec<String>,
+    #[serde(default)]
+    changed_files: Vec<String>,
+    #[serde(default)]
+    artifact_refs: Vec<String>,
+    source_sequence: i64,
+    source_checkpoint: Option<String>,
+    idempotency_key: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HandoffList {
+    status: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HandoffAccept {
+    id: i64,
+    actor: String,
+    successor_session_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HandoffId {
+    id: i64,
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -237,6 +285,81 @@ impl Server {
         self.call(|db| {
             ensure!(p.replaces.is_some(), "missing replaces");
             db.propose(&self.actor, p.into(), now())
+        })
+    }
+
+    #[tool(
+        name = "session_handoff.create",
+        description = "Create a structured handoff for another agent. Store intent, decisions, pending work and safe references only. Do not include credentials, environment variables or raw transcripts."
+    )]
+    fn handoff_create(&self, Parameters(p): Parameters<HandoffCreate>) -> Reply {
+        self.call(|db| {
+            db.handoffs()?.create(
+                HandoffDraft {
+                    source_session_id: p.source_session_id,
+                    source_agent_id: p.source_agent_id,
+                    target: TargetConstraints {
+                        allowed_agent_ids: p.allowed_agent_ids,
+                        required_capabilities: p.required_capabilities,
+                    },
+                    objective: p.objective,
+                    summary: p.summary,
+                    decisions: p.decisions,
+                    pending_steps: p.pending_steps,
+                    blockers: p.blockers,
+                    changed_files: p.changed_files,
+                    artifact_refs: p.artifact_refs,
+                    source_sequence: p.source_sequence,
+                    source_checkpoint: p.source_checkpoint,
+                    idempotency_key: p.idempotency_key,
+                },
+                now(),
+            )
+        })
+    }
+
+    #[tool(
+        name = "session_handoff.list",
+        description = "List project-scoped structured session handoffs."
+    )]
+    fn handoff_list(&self, Parameters(p): Parameters<HandoffList>) -> Reply {
+        self.call(|db| {
+            let status = p
+                .status
+                .as_deref()
+                .map(|value| match value {
+                    "open" => Ok(HandoffStatus::Open),
+                    "accepted" => Ok(HandoffStatus::Accepted),
+                    "consumed" => Ok(HandoffStatus::Consumed),
+                    "cancelled" => Ok(HandoffStatus::Cancelled),
+                    "expired" => Ok(HandoffStatus::Expired),
+                    _ => Err(anyhow::anyhow!("unknown handoff status")),
+                })
+                .transpose()?;
+            db.handoffs()?.list(status, p.limit.unwrap_or(20).min(100))
+        })
+    }
+
+    #[tool(
+        name = "session_handoff.get",
+        description = "Read one structured session handoff by ID."
+    )]
+    fn handoff_get(&self, Parameters(p): Parameters<HandoffId>) -> Reply {
+        self.call(|db| {
+            db.handoffs()?
+                .get(p.id)?
+                .ok_or_else(|| anyhow::anyhow!("handoff not found"))
+        })
+    }
+
+    #[tool(
+        name = "session_handoff.accept",
+        description = "Accept a handoff after the successor runtime has independently authenticated and assembled its capabilities."
+    )]
+    fn handoff_accept(&self, Parameters(p): Parameters<HandoffAccept>) -> Reply {
+        self.call(|db| {
+            db.handoffs()?
+                .accept(p.id, &p.actor, &p.successor_session_id, now())
         })
     }
 }

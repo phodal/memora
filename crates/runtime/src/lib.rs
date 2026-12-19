@@ -41,6 +41,7 @@ mod navigation_tests;
 
 use anyhow::Result;
 use memora_context::{Context, ContextEngine, ContextRequest};
+use memora_handoff::HandoffStore;
 use memora_memory::MemoryStore;
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
@@ -100,9 +101,15 @@ impl MemoraService {
     pub fn recall(&self, request: &ContextRequest, now: i64) -> Result<Context> {
         self.context(request, now)
     }
+
+    /// Access project-scoped structured session handoffs.
+    pub fn handoffs(&self) -> Result<HandoffStore<'_>> {
+        HandoffStore::new(self.store.connection(), self.store.project())
+    }
 }
 
 /// Re-export the L0 crates so hosts can depend on runtime alone later.
+pub use memora_handoff as handoff;
 pub use memora_model as model;
 pub use memora_storage as storage;
 

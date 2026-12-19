@@ -7,6 +7,7 @@ members = [
     "crates/storage",
     "crates/model",
     "crates/runtime",
+    "crates/handoff",
 ]
 exclude = ["desktop", "liquid-glass"]
 resolver = "3"
@@ -42,6 +43,7 @@ memora-decision = { path = "crates/decision", optional=true }
 memora-memory = { path = "crates/memory" }
 memora-context = { path = "crates/context" }
 memora-storage = { path = "crates/storage" }
+memora-handoff = { path = "crates/handoff" }
 memora-model = { path = "crates/model", optional = true }
 # Keep workbench, ACP, and local-model orchestration off unless `web` enables them.
 memora-runtime = { path = "crates/runtime", default-features = false }
