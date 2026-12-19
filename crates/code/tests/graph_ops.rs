@@ -461,3 +461,78 @@ fn graph_surface_covers_languages_relations_and_exports() -> Result<()> {
     assert!(!query.hits.is_empty());
     Ok(())
 }
+
+#[test]
+fn ambiguous_type_names_clear_stale_edges() -> Result<()> {
+    let (tmp, db) = project(&[("a.rs", "pub struct Item;\npub fn make() -> Item { Item }\n")])?;
+    let root = tmp.path().canonicalize()?;
+    let index = CodeIndex::new(&db, root.to_str().unwrap());
+    index.refresh()?;
+    let before = index.graph_neighbors("Item", Some("a.rs"), "USES_TYPE", "in", 1)?;
+    assert!(!before.neighbors.is_empty(), "{before:?}");
+    fs::write(root.join("b.rs"), "pub struct Item;\n")?;
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "second Item"]);
+    index.refresh()?;
+    let after = index.graph_neighbors("Item", Some("a.rs"), "USES_TYPE", "in", 1)?;
+    assert!(
+        after.neighbors.is_empty(),
+        "ambiguous Item kept a stale edge: {after:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn type_neighbors_follow_requested_depth() -> Result<()> {
+    let (tmp, db) = project(&[(
+        "lib.rs",
+        "pub struct Leaf;\npub struct Mid { leaf: Leaf }\npub struct Top { mid: Mid }\n",
+    )])?;
+    let root = tmp.path().canonicalize()?;
+    let index = CodeIndex::new(&db, root.to_str().unwrap());
+    let depth1 = index.graph_neighbors("Top", Some("lib.rs"), "USES_TYPE", "out", 1)?;
+    let depth2 = index.graph_neighbors("Top", Some("lib.rs"), "USES_TYPE", "out", 2)?;
+    assert!(
+        depth1.neighbors.iter().any(|n| n.symbol.name == "Mid"),
+        "{depth1:?}"
+    );
+    assert!(
+        depth2.neighbors.iter().any(|n| n.symbol.name == "Leaf"),
+        "{depth2:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn edge_export_uses_stable_endpoint_ids() -> Result<()> {
+    let (tmp, db) = project(&[(
+        "lib.rs",
+        "pub struct Item;\npub fn make() -> Item { Item }\n",
+    )])?;
+    let root = tmp.path().canonicalize()?;
+    let index = CodeIndex::new(&db, root.to_str().unwrap());
+    let edges = index.edges_ndjson(Some("USES_TYPE"))?;
+    assert!(edges.contains("\"from_id\""), "{edges}");
+    assert!(edges.contains("compound-v1:"), "{edges}");
+    Ok(())
+}
+
+#[test]
+fn unresolved_calls_do_not_cross_unrelated_languages() -> Result<()> {
+    let (tmp, db) = project(&[
+        ("app.js", "function run() { greet(); }\n"),
+        ("main.go", "package main\nfunc greet() {}\n"),
+    ])?;
+    let root = tmp.path().canonicalize()?;
+    let index = CodeIndex::new(&db, root.to_str().unwrap());
+    index.refresh()?;
+    let neighbors = index.graph_neighbors("greet", Some("main.go"), "CALLS", "in", 1)?;
+    assert!(
+        neighbors
+            .neighbors
+            .iter()
+            .all(|n| n.symbol.path != "app.js"),
+        "JavaScript call resolved to Go: {neighbors:?}"
+    );
+    Ok(())
+}

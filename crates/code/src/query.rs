@@ -407,45 +407,53 @@ impl CodeIndex<'_> {
              JOIN code_file f ON f.id=s.file
              WHERE tf.project=? AND tf.path=? AND t.qualified=? AND e.kind=?"
         };
-        let mut stmt = self.db.prepare(sql)?;
-        let mut rows = stmt.query(params![
-            self.project,
-            symbol.path,
-            symbol.qualified,
-            relation
-        ])?;
         let mut out = Vec::new();
-        while let Some(row) = rows.next()? {
-            let path: String = row.get(0)?;
-            let qualified: String = row.get(2)?;
-            let kind: String = row.get(3)?;
-            let stored: String = row.get(9)?;
-            out.push(Neighbor {
-                symbol: SymbolCard {
-                    id: if stored.is_empty() {
-                        identity::stable_id(&path, &kind, &qualified)
-                    } else {
-                        stored
-                    },
-                    path,
-                    name: row.get(1)?,
-                    qualified,
-                    kind,
-                    start: row.get::<_, i64>(4)? as usize,
-                    end: row.get::<_, i64>(5)? as usize,
-                    snippet: row.get(6)?,
-                    is_test: row.get::<_, i64>(7)? != 0,
-                    signature: row.get(8)?,
-                },
-                direction: direction.into(),
-                relation: relation.into(),
-                line: row.get::<_, i64>(10)? as usize,
-                resolution: Some("name".into()),
-                confidence: Some(0.7),
-                provenance: Provenance::Inferred,
-            });
+        let mut frontier = vec![(symbol.path.clone(), symbol.qualified.clone())];
+        let mut seen = std::collections::BTreeSet::new();
+        seen.insert((symbol.path.clone(), symbol.qualified.clone()));
+        for _ in 0..depth.clamp(1, 4) {
+            let mut next = Vec::new();
+            for (current_path, current) in &frontier {
+                let mut stmt = self.db.prepare(sql)?;
+                let mut rows =
+                    stmt.query(params![self.project, current_path, current, relation])?;
+                while let Some(row) = rows.next()? {
+                    let path: String = row.get(0)?;
+                    let qualified: String = row.get(2)?;
+                    if !seen.insert((path.clone(), qualified.clone())) {
+                        continue;
+                    }
+                    let kind: String = row.get(3)?;
+                    let stored: String = row.get(9)?;
+                    next.push((path.clone(), qualified.clone()));
+                    out.push(Neighbor {
+                        symbol: SymbolCard {
+                            id: if stored.is_empty() {
+                                identity::stable_id(&path, &kind, &qualified)
+                            } else {
+                                stored
+                            },
+                            path,
+                            name: row.get(1)?,
+                            qualified,
+                            kind,
+                            start: row.get::<_, i64>(4)? as usize,
+                            end: row.get::<_, i64>(5)? as usize,
+                            snippet: row.get(6)?,
+                            is_test: row.get::<_, i64>(7)? != 0,
+                            signature: row.get(8)?,
+                        },
+                        direction: direction.into(),
+                        relation: relation.into(),
+                        line: row.get::<_, i64>(10)? as usize,
+                        resolution: Some("name".into()),
+                        confidence: Some(0.7),
+                        provenance: Provenance::Inferred,
+                    });
+                }
+            }
+            frontier = next;
         }
-        let _ = depth;
         Ok(out)
     }
 }

@@ -139,7 +139,8 @@ impl CodeIndex<'_> {
             lines.push(line.to_string());
         }
         let mut edges = self.db.prepare(
-            "SELECT f.path,s.qualified,s.kind,e.kind,e.name,e.line,tf.path,t.qualified,t.kind
+            "SELECT f.path,s.qualified,s.kind,COALESCE(s.stable_id,''),e.kind,e.name,e.line,
+                    tf.path,t.qualified,t.kind,COALESCE(t.stable_id,'')
              FROM code_edge e
              JOIN code_symbol s ON s.id=e.src
              JOIN code_file f ON f.id=s.file
@@ -149,18 +150,42 @@ impl CodeIndex<'_> {
         )?;
         let mut rows = edges.query([self.project])?;
         while let Some(row) = rows.next()? {
-            let kind: String = row.get(3)?;
+            let kind: String = row.get(4)?;
             if relation.as_ref().is_some_and(|want| want != &kind) {
                 continue;
             }
+            let from_path: String = row.get(0)?;
+            let from_qualified: String = row.get(1)?;
+            let from_kind: String = row.get(2)?;
+            let from_stored: String = row.get(3)?;
+            let from_id = if from_stored.is_empty() {
+                crate::identity::stable_id(&from_path, &from_kind, &from_qualified)
+            } else {
+                from_stored
+            };
+            let to_id = match (
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+                row.get::<_, Option<String>>(9)?,
+                row.get::<_, Option<String>>(10)?,
+            ) {
+                (Some(path), Some(qualified), Some(symbol_kind), Some(stored)) => {
+                    if stored.is_empty() {
+                        crate::identity::stable_id(&path, &symbol_kind, &qualified)
+                    } else {
+                        stored
+                    }
+                }
+                _ => format!("unresolved:{}", row.get::<_, String>(5)?),
+            };
             lines.push(
                 serde_json::json!({
                     "record_type": "relation",
                     "type": kind,
-                    "from": row.get::<_, String>(1)?,
-                    "to": row.get::<_, Option<String>>(7)?,
-                    "name": row.get::<_, String>(4)?,
-                    "line": row.get::<_, i64>(5)?,
+                    "from_id": from_id,
+                    "to_id": to_id,
+                    "name": row.get::<_, String>(5)?,
+                    "line": row.get::<_, i64>(6)?,
                 })
                 .to_string(),
             );

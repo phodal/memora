@@ -364,6 +364,11 @@ impl<'a> CodeIndex<'a> {
                 paths.collect(&manifest, &src);
             }
             tx.execute(
+                "UPDATE code_edge SET target=NULL
+                 WHERE src IN (SELECT s.id FROM code_symbol s JOIN code_file f ON f.id=s.file WHERE f.project=?1)",
+                [self.project],
+            )?;
+            tx.execute(
                 "UPDATE code_edge SET target=(
                     SELECT s.id FROM code_symbol s
                     JOIN code_file f ON f.id=s.file
