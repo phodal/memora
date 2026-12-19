@@ -24,6 +24,7 @@ mod resolve;
 mod resources;
 mod revcache;
 mod revision;
+mod revision_cache;
 mod search;
 mod tree;
 mod trigram;

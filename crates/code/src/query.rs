@@ -6,6 +6,7 @@ use crate::{
     profile::IndexProfile,
     provenance::{self, Provenance},
     revision::{RevSymbol, RevisionGraph},
+    revision_cache,
 };
 use anyhow::{Result, ensure};
 use rusqlite::params;
@@ -622,8 +623,30 @@ impl CodeIndex<'_> {
         revision: &str,
         profile: IndexProfile,
     ) -> Result<String> {
-        let snapshot = self.snapshot_revision_ndjson_full(revision)?;
-        apply_profile(&snapshot, profile)
+        let repo = GitRepo::open(self.project)?;
+        let revision = repo.resolve(revision)?;
+        let paths = repo.source_files(&revision)?;
+        let history = repo
+            .history(&revision, 256)?
+            .into_iter()
+            .map(|commit| commit.id)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let key = revision_cache::Key::new(
+            &repo,
+            &revision,
+            "snapshot",
+            profile.as_str(),
+            &paths,
+            b"snapshot-policy-v1",
+            history.as_bytes(),
+        )?;
+        if let Some(snapshot) = revision_cache::load_snapshot(self.db, &key)? {
+            return Ok(snapshot);
+        }
+        let snapshot = apply_profile(&self.snapshot_revision_ndjson_full(&revision)?, profile)?;
+        revision_cache::store_snapshot(self.db, &key, &snapshot)?;
+        Ok(snapshot)
     }
 
     fn snapshot_revision_ndjson_full(&self, revision: &str) -> Result<String> {
@@ -645,6 +668,7 @@ impl CodeIndex<'_> {
             "project": self.project,
             "view": "committed_tree",
             "revision": graph.rev,
+            "tree": graph.tree,
             "schema_features": [
                 "relation_provenance",
                 "relation_resolution",

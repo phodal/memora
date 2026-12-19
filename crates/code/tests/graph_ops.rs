@@ -175,6 +175,73 @@ fn committed_snapshot_uses_revision_graph_and_ignores_worktree_edits() -> Result
 }
 
 #[test]
+fn committed_revision_cache_reuses_exact_tree_and_separates_profiles() -> Result<()> {
+    let (tmp, db) = project(&[("lib.rs", "fn committed() {}\n")])?;
+    let root = tmp.path().canonicalize()?;
+    let index = CodeIndex::new(&db, root.to_str().unwrap());
+
+    let first = index.def_revision("HEAD", "committed", None)?;
+    assert_eq!(first.definitions.len(), 1);
+    let graph_entries: i64 = db.query_row(
+        "SELECT count(*) FROM code_revision_cache WHERE family='graph'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(graph_entries, 1);
+
+    fs::write(root.join("lib.rs"), "fn working_tree_only() {}\n")?;
+    let second = index.def_revision("HEAD", "committed", None)?;
+    assert_eq!(second.definitions.len(), 1);
+    assert!(second.definitions[0].name == "committed");
+    let cached_again: i64 = db.query_row(
+        "SELECT count(*) FROM code_revision_cache WHERE family='graph'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(cached_again, 1);
+
+    let full = index.snapshot_revision_ndjson_profile("HEAD", memora_code::IndexProfile::Full)?;
+    let fast = index.snapshot_revision_ndjson_profile("HEAD", memora_code::IndexProfile::Fast)?;
+    let syntax =
+        index.snapshot_revision_ndjson_profile("HEAD", memora_code::IndexProfile::SyntaxOnly)?;
+    let header: serde_json::Value = serde_json::from_str(full.lines().next().unwrap())?;
+    assert_eq!(header["view"], "committed_tree");
+    assert!(header["tree"].as_str().is_some_and(|tree| !tree.is_empty()));
+    assert!(fast.contains("\"profile\":\"fast\"") || fast.contains("\"profile\": \"fast\""));
+    assert!(
+        syntax.contains("\"profile\":\"syntax-only\"")
+            || syntax.contains("\"profile\": \"syntax-only\"")
+    );
+    let snapshot_entries: i64 = db.query_row(
+        "SELECT count(*) FROM code_revision_cache WHERE family='snapshot'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(snapshot_entries, 3);
+    Ok(())
+}
+
+#[test]
+fn committed_revision_cache_isolated_by_repository_identity() -> Result<()> {
+    let (first_tmp, _) = project(&[("lib.rs", "fn same_name() {}\n")])?;
+    let (second_tmp, _) = project(&[("lib.rs", "fn same_name() {}\n")])?;
+    let first_root = first_tmp.path().canonicalize()?;
+    let second_root = second_tmp.path().canonicalize()?;
+    let db = Connection::open_in_memory()?;
+
+    CodeIndex::new(&db, first_root.to_str().unwrap()).def_revision("HEAD", "same_name", None)?;
+    CodeIndex::new(&db, second_root.to_str().unwrap()).def_revision("HEAD", "same_name", None)?;
+
+    let entries: i64 = db.query_row(
+        "SELECT count(*) FROM code_revision_cache WHERE family='graph'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(entries, 2);
+    Ok(())
+}
+
+#[test]
 fn committed_interactive_queries_use_the_revision_graph() -> Result<()> {
     let (tmp, db) = project(&[("lib.rs", "fn callee() {}\nfn caller() { callee(); }\n")])?;
     let root = tmp.path().canonicalize()?;

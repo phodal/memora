@@ -155,6 +155,27 @@ CREATE TABLE IF NOT EXISTS code_rev_parse(
  PRIMARY KEY(parser_version, lang, blob_sha256));
 CREATE INDEX IF NOT EXISTS code_rev_parse_used ON code_rev_parse(used_at);
 
+-- Committed-tree graph and snapshot derivatives. The cache key includes the
+-- repository identity, commit, tree, file policy, parser, profile and local
+-- history inputs, so entries can be reused safely across linked worktrees.
+CREATE TABLE IF NOT EXISTS code_revision_cache(
+ cache_key BLOB PRIMARY KEY,
+ family TEXT NOT NULL,
+ cache_version TEXT NOT NULL,
+ repository BLOB NOT NULL,
+ revision TEXT NOT NULL,
+ tree TEXT NOT NULL,
+ profile TEXT NOT NULL,
+ files_digest TEXT NOT NULL,
+ policy_digest TEXT NOT NULL,
+ history_digest TEXT NOT NULL,
+ payload BLOB NOT NULL,
+ created_at INTEGER NOT NULL,
+ accessed_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS code_revision_cache_accessed
+ ON code_revision_cache(accessed_at);
+
 -- Positional three-character postings. Contentless storage avoids duplicating
 -- text and allows an exact substring check against the original row.
 CREATE VIRTUAL TABLE IF NOT EXISTS code_names3 USING fts5(

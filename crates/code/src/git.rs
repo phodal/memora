@@ -120,6 +120,29 @@ impl GitRepo {
         &self.root
     }
 
+    /// Stable identity for a linked-worktree repository. The common Git
+    /// directory separates repositories without tying cache entries to one
+    /// checkout path.
+    pub(crate) fn repository_key(&self) -> Result<[u8; 32]> {
+        let common = text(&self.root, &["rev-parse", "--git-common-dir"])?;
+        let common = self.root.join(common).canonicalize()?;
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(common.as_os_str().as_encoded_bytes());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = common.metadata()?;
+            hasher.update(&metadata.dev().to_le_bytes());
+            hasher.update(&metadata.ino().to_le_bytes());
+        }
+        Ok(*hasher.finalize().as_bytes())
+    }
+
+    pub(crate) fn tree(&self, rev: &str) -> Result<String> {
+        let rev = self.resolve(rev)?;
+        text(&self.root, &["rev-parse", &format!("{rev}^{{tree}}")])
+    }
+
     pub fn resolve(&self, rev: &str) -> Result<String> {
         let rev = safe_ref(rev)?;
         text(

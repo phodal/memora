@@ -9,10 +9,11 @@ use crate::{
     relations,
     resolve::PathDeps,
     revcache::{self, CachedParse},
+    revision_cache,
 };
 use anyhow::Result;
 use rusqlite::{Connection, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     path::{Path, PathBuf},
@@ -115,7 +116,7 @@ fn cache_key(path: &str, src: &str) -> (String, String) {
     (cache_grammar(path), revcache::digest(src))
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RevSymbol {
     pub id: String,
     pub path: String,
@@ -130,7 +131,7 @@ pub struct RevSymbol {
     pub language: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RevRelation {
     pub from_id: String,
     pub to_id: String,
@@ -148,6 +149,7 @@ pub struct RevRelation {
 #[derive(Clone, Debug, Default)]
 pub struct RevisionGraph {
     pub rev: String,
+    pub tree: String,
     pub files: BTreeMap<String, String>,
     pub symbols: Vec<RevSymbol>,
     pub relations: Vec<RevRelation>,
@@ -162,8 +164,22 @@ impl RevisionGraph {
     }
 
     pub fn load_cached(repo: &GitRepo, rev: &str, db: Option<&Connection>) -> Result<Self> {
-        let mut graph = Self::load_unresolved_cached(repo, rev, db, None)?;
+        let revision = repo.resolve(rev)?;
+        let paths = repo.source_files(&revision)?;
+        let key = db
+            .map(|_| revision_cache::Key::new(repo, &revision, "graph", "full", &paths, b"", b""))
+            .transpose()?;
+        if let (Some(db), Some(key)) = (db, key.as_ref())
+            && let Some(graph) = revision_cache::load_graph(db, key)?
+        {
+            return Ok(graph);
+        }
+        let mut graph = Self::load_unresolved_cached(repo, &revision, db, Some(&paths))?;
         graph.resolve_links()?;
+        graph.tree = repo.tree(&revision)?;
+        if let (Some(db), Some(key)) = (db, key.as_ref()) {
+            revision_cache::store_graph(db, key, &graph)?;
+        }
         Ok(graph)
     }
 
@@ -180,6 +196,7 @@ impl RevisionGraph {
         let rev = repo.resolve(rev)?;
         let mut graph = Self {
             rev: rev.clone(),
+            tree: repo.tree(&rev)?,
             manifests: repo.manifests(&rev)?,
             ..Self::default()
         };
@@ -214,6 +231,7 @@ impl RevisionGraph {
         let rev = repo.resolve(rev)?;
         let mut graph = Self {
             rev: rev.clone(),
+            tree: repo.tree(&rev)?,
             manifests: repo.manifests(&rev)?,
             ..Self::default()
         };
