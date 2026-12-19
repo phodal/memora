@@ -456,6 +456,7 @@ struct Server {
     service: Mutex<MemoraService>,
     code: Option<crate::code::VectorCache>,
     actor: String,
+    session_id: Option<String>,
     tool_router: ToolRouter<Self>,
 }
 type Reply = Result<String, String>;
@@ -902,6 +903,15 @@ impl Server {
     )]
     fn work_prepare(&self, Parameters(p): Parameters<WorkPrepare>) -> Reply {
         let code_enabled = self.code.is_some();
+        let source_session = p.source_session.map(session_input).or_else(|| {
+            self.session_id
+                .as_ref()
+                .map(|native_session_id| SessionRefInput {
+                    provider: Some(self.actor.clone()),
+                    native_session_id: Some(native_session_id.clone()),
+                    ..Default::default()
+                })
+        });
         self.call(|db| {
             db.work_handoff_prepare(
                 &self.actor,
@@ -918,7 +928,7 @@ impl Server {
                         agent: target.agent,
                         role: target.role,
                     }),
-                    source_session: p.source_session.map(session_input),
+                    source_session,
                     progress: ProgressInput {
                         completed: p.progress.completed,
                         in_progress: p.progress.in_progress,
@@ -966,7 +976,15 @@ impl Server {
         description = "Accept a prepared handoff as the current MCP actor and take a lease."
     )]
     fn work_accept(&self, Parameters(p): Parameters<WorkAccept>) -> Reply {
-        let session = p.target_session.map(session_input);
+        let session = p.target_session.map(session_input).or_else(|| {
+            self.session_id
+                .as_ref()
+                .map(|native_session_id| SessionRefInput {
+                    provider: Some(self.actor.clone()),
+                    native_session_id: Some(native_session_id.clone()),
+                    ..Default::default()
+                })
+        });
         self.call(|db| {
             db.work_handoff_accept(
                 &self.actor,
@@ -1135,16 +1153,43 @@ pub fn serve(center: Center, actor: String) -> Result<()> {
 /// Compatibility entry used by the CLI. Internally serves [`MemoraService`].
 #[tokio::main]
 pub async fn serve_with_code(center: Center, actor: String, enable_code: bool) -> Result<()> {
-    serve_async(center.into_service(), actor, enable_code).await
+    serve_async(center.into_service(), actor, enable_code, None).await
+}
+
+/// Serve MCP over stdio with a provider-native session identity.
+#[tokio::main]
+pub async fn serve_with_code_and_session(
+    center: Center,
+    actor: String,
+    enable_code: bool,
+    session_id: Option<String>,
+) -> Result<()> {
+    serve_async(center.into_service(), actor, enable_code, session_id).await
 }
 
 /// Serve MCP over stdio from a runtime [`MemoraService`].
 #[tokio::main]
 pub async fn serve_service(service: MemoraService, actor: String, enable_code: bool) -> Result<()> {
-    serve_async(service, actor, enable_code).await
+    serve_async(service, actor, enable_code, None).await
 }
 
-async fn serve_async(service: MemoraService, actor: String, enable_code: bool) -> Result<()> {
+/// Serve an existing service with a provider-native session identity.
+#[tokio::main]
+pub async fn serve_service_with_session(
+    service: MemoraService,
+    actor: String,
+    enable_code: bool,
+    session_id: Option<String>,
+) -> Result<()> {
+    serve_async(service, actor, enable_code, session_id).await
+}
+
+async fn serve_async(
+    service: MemoraService,
+    actor: String,
+    enable_code: bool,
+    session_id: Option<String>,
+) -> Result<()> {
     let mut tool_router = Server::tool_router();
     if !enable_code {
         for name in [
@@ -1168,6 +1213,7 @@ async fn serve_async(service: MemoraService, actor: String, enable_code: bool) -
         service: Mutex::new(service),
         code: enable_code.then(Default::default),
         actor,
+        session_id,
         tool_router,
     };
     server

@@ -46,4 +46,6 @@ MCP：`session_handoff.create|list|get|accept|consume|cancel|export|import|pull|
 
 WorkItem MCP：`handoff.prepare|get|accept|context|complete|list|reject|cancel|refresh|renew|recover`
 
+MCP 可用 `memora mcp --agent codex --session <native-session-id>` 注入当前运行时的原生 Session ID。省略 `source_session` 或 `target_session` 时，WorkItem handoff 会自动绑定该 SessionRef。CLI 的 `handoff context` 支持 `--cursor` 和 `--max-bytes` 继续读取分页 Context Pack。
+
 `session_handoff.resume` 和 `session_handoff.accept` 返回的 `context_pack` 是当前本地恢复快照，并会写入不可变 `handoff_context_pack`。它不包含凭据、原始 transcript 或运行时 token。WorkItem 交接通过 `handoff.context` 按 section 和 cursor 读取已持久化快照。

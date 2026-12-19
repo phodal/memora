@@ -121,8 +121,6 @@ impl MemoraService {
                 }
                 Err(_) => warnings.push("domain_provider_unavailable".into()),
             }
-        } else {
-            warnings.push("domain_provider_unavailable".into());
         }
 
         if request.context_request.include_sessions {

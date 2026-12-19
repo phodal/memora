@@ -153,7 +153,7 @@ The server does not scan or approve records. It exposes these tools.
 | `knowledge.query`, `knowledge.inspect`, `knowledge.expand` | Search and inspect eligible Domain IR nodes and typed paths |
 | `knowledge.recall` | Assemble a task Context Pack with coverage gaps and grounding |
 | `session_handoff.*` | Create, transfer, accept and resume structured session handoffs |
-| `handoff.*` | Prepare, accept, read and complete WorkItem handoffs with immutable Context Packs |
+| `handoff.*` | Prepare, accept, read and complete WorkItem handoffs with immutable Context Packs. `handoff.context` supports cursor-based UTF-8 paging |
 
 ## CLI reference
 

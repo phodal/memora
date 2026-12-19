@@ -302,6 +302,9 @@ enum Command {
     Mcp {
         #[arg(long, default_value = "mcp")]
         agent: String,
+        /// Provider-native session ID used to bind implicit handoff SessionRefs.
+        #[arg(long)]
+        session: Option<String>,
         /// Allow this client to search source excerpts in the selected Git project.
         #[arg(long)]
         code: bool,
@@ -440,6 +443,12 @@ enum HandoffCmd {
         id: String,
         #[arg(long, default_value = "all")]
         section: String,
+        /// Server-issued cursor returned by a previous page.
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Maximum UTF-8 bytes to return in this page.
+        #[arg(long)]
+        max_bytes: Option<usize>,
     },
     /// Complete an accepted WorkItem handoff without closing the WorkItem.
     Complete {
@@ -786,7 +795,11 @@ fn main() -> Result<()> {
             service.consolidate_with_port(port, |i, n| eprintln!("Local inference {i}/{n}"))?,
         ),
         Command::Reindex => service.reindex(),
-        Command::Mcp { agent, code } => mcp::serve_with_code(service.into(), agent, code),
+        Command::Mcp {
+            agent,
+            session,
+            code,
+        } => mcp::serve_with_code_and_session(service.into(), agent, code, session),
         Command::Knowledge { command } => match command {
             KnowledgeCmd::Build => output(service.knowledge_build(t)?),
             KnowledgeCmd::Query {
@@ -934,9 +947,18 @@ fn main() -> Result<()> {
             HandoffCmd::Claim { id, version, actor } => {
                 output(service.work_handoff_accept(&actor, &id, version, None, t)?)
             }
-            HandoffCmd::Context { id, section } => {
-                output(service.work_handoff_context(&id, Some(&section), None, None, t)?)
-            }
+            HandoffCmd::Context {
+                id,
+                section,
+                cursor,
+                max_bytes,
+            } => output(service.work_handoff_context(
+                &id,
+                Some(&section),
+                cursor.as_deref(),
+                max_bytes,
+                t,
+            )?),
             HandoffCmd::Complete {
                 id,
                 version,

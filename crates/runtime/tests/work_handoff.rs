@@ -118,6 +118,33 @@ fn approved_memory_enters_pack_and_pending_does_not() -> Result<()> {
 }
 
 #[test]
+fn unrequested_domain_context_does_not_report_a_provider_warning() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let service = MemoraService::open(dir.path().join("db.sqlite3"), dir.path())?;
+    let request = PrepareRequest {
+        work_item: WorkItemInput {
+            title: Some("no-domain-warning".into()),
+            goal: Some("keep handoff warnings truthful".into()),
+            ..Default::default()
+        },
+        reason: "agent_switch".into(),
+        context_request: ContextRequestInput {
+            include_domain: false,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let prepared = service.work_handoff_prepare("claude", &request, false, 1)?;
+    assert!(
+        !prepared
+            .warnings
+            .iter()
+            .any(|warning| warning == "domain_provider_unavailable")
+    );
+    Ok(())
+}
+
+#[test]
 fn cross_agent_prepare_accept_context_complete() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut service = MemoraService::open(dir.path().join("db.sqlite3"), dir.path())?;
