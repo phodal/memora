@@ -163,6 +163,35 @@ fn representative_orca_and_omnigent_fixtures_keep_tools() {
             .iter()
             .any(|item| item.call_id.as_deref() == Some("call_debug_test"))
     );
+    let cursor_tools = convert("cursor-tools.jsonl");
+    assert_eq!(cursor_tools.provider, Provider::Cursor);
+    assert_eq!(
+        cursor_tools
+            .session
+            .items
+            .iter()
+            .find(|item| item.kind == memora_session::SessionItemKind::ToolCall)
+            .and_then(|item| item.call_id.as_deref()),
+        Some("call_cursor_1")
+    );
+    let cursor_exported = export_session(&cursor_tools.session, ExportTarget::Cursor).unwrap();
+    let cursor_round_trip = memora_session::convert_text(
+        &cursor_exported,
+        &ConvertOptions {
+            provider: Some(Provider::Cursor),
+            portable: true,
+            ..ConvertOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        cursor_round_trip
+            .session
+            .items
+            .iter()
+            .any(|item| item.call_id.as_deref() == Some("call_cursor_1"))
+    );
+
     let cursor = export_session(&omnigent.session, ExportTarget::Cursor).unwrap();
     let cursor_again = memora_session::convert_text(
         &cursor,

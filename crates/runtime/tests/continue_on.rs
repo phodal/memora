@@ -2,9 +2,10 @@ use anyhow::Result;
 use memora_handoff::{ContinueTarget, DirtyPolicy};
 use memora_runtime::handoff::{HandoffDraft, TargetConstraints};
 use memora_runtime::{ContinueRequest, ContinueSource, MemoraService};
-use memora_session::Provider;
+use memora_session::{ExportTarget, Provider};
 use std::fs;
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) {
@@ -122,6 +123,98 @@ fn continue_lands_a_worktree_and_resume_keeps_the_conversation() -> Result<()> {
             .unwrap()
             .contains("inspect TODO.md")
     );
+    Ok(())
+}
+
+#[test]
+fn universal_orca_session_hands_off_to_another_agent() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let project = root.path().join("project");
+    fs::create_dir(&project)?;
+    init_repo(&project);
+    let native = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../session/testdata/orca-adapter.jsonl"),
+    )?;
+    let service = MemoraService::open(root.path().join("memora.db"), &project)?;
+    let universal =
+        service.session_convert(&native, Provider::Orca, true, ExportTarget::Universal)?;
+    assert!(universal.contains("\"schema\":\"memora.session/v1\""));
+    assert!(universal.contains("FIRST DONE banana"));
+    assert!(!universal.contains("/tmp"));
+
+    let pack = service.continue_on(&ContinueRequest {
+        source: ContinueSource::Text(universal),
+        provider: Provider::Universal,
+        target: ContinueTarget::Worktree,
+        name: Some("orca".into()),
+        branch: None,
+        dirty: DirtyPolicy::Fail,
+        include_uncommitted: false,
+    })?;
+    assert_eq!(
+        pack.landing.worktree.as_deref(),
+        Some(".memora/worktrees/orca")
+    );
+    assert!(pack.brief.contains("FIRST DONE banana"));
+    assert!(project.join(&pack.session_ref).is_file());
+
+    let handoff = service.handoff_create(
+        HandoffDraft {
+            source_session_id: "00000000-0000-4000-8000-00000000c1a0".into(),
+            source_agent_id: "orca".into(),
+            source_runtime: Some("orca".into()),
+            target: TargetConstraints {
+                allowed_agent_ids: vec!["cursor".into()],
+                required_capabilities: vec![],
+            },
+            objective: "Continue the Orca sleep-and-reply session".into(),
+            summary: "Orca already ran the Bash sleeps and replied FIRST DONE".into(),
+            decisions: vec![],
+            pending_steps: vec!["Answer the banana follow-up if it is still open".into()],
+            blockers: vec![],
+            changed_files: vec!["file.txt".into()],
+            artifact_refs: vec![],
+            source_sequence: 1,
+            source_checkpoint: None,
+            git_branch: Some("main".into()),
+            base_commit: pack.landing.head.clone(),
+            head_commit: pack.landing.head.clone(),
+            idempotency_key: Some("universal-cross-agent-1".into()),
+            expires_at: None,
+        },
+        1,
+    )?;
+    let resume = service.handoff_resume_on(
+        &handoff.id.to_string(),
+        2,
+        Some(memora_handoff::LandingRequest {
+            target: ContinueTarget::Worktree,
+            name: Some("cursor".into()),
+            branch: None,
+            dirty: DirtyPolicy::Fail,
+            include_uncommitted: false,
+        }),
+    )?;
+    assert_eq!(
+        resume.landing.worktree.as_deref(),
+        Some(".memora/worktrees/cursor")
+    );
+    assert!(project.join(".memora/worktrees/cursor/file.txt").is_file());
+    assert_eq!(
+        resume.session_ref.as_deref(),
+        Some(pack.session_ref.as_str())
+    );
+    let conversation = resume.conversation.as_deref().unwrap();
+    assert!(conversation.contains("FIRST DONE banana"));
+    assert!(
+        conversation.contains("toolu_016sNyp5R1LwYkaBUj9UKWYs") || conversation.contains("Bash")
+    );
+    assert!(
+        resume
+            .brief
+            .contains("Continue the Orca sleep-and-reply session")
+    );
+    assert!(resume.brief.contains("FIRST DONE banana"));
     Ok(())
 }
 

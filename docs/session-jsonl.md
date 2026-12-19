@@ -16,13 +16,20 @@ The first record is the session header:
 
 Later records are items:
 
+```json
+{"schema":"memora.session/v1","record":"item","id":"itm_1","seq":1,"kind":"message","role":"user","text":"inspect TODO.md"}
+{"schema":"memora.session/v1","record":"item","id":"itm_2","seq":2,"kind":"tool_call","role":"assistant","call_id":"toolu_read_1","name":"Read","input":{"file_path":"TODO.md"}}
+```
+
 | Field | Meaning |
 | --- | --- |
+| `schema` / `record` | `memora.session/v1` and `item` |
+| `id` / `seq` | Item id and 1-based order inside the converted session |
 | `kind` | `message`, `tool_call`, `tool_result`, `reasoning`, `compaction`, or `system` |
 | `role` | `user`, `assistant`, `tool`, or `system` |
 | `text` | Message, result, reasoning or compaction text |
-| `call_id` / `name` / `input` | Tool pairing copied from Claude, Codex, Omnigent or Orca |
-| `seq` | 1-based order inside the converted session |
+| `call_id` / `name` / `input` | Tool pairing copied from Claude, Codex, Cursor, Omnigent or Orca |
+| `timestamp` / `model` / `is_error` | Optional native metadata when the source transcript has it |
 
 Portable export drops absolute `cwd` values. Likely secrets are replaced with `[redacted]` and the header records `redacted_secret`, including universal JSONL input and header fields such as `title`. Credentials, environment variables and MCP configuration are not part of the format.
 
