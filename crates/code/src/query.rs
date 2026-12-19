@@ -292,8 +292,9 @@ impl CodeIndex<'_> {
         relation: &str,
         depth: usize,
     ) -> Result<Vec<Neighbor>> {
-        if relation != "CALLS" && relation != "calls" {
-            return Ok(Vec::new());
+        let relation = relation.to_ascii_uppercase();
+        if relation != "CALLS" {
+            return self.edge_neighbors(symbol, direction, &relation, depth);
         }
         let mut out = Vec::new();
         let mut frontier = vec![(symbol.path.clone(), symbol.qualified.clone())];
@@ -367,11 +368,84 @@ impl CodeIndex<'_> {
             frontier = next;
         }
         if direction == "both" {
-            let mut inbound = self.neighbors_of(symbol, "in", relation, depth)?;
-            let mut outbound = self.neighbors_of(symbol, "out", relation, depth)?;
+            let mut inbound = self.neighbors_of(symbol, "in", &relation, depth)?;
+            let mut outbound = self.neighbors_of(symbol, "out", &relation, depth)?;
             inbound.append(&mut outbound);
             return Ok(inbound);
         }
+        Ok(out)
+    }
+
+    fn edge_neighbors(
+        &self,
+        symbol: &SymbolCard,
+        direction: &str,
+        relation: &str,
+        depth: usize,
+    ) -> Result<Vec<Neighbor>> {
+        if direction == "both" {
+            let mut inbound = self.edge_neighbors(symbol, "in", relation, depth)?;
+            inbound.extend(self.edge_neighbors(symbol, "out", relation, depth)?);
+            return Ok(inbound);
+        }
+        let sql = if direction == "out" {
+            "SELECT tf.path,t.name,t.qualified,t.kind,t.first_line,t.last_line,t.snippet,t.is_test,
+                    COALESCE(t.signature,''),COALESCE(t.stable_id,''),e.line
+             FROM code_edge e
+             JOIN code_symbol s ON s.id=e.src
+             JOIN code_file f ON f.id=s.file
+             JOIN code_symbol t ON t.id=e.target
+             JOIN code_file tf ON tf.id=t.file
+             WHERE f.project=? AND f.path=? AND s.qualified=? AND e.kind=?"
+        } else {
+            "SELECT f.path,s.name,s.qualified,s.kind,s.first_line,s.last_line,s.snippet,s.is_test,
+                    COALESCE(s.signature,''),COALESCE(s.stable_id,''),e.line
+             FROM code_edge e
+             JOIN code_symbol t ON t.id=e.target
+             JOIN code_file tf ON tf.id=t.file
+             JOIN code_symbol s ON s.id=e.src
+             JOIN code_file f ON f.id=s.file
+             WHERE tf.project=? AND tf.path=? AND t.qualified=? AND e.kind=?"
+        };
+        let mut stmt = self.db.prepare(sql)?;
+        let mut rows = stmt.query(params![
+            self.project,
+            symbol.path,
+            symbol.qualified,
+            relation
+        ])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let qualified: String = row.get(2)?;
+            let kind: String = row.get(3)?;
+            let stored: String = row.get(9)?;
+            out.push(Neighbor {
+                symbol: SymbolCard {
+                    id: if stored.is_empty() {
+                        identity::stable_id(&path, &kind, &qualified)
+                    } else {
+                        stored
+                    },
+                    path,
+                    name: row.get(1)?,
+                    qualified,
+                    kind,
+                    start: row.get::<_, i64>(4)? as usize,
+                    end: row.get::<_, i64>(5)? as usize,
+                    snippet: row.get(6)?,
+                    is_test: row.get::<_, i64>(7)? != 0,
+                    signature: row.get(8)?,
+                },
+                direction: direction.into(),
+                relation: relation.into(),
+                line: row.get::<_, i64>(10)? as usize,
+                resolution: Some("name".into()),
+                confidence: Some(0.7),
+                provenance: Provenance::Inferred,
+            });
+        }
+        let _ = depth;
         Ok(out)
     }
 }

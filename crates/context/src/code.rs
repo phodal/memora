@@ -8,8 +8,8 @@ use anyhow::{Result, ensure};
 #[cfg(feature = "local-model")]
 pub use memora_code::{AutoQueue, Batch, IndexTimer, Priority, VectorCache, VectorProgress};
 pub use memora_code::{
-    ChangeSet, CommitInfo, DefResult, ExplainResult, Hit, ImpactReport, Location, NeighborResult,
-    Report, Results as CodeResults, SymbolCard, TrackedTree,
+    Capabilities, ChangeSet, CommitInfo, DefResult, ExplainResult, HealthReport, Hit, ImpactReport,
+    Location, NeighborResult, Report, Results as CodeResults, SymbolCard, TrackedTree,
 };
 use memora_code::{CodeIndex, Hint, Results};
 use serde::Serialize;
@@ -75,6 +75,27 @@ impl ContextEngine<'_> {
     }
     pub fn code_snapshot(&self) -> Result<String> {
         self.code_index().snapshot_ndjson()
+    }
+    pub fn code_query(&self, query: &str, limit: usize) -> Result<CodeResults> {
+        self.code_index().graph_query(query, limit)
+    }
+    pub fn code_health(&self) -> Result<HealthReport> {
+        self.code_index().health()
+    }
+    pub fn code_capabilities(&self) -> Capabilities {
+        self.code_index().capabilities()
+    }
+    pub fn code_symbols(&self) -> Result<String> {
+        self.code_index().symbols_ndjson()
+    }
+    pub fn code_edges(&self, relation: Option<&str>) -> Result<String> {
+        self.code_index().edges_ndjson(relation)
+    }
+    pub fn code_scip(&self) -> Result<Vec<u8>> {
+        self.code_index().scip_bytes()
+    }
+    pub fn code_checkpoint(&self, rev: &str) -> Result<(CommitInfo, ChangeSet)> {
+        self.code_index().checkpoint_change(rev)
     }
     pub fn code(
         &self,

@@ -30,14 +30,5 @@ pub fn assign_ids(path: &str, symbols: &[Symbol]) -> Vec<String> {
 }
 
 pub fn language(path: &str) -> &'static str {
-    match std::path::Path::new(path)
-        .extension()
-        .and_then(|s| s.to_str())
-    {
-        Some("rs") => "rust",
-        Some("py") => "python",
-        Some("ts" | "mts" | "cts" | "tsx") => "typescript",
-        Some("js" | "jsx" | "mjs" | "cjs") => "javascript",
-        _ => "unknown",
-    }
+    crate::lang::name(std::path::Path::new(path)).unwrap_or("unknown")
 }

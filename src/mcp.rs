@@ -46,6 +46,17 @@ struct CommitQuery {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct QueryArgs {
+    query: String,
+    limit: Option<usize>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EdgeQuery {
+    relation: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct DiffQuery {
     base: String,
     head: String,
@@ -245,6 +256,69 @@ impl Server {
     }
 
     #[tool(
+        name = "code.query",
+        description = "Ranked graph search in this Git project."
+    )]
+    fn code_query(&self, Parameters(p): Parameters<QueryArgs>) -> Reply {
+        self.code.as_ref().ok_or("code search disabled")?;
+        self.call(|db| db.code_query(&p.query, p.limit.unwrap_or(8)))
+    }
+
+    #[tool(
+        name = "code.health",
+        description = "Report parser coverage and index health."
+    )]
+    fn code_health(&self) -> Reply {
+        self.code.as_ref().ok_or("code search disabled")?;
+        self.call(|db| db.code_health())
+    }
+
+    #[tool(
+        name = "code.capabilities",
+        description = "List semantic languages, relations, and graph commands."
+    )]
+    fn code_capabilities(&self) -> Reply {
+        self.code.as_ref().ok_or("code search disabled")?;
+        self.call(|db| Ok(db.code_capabilities()))
+    }
+
+    #[tool(
+        name = "code.checkpoint",
+        description = "Analyze the commit named by an Entire-Checkpoint trailer."
+    )]
+    fn code_checkpoint(&self, Parameters(p): Parameters<CommitQuery>) -> Reply {
+        self.code.as_ref().ok_or("code search disabled")?;
+        self.call(|db| db.code_checkpoint(&p.rev))
+    }
+
+    #[tool(
+        name = "code.symbols",
+        description = "Export symbol records as NDJSON."
+    )]
+    fn code_symbols(&self) -> Reply {
+        self.code.as_ref().ok_or("code search disabled")?;
+        self.call(|db| db.code_symbols())
+    }
+
+    #[tool(
+        name = "code.edges",
+        description = "Export relation records as NDJSON."
+    )]
+    fn code_edges(&self, Parameters(p): Parameters<EdgeQuery>) -> Reply {
+        self.code.as_ref().ok_or("code search disabled")?;
+        self.call(|db| db.code_edges(p.relation.as_deref()))
+    }
+
+    #[tool(name = "code.scip", description = "Export an experimental SCIP index.")]
+    fn code_scip(&self) -> Reply {
+        self.code.as_ref().ok_or("code search disabled")?;
+        self.call(|db| {
+            let bytes = db.code_scip()?;
+            Ok(serde_json::json!({ "scip_hex": bytes.iter().map(|b| format!("{b:02x}")).collect::<String>() }))
+        })
+    }
+
+    #[tool(
         name = "memory.search",
         description = "Search current reviewed project memories only."
     )]
@@ -380,6 +454,13 @@ async fn serve_async(service: MemoraService, actor: String, enable_code: bool) -
             "code.commit",
             "code.diff",
             "code.snapshot",
+            "code.query",
+            "code.health",
+            "code.capabilities",
+            "code.checkpoint",
+            "code.symbols",
+            "code.edges",
+            "code.scip",
         ] {
             tool_router.remove_route(name);
         }

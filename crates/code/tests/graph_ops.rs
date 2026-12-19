@@ -419,3 +419,45 @@ fn ts_and_tsx_with_the_same_bytes_keep_separate_parses() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn graph_surface_covers_languages_relations_and_exports() -> Result<()> {
+    let (tmp, db) = project(&[
+        (
+            "lib.rs",
+            "pub struct Item;\npub fn make() -> Item { Item }\npub fn use_item(item: Item) -> Item { item }\n",
+        ),
+        (
+            "main.go",
+            "package main\nfunc greet() int { return 1 }\nfunc main() { greet() }\n",
+        ),
+    ])?;
+    let root = tmp.path().canonicalize()?;
+    let index = CodeIndex::new(&db, root.to_str().unwrap());
+    let caps = index.capabilities();
+    assert_eq!(caps.semantic_languages.len(), 36);
+    assert!(caps.commands.contains(&"scip"));
+    let health = index.health()?;
+    assert!(health.parsed_files >= 2, "{health:?}");
+    assert!(health.languages.iter().any(|l| l == "Go"));
+    let impact = index.impact("Item", Some("lib.rs"), 1)?;
+    assert!(
+        impact
+            .type_consumers
+            .iter()
+            .any(|symbol| symbol.name == "make" || symbol.name == "use_item"),
+        "{impact:?}"
+    );
+    assert!(!impact.data_flows.is_empty(), "{impact:?}");
+    let typed = index.graph_neighbors("Item", Some("lib.rs"), "USES_TYPE", "in", 1)?;
+    assert!(!typed.neighbors.is_empty(), "{typed:?}");
+    let symbols = index.symbols_ndjson()?;
+    assert!(symbols.contains("greet"), "{symbols}");
+    let edges = index.edges_ndjson(Some("CALLS"))?;
+    assert!(edges.contains("CALLS"), "{edges}");
+    let scip = index.scip_bytes()?;
+    assert!(!scip.is_empty());
+    let query = index.graph_query("make item", 4)?;
+    assert!(!query.hits.is_empty());
+    Ok(())
+}

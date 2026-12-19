@@ -225,7 +225,11 @@ impl TrackedTree {
                 return Ok(Change::Cached(id));
             }
             let language = parse::grammar(Path::new(path)).context("unsupported tracked source")?;
-            let (symbols, imports) = parse::extract(language, &src)?;
+            let extended = !matches!(
+                crate::identity::language(path),
+                "Rust" | "JavaScript" | "TypeScript" | "Python"
+            );
+            let (symbols, imports) = parse::extract_with(language, &src, extended)?;
             timer.lap("file.parse", 1);
             Ok(Change::Updated(
                 key,

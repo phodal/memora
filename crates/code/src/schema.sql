@@ -41,6 +41,12 @@ CREATE TABLE IF NOT EXISTS code_import(
  PRIMARY KEY(file,local,module,original,line));
 CREATE INDEX IF NOT EXISTS imports_by_target ON code_import(target);
 CREATE INDEX IF NOT EXISTS imports_by_name ON code_import(local,file);
+CREATE TABLE IF NOT EXISTS code_edge(
+ src INTEGER NOT NULL REFERENCES code_symbol ON DELETE CASCADE,
+ name TEXT NOT NULL, kind TEXT NOT NULL, line INTEGER NOT NULL,
+ target INTEGER REFERENCES code_symbol ON DELETE SET NULL,
+ PRIMARY KEY(src,name,kind,line));
+CREATE INDEX IF NOT EXISTS code_edge_target ON code_edge(target,kind);
 
 -- Extractive symbol summaries use the same row ids as whole definitions.
 CREATE VIRTUAL TABLE IF NOT EXISTS code_purpose USING fts5(

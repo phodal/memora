@@ -156,6 +156,44 @@ impl MemoraService {
     pub fn code_snapshot(&self) -> Result<String> {
         self.engine().code_snapshot()
     }
+    #[cfg(feature = "code")]
+    pub fn code_query(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<memora_context::code::CodeResults> {
+        self.engine().code_query(query, limit)
+    }
+    #[cfg(feature = "code")]
+    pub fn code_health(&self) -> Result<memora_context::code::HealthReport> {
+        self.engine().code_health()
+    }
+    #[cfg(feature = "code")]
+    pub fn code_capabilities(&self) -> memora_context::code::Capabilities {
+        self.engine().code_capabilities()
+    }
+    #[cfg(feature = "code")]
+    pub fn code_symbols(&self) -> Result<String> {
+        self.engine().code_symbols()
+    }
+    #[cfg(feature = "code")]
+    pub fn code_edges(&self, relation: Option<&str>) -> Result<String> {
+        self.engine().code_edges(relation)
+    }
+    #[cfg(feature = "code")]
+    pub fn code_scip(&self) -> Result<Vec<u8>> {
+        self.engine().code_scip()
+    }
+    #[cfg(feature = "code")]
+    pub fn code_checkpoint(
+        &self,
+        rev: &str,
+    ) -> Result<(
+        memora_context::code::CommitInfo,
+        memora_context::code::ChangeSet,
+    )> {
+        self.engine().code_checkpoint(rev)
+    }
 }
 
 /// Re-export the L0 crates so hosts can depend on runtime alone later.

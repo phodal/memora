@@ -21,6 +21,8 @@ pub struct ImpactReport {
     pub routes: Vec<RouteHit>,
     pub tests: Vec<SymbolCard>,
     pub siblings: Vec<SymbolCard>,
+    pub type_consumers: Vec<SymbolCard>,
+    pub data_flows: Vec<SymbolCard>,
     pub cochange: Vec<CochangeHit>,
     pub dependents_count: usize,
     pub dependents_evidence: String,
@@ -59,6 +61,8 @@ impl CodeIndex<'_> {
             routes: Vec::new(),
             tests: Vec::new(),
             siblings: Vec::new(),
+            type_consumers: Vec::new(),
+            data_flows: Vec::new(),
             cochange: Vec::new(),
             dependents_count: 0,
             dependents_evidence: "graph".into(),
@@ -85,6 +89,18 @@ impl CodeIndex<'_> {
             .map(|n| n.symbol.clone())
             .collect();
         report.siblings = self.siblings_of(symbol)?;
+        report.type_consumers = self
+            .graph_neighbors(name, file, "USES_TYPE", "in", 1)?
+            .neighbors
+            .into_iter()
+            .map(|n| n.symbol)
+            .collect();
+        report.data_flows = self
+            .graph_neighbors(name, file, "DATA_FLOW", "both", 1)?
+            .neighbors
+            .into_iter()
+            .map(|n| n.symbol)
+            .collect();
         if let Ok(repo) = GitRepo::open(self.project)
             && let Ok(pairs) = repo.cochange("HEAD", &symbol.path, 128)
         {
@@ -97,7 +113,8 @@ impl CodeIndex<'_> {
                 })
                 .collect();
         }
-        report.dependents_count = report.callers.len() + report.importers.len();
+        report.dependents_count =
+            report.callers.len() + report.importers.len() + report.type_consumers.len();
         let extracted = report
             .callers
             .iter()

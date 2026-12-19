@@ -125,6 +125,27 @@ enum CodeGraph {
     },
     /// Export the working-tree graph as NDJSON.
     Snapshot,
+    /// Ranked graph search.
+    Query {
+        query: String,
+        #[arg(long, default_value_t = 8)]
+        limit: usize,
+    },
+    /// Parser coverage and index health.
+    Health,
+    /// Supported languages, relations, and commands.
+    Capabilities,
+    /// Analyze the commit named by an Entire-Checkpoint trailer.
+    Checkpoint { rev: String },
+    /// Symbol records from the working-tree graph.
+    Symbols,
+    /// Relation records from the working-tree graph.
+    Edges {
+        #[arg(long)]
+        relation: Option<String>,
+    },
+    /// Experimental SCIP index of the working-tree graph.
+    Scip,
 }
 
 #[derive(Subcommand)]
@@ -403,6 +424,23 @@ fn main() -> Result<()> {
                     CodeGraph::Diff { base, head } => output(service.code_diff(&base, &head)?),
                     CodeGraph::Snapshot => {
                         print!("{}", service.code_snapshot()?);
+                        Ok(())
+                    }
+                    CodeGraph::Query { query, limit } => output(service.code_query(&query, limit)?),
+                    CodeGraph::Health => output(service.code_health()?),
+                    CodeGraph::Capabilities => output(service.code_capabilities()),
+                    CodeGraph::Checkpoint { rev } => output(service.code_checkpoint(&rev)?),
+                    CodeGraph::Symbols => {
+                        print!("{}", service.code_symbols()?);
+                        Ok(())
+                    }
+                    CodeGraph::Edges { relation } => {
+                        print!("{}", service.code_edges(relation.as_deref())?);
+                        Ok(())
+                    }
+                    CodeGraph::Scip => {
+                        use std::io::Write;
+                        std::io::stdout().write_all(&service.code_scip()?)?;
                         Ok(())
                     }
                 };

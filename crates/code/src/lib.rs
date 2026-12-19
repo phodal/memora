@@ -9,6 +9,7 @@ mod graph;
 mod identity;
 mod impact;
 mod imports;
+mod lang;
 mod modules;
 mod parse;
 mod postings;
@@ -18,8 +19,10 @@ mod query;
 mod resolve;
 mod revision;
 mod search;
+mod surface;
 mod tree;
 mod trigram;
+mod vendored;
 pub use diff::{
     ChangeSet, EntityChange, FileChange, ProvenanceBreakdown, RiskScore, diff_root, diff_sources,
 };
@@ -30,6 +33,7 @@ pub use profile::IndexTimer;
 pub use provenance::Provenance;
 pub use query::{DefResult, ExplainResult, Neighbor, NeighborResult, SymbolCard};
 pub use revision::{RevRelation, RevSymbol, RevisionGraph};
+pub use surface::{Capabilities, HealthReport};
 pub use tree::TrackedTree;
 #[cfg(feature = "local-model")]
 mod vectors;
@@ -359,6 +363,17 @@ impl<'a> CodeIndex<'a> {
             for (manifest, src) in tree::cargo_manifests(root)? {
                 paths.collect(&manifest, &src);
             }
+            tx.execute(
+                "UPDATE code_edge SET target=(
+                    SELECT s.id FROM code_symbol s
+                    JOIN code_file f ON f.id=s.file
+                    WHERE f.project=?1 AND s.name=code_edge.name
+                    LIMIT 1
+                 )
+                 WHERE src IN (SELECT s.id FROM code_symbol s JOIN code_file f ON f.id=s.file WHERE f.project=?1)
+                   AND (SELECT count(*) FROM code_symbol s JOIN code_file f ON f.id=s.file WHERE f.project=?1 AND s.name=code_edge.name)=1",
+                [self.project],
+            )?;
             report.relinked_calls = if incremental && !manifest_changed {
                 graph::link_changed(
                     &tx,
@@ -518,6 +533,13 @@ impl<'a> CodeIndex<'a> {
                 self.db
                     .prepare_cached("INSERT INTO code_names3(rowid,qualified) VALUES(?,?)")?
                     .execute(params![id, sym.qualified])?;
+            }
+            for site in &sym.refs {
+                self.db
+                    .prepare_cached(
+                        "INSERT OR IGNORE INTO code_edge(src,name,kind,line) VALUES(?,?,?,?)",
+                    )?
+                    .execute(params![id, site.name, site.kind, site.line as i64])?;
             }
             for site in sym.calls {
                 self.db

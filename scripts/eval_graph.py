@@ -73,8 +73,8 @@ def labeled_metrics():
 
 def edit_function_body(path: Path) -> None:
     text = path.read_text()
-    old = '        Some("rs") => "rust",'
-    new = '        Some("rs") => "rust", // incremental-eval'
+    old = 'crate::lang::name(std::path::Path::new(path)).unwrap_or("unknown")'
+    new = 'crate::lang::name(std::path::Path::new(path)).unwrap_or("unknown") // incremental-eval'
     if old not in text:
         raise RuntimeError(f"could not find a function body edit site in {path}")
     path.write_text(text.replace(old, new, 1))

@@ -124,6 +124,11 @@ impl GitRepo {
         )
     }
 
+    pub fn message(&self, rev: &str) -> Result<String> {
+        let id = self.resolve(rev)?;
+        text(&self.root, &["log", "-1", "--format=%B", &id])
+    }
+
     pub fn commit(&self, rev: &str) -> Result<CommitInfo> {
         let id = self.resolve(rev)?;
         let raw = text(

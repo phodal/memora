@@ -63,7 +63,11 @@ fn parse_cached(path: &str, src: &str) -> Result<Arc<ParsedUnit>> {
     let Some(language) = parse::grammar(Path::new(path)) else {
         anyhow::bail!("unsupported grammar");
     };
-    let (symbols, imports) = parse::extract(language, src)?;
+    let extended = !matches!(
+        identity::language(path),
+        "Rust" | "JavaScript" | "TypeScript" | "Python"
+    );
+    let (symbols, imports) = parse::extract_with(language, src, extended)?;
     let unit = Arc::new(ParsedUnit { symbols, imports });
     let mut cache = parse_cache().lock().unwrap();
     if !cache.entries.contains_key(&key) {
