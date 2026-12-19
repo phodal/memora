@@ -15,7 +15,9 @@ def run(binary, root, server=None):
         proc = subprocess.Popen([server or binary, *base[1:], "mcp", "--agent", agent, *(["--code"] if code else [])], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, text=True)
 
-        def send(method, params, seq=None):
+        changes = []
+
+        def send(method, params, seq=None, *, expect_unknown=False):
             msg = {"jsonrpc": "2.0", "method": method, "params": params}
             if seq is not None:
                 msg["id"] = seq
@@ -23,17 +25,62 @@ def run(binary, root, server=None):
             proc.stdin.flush()
             if seq is not None:
                 reply = json.loads(proc.stdout.readline())
+                while reply.get("method") == "notifications/tools/list_changed":
+                    changes.append(reply)
+                    reply = json.loads(proc.stdout.readline())
+                if expect_unknown:
+                    assert reply["id"] == seq and ("error" in reply or
+                            reply["result"].get("isError")), reply
+                    return
                 assert reply["id"] == seq and "result" in reply, reply
                 return reply["result"]
 
         send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                             "clientInfo": {"name": agent, "version": "1"}}, 1)
         send("notifications/initialized", {})
-        names = {t["name"] for t in send("tools/list", {}, 2)["tools"]}
+        initial = send("tools/list", {}, 2)["tools"]
+        core = {"code.search", "code.context", "code.read"} if code else {
+            "memory.search", "memory.recall", "memory.store"}
+        assert {t["name"] for t in initial} == core | {"tool.search"}
+
+        def discover(query):
+            found = set()
+            offset = 0
+            while offset is not None:
+                result = send("tools/call", {"name": "tool.search", "arguments": {
+                    "query": query, "offset": offset}}, 200)
+                page = json.loads(result["content"][0]["text"])
+                assert len(page["tools"]) <= 8
+                for tool in page["tools"]:
+                    assert tool["inputSchema"] and tool["name"] not in found
+                    found.add(tool["name"])
+                offset = page["next_offset"]
+                assert offset is None or offset == len(found)
+            return found
+
         if code:
-            assert {"code.context", "code.read"} <= names
-            for tool in [n for n in names if n.startswith("code.")]:
-                names.remove(tool)
+            assert discover("code.def") == {"code.def"}
+            assert len(changes) == 1
+            assert discover("code.def") == {"code.def"}
+            assert len(changes) == 1
+            assert "code.def" in {t["name"] for t in send("tools/list", {}, 201)["tools"]}
+            assert len(discover("code.")) >= 15
+        else:
+            assert not discover("code.") and not changes
+            send("tools/call", {"name": "code.search", "arguments": {"query": "project_marker"}},
+                 203, expect_unknown=True)
+        assert "knowledge.build" in discover("build knowledge")
+        names = set()
+        for prefix in ("knowledge.", "memory.", "handoff.", "session_handoff.", "checkpoint."):
+            names.update(discover(prefix))
+        expanded = send("tools/list", {}, 202)["tools"]
+        assert names == {t["name"] for t in expanded
+                         if not t["name"].startswith("code.") and t["name"] != "tool.search"}
+        def size(tools):
+            return len(json.dumps(tools, separators=(",", ":"), ensure_ascii=False).encode())
+        print(agent, "initial / expanded tools and bytes", len(initial), size(initial),
+              len(expanded), size(expanded))
+        if code:
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=root, check=True)
             subprocess.run(["git", "config", "user.name", "dev"], cwd=root, check=True)
@@ -58,7 +105,10 @@ def run(binary, root, server=None):
 
             plan = json.loads(navigate("context", {"query": "project_marker", "lexical": True,
                                                    "inspect": ["lib.rs"]}, 101)["content"][0]["text"])
-            assert plan["diagnostics"][0]["delivered"] == 1
+            trace = plan["diagnostics"][0]
+            assert all(trace[k] == 1 for k in ("score_rank", "best_symbol_rank", "first_pass",
+                                                "candidate_rank", "delivered")), trace
+            assert "scored_symbols" not in hits and "ranked_symbols" not in hits
             marker = plan["entries"][0]
             assert marker["path"] == "lib.rs" and "excerpt" not in marker
             args = {"handle": marker["handle"]}

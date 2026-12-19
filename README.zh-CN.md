@@ -152,6 +152,10 @@ llama-server --offline --no-ui --host 127.0.0.1 --port 18886 \
 
 ## MCP 与库接入
 
+每次连接首轮列出三个常用工具和 `tool.search`。默认是 `memory.search`、`memory.recall`、`memory.store`，启用 `--code` 后换成 `code.search`、`code.context`、`code.read`。
+
+向 `tool.search` 传入 `{"query":"handoff."}`、完整工具名或英文关键词，每页最多返回八份工具定义。用 `next_offset` 作为下次的 `offset` 翻页。新发现的工具在当前连接内保持可见，服务端会发送 `notifications/tools/list_changed`。已知名称的客户端仍能直接调用已启用的工具。搜索不会开启代码访问。
+
 给各客户端配置相同的绝对项目目录、相同的本地数据库和不同的 `--agent` 标签。stdio 进程不会主动扫描。示例参数用实际绝对路径替换。
 
 ```json
@@ -254,7 +258,7 @@ Rust 方法会参考局部类型标注、构造调用、参数和字段推断接
 
 启用 `memora mcp --code` 后，可用 `code.context` 在字节预算内获取关联文件、签名和位置，再用 `code.read` 按需读取经校验的源码区间。详见[代码导航与检索诊断](docs/code-navigation.md)。
 
-`--history` 会显示未审核的本地会话和引用位置，可用 `memora session <occurrence>` 复核。默认 MCP 只提供记忆工具。显式启动 `memora --project . mcp --code` 后，客户端可通过 `code.search` 读取绑定项目的源码片段，可能将它们转发给模型服务。该工具不返回会话历史。需要所有正文的向量时，可显式运行 `memora code-index --embed`。它沿用独立的全量索引路径。会话向量仍需手动运行 `memora embed --history`。
+`--history` 会显示未审核的本地会话和引用位置，可用 `memora session <occurrence>` 复核。默认 MCP 不开放代码工具。显式启动 `memora --project . mcp --code` 后，客户端可通过 `code.search` 读取绑定项目的源码片段，可能将它们转发给模型服务。该工具不返回会话历史。需要所有正文的向量时，可显式运行 `memora code-index --embed`。它沿用独立的全量索引路径。会话向量仍需手动运行 `memora embed --history`。
 
 查找实际实现时，`implementation_basis` 会标出首位选择所依据的命令路径、测试调用的方法或与问题动作匹配的被调用方。语义查询可以分别编码测试描述和目标行为。可用 `--no-expand` 关闭这些图排序规则。
 

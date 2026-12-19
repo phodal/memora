@@ -50,7 +50,9 @@ pub struct Navigation {
 pub struct Trace {
     path: String,
     stage: &'static str,
+    score_rank: Option<usize>,
     best_symbol_rank: Option<usize>,
+    candidate_rank: Option<usize>,
     first_pass: Option<usize>,
     delivered: Option<usize>,
 }
@@ -107,6 +109,30 @@ struct Candidate {
     end: usize,
     via: String,
     hash: Option<String>,
+}
+
+// Preserve the top hit and only its connected component, regardless of rank order.
+fn anchor_range(anchor: usize, mut ranges: Vec<(usize, usize)>) -> (usize, usize) {
+    ranges.sort_unstable();
+    let mut current = ranges[0];
+    for (start, end) in ranges.into_iter().skip(1) {
+        if start <= current.1.saturating_add(1) {
+            current.1 = current.1.max(end);
+        } else if current.1 >= anchor {
+            break;
+        } else {
+            current = (start, end);
+        }
+    }
+    current
+}
+
+#[test]
+fn bridge_connects_out_of_order_hits_without_crossing_gaps() {
+    assert_eq!(
+        anchor_range(12, vec![(12, 15), (2, 4), (20, 30), (7, 9), (9, 11)]),
+        (7, 15)
+    );
 }
 
 fn visible(project: &str) -> Result<HashSet<String>> {
@@ -220,20 +246,20 @@ impl NavigationSession {
             for h in &r.hits {
                 let path = &h.location.path;
                 if !paths.insert(path.clone()) {
-                    // One navigation anchor per file. Merge only touching intervals.
-                    if let Some(c) = pool.iter_mut().find(|c| &c.path == path)
-                        && h.snippet_start <= c.end + 1
-                        && c.start <= h.snippet_end + 1
-                    {
-                        c.start = c.start.min(h.snippet_start);
-                        c.end = c.end.max(h.snippet_end);
-                    }
                     continue;
                 }
+                let (start, end) = anchor_range(
+                    h.snippet_start,
+                    r.hits
+                        .iter()
+                        .filter(|other| other.location.path == *path)
+                        .map(|other| (other.snippet_start, other.snippet_end))
+                        .collect(),
+                );
                 pool.push(Candidate {
                     path: path.clone(),
-                    start: h.snippet_start,
-                    end: h.snippet_end,
+                    start,
+                    end,
                     via: "search".into(),
                     hash: r.checked.get(path).cloned().flatten(),
                 });
@@ -292,7 +318,7 @@ impl NavigationSession {
                 excerpt_truncated: false,
             };
             // Reserve room for later files before spending spare bytes on declarations.
-            let per_file = (o.budget_bytes / o.limit).max(384);
+            let per_file = (o.budget_bytes / o.limit.min(pool.len())).max(384);
             while entry.outline.len() > 1 && serde_json::to_vec(&entry)?.len() > per_file {
                 entry.outline.pop();
             }
@@ -331,12 +357,16 @@ impl NavigationSession {
                     .position(|e| e.path == path)
                     .map(|n| n + 1);
                 let mut trace = index.trace(path, result.as_ref(), &allowed)?;
+                trace.candidate_rank = pool
+                    .iter()
+                    .position(|c| c.path == trace.path)
+                    .map(|i| i + 1);
                 trace.delivered = delivered;
                 if delivered.is_some() {
                     trace.stage = "navigation"
                 } else if let Some(reason) = rejected.get(&trace.path) {
                     trace.stage = reason
-                } else if pool.iter().any(|c| c.path == trace.path) {
+                } else if trace.candidate_rank.is_some() {
                     trace.stage = "limit"
                 }
                 nav.diagnostics.push(trace);
@@ -408,7 +438,9 @@ impl CodeIndex<'_> {
         let mut trace = Trace {
             path,
             stage: "not_visible_or_unsupported",
+            score_rank: None,
             best_symbol_rank: None,
+            candidate_rank: None,
             first_pass: None,
             delivered: None,
         };
@@ -450,6 +482,11 @@ impl CodeIndex<'_> {
         let ids = stmt
             .query_map([file], |r| r.get::<_, i64>(0))?
             .collect::<rusqlite::Result<HashSet<_>>>()?;
+        trace.score_rank = r
+            .scored_symbols
+            .iter()
+            .position(|id| ids.contains(id))
+            .map(|n| n + 1);
         trace.best_symbol_rank = r
             .ranked_symbols
             .iter()

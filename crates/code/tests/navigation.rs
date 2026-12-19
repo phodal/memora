@@ -279,3 +279,28 @@ fn bounded_scan_prioritizes_named_files_and_rejects_symlinks() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_single_file_can_use_spare_outline_budget() -> Result<()> {
+    let tmp = repo(&[(
+        "billing.ts",
+        "export function issueCredit() {}\nexport function refund() {}\nexport function charge() {}\nexport function cancel() {}\nexport function settle() {}\nexport function verify() {}",
+    )])?;
+    let path = tmp.path().canonicalize()?;
+    let db = Connection::open_in_memory()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+    let nav = NavigationSession::default().navigate(
+        index(),
+        "issueCredit",
+        NavigationOptions {
+            limit: 24,
+            budget_bytes: 2048,
+            ..opts()
+        },
+    )?;
+    assert_eq!(nav.entries.len(), 1);
+    assert_eq!(nav.entries[0].outline.len(), 6);
+    assert!(serde_json::to_vec(&nav)?.len() <= 2048);
+    Ok(())
+}
