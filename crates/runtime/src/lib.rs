@@ -43,6 +43,7 @@ mod navigation_tests;
 
 mod checkpoint_ops;
 mod context_pack;
+mod continue_ops;
 mod drift;
 mod handoff_ops;
 mod history;
@@ -58,6 +59,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::Path;
 
 pub use checkpoint_ops::CheckpointCreate;
+pub use continue_ops::{ContinuePack, ContinueRequest, ContinueSource};
 pub use drift::{DriftHintView, KnowledgeDrift, RecallDrift};
 pub use handoff_ops::{ResumeContextPack, ResumePack, TransferReport};
 pub use history::EnrichedHistory;
@@ -515,6 +517,7 @@ fn redact_reason(reason: &str) -> String {
 /// Re-export the L0 crates so hosts can depend on runtime alone later.
 pub use memora_handoff as handoff;
 pub use memora_model as model;
+pub use memora_session as session;
 pub use memora_storage as storage;
 
 #[cfg(test)]

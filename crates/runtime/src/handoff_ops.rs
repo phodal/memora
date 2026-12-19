@@ -16,6 +16,10 @@ pub struct ResumePack {
     pub memory_context: Option<Context>,
     pub context_pack: ResumeContextPack,
     pub brief: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
 }
 
 /// Structured, bounded handoff context returned to a successor runtime.
@@ -237,7 +241,12 @@ impl MemoraService {
             .as_ref()
             .map(|context| context.text.as_str())
             .unwrap_or("");
-        let brief = render_brief(&handoff, &workspace, memory_text);
+        let mut brief = render_brief(&handoff, &workspace, memory_text);
+        let attached = self.attached_conversation(&handoff.source_session_id);
+        if let Some(conversation) = &attached {
+            brief.push_str("\n## Conversation\n\n");
+            brief.push_str(&conversation.brief);
+        }
         let memory_selected = memory_context
             .as_ref()
             .map(|context| context.selected.clone())
@@ -290,6 +299,8 @@ impl MemoraService {
             memory_context,
             context_pack,
             brief,
+            session_ref: attached.as_ref().map(|item| item.session_ref.clone()),
+            conversation: attached.map(|item| item.brief),
         })
     }
 

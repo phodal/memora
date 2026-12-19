@@ -79,6 +79,19 @@ local:  memora handoff pull / import
 4. 本地 `pull` 或 `import` 校验 schema、digest、secret 和路径后，幂等写入本地 SQLite。
 5. `resume` / `accept` 对照本地分支、HEAD 和 `changed_files` 报告 behind / diverged / dirty，并装配可交给 Cursor、Codex 或 Claude Code 的 brief。
    Runtime 响应同时包含 `memora.handoff-context/v1` 结构化 Context Pack 摘要，列出任务、决策、待办、工作区状态、选中的本地 Memory ID、预算和警告。
+   若同一 `source_session_id` 已通过 Continue On 写出 `.memora/sessions/*.jsonl`，resume 会附上脱敏后的对话摘录。
+
+## Continue On
+
+Cursor Continue On 把同一段对话迁到 This Mac、Worktree 或 Cloud。Memora 用 `memora continue` 对齐这三步，但不创建云端虚拟机：
+
+```text
+native JSONL -> memora.session/v1 -> local checkout | .memora/worktrees/<name> | portable bundle
+```
+
+`--on local` 留在当前检出。`--on worktree` 在 `.memora/worktrees/<name>` 建立隔离工作树。`--on bundle`（也接受 `cloud`）只写出可移植会话、brief 和 Git 边界，供另一台机器或另一个产品导入。脏工作区切换分支需要 `--dirty stash` 或 `--dirty keep`。`--include-uncommitted` 用 `git stash create` 把未提交改动带进新 worktree。
+
+格式与转换见 [session JSONL](../../docs/session-jsonl.md)。
 
 ## 使用约束
 

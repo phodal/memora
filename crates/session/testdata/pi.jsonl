@@ -1,0 +1,3 @@
+{"type":"session","id":"pi-1","cwd":"/repo"}
+{"type":"message","message":{"role":"user","content":"What command runs one test?"}}
+{"type":"message","message":{"role":"assistant","content":"Use cargo test retry_payment."}}

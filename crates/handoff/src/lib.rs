@@ -12,6 +12,7 @@ mod error;
 mod freshness;
 mod git;
 mod identity;
+mod landing;
 mod model;
 mod pack;
 mod store;
@@ -47,6 +48,7 @@ pub use git::{
     push_object, push_ref, read_ref, write_ref, write_ref_object,
 };
 pub use identity::{SessionProvider, imported_session_token, native_id_from_imported};
+pub use landing::{ContinueTarget, DirtyPolicy, LandingReport, LandingRequest, land_workspace};
 pub use model::{
     ENVELOPE_SCHEMA, GIT_REF_PREFIX, Handoff, HandoffDraft, HandoffEnvelope, HandoffPayload,
     HandoffStatus, TargetConstraints, content_hash,

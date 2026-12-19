@@ -274,6 +274,30 @@ struct HandoffPull {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct SessionConvert {
+    /// Inline native or universal JSONL. Filesystem transcript paths are rejected.
+    content: String,
+    provider: Option<String>,
+    portable: Option<bool>,
+    export: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SessionContinue {
+    /// Inline native or universal JSONL. Filesystem transcript paths are rejected.
+    content: String,
+    provider: Option<String>,
+    /// local, worktree, or bundle.
+    on: Option<String>,
+    name: Option<String>,
+    branch: Option<String>,
+    dirty: Option<String>,
+    include_uncommitted: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct WorkItemArg {
     id: Option<String>,
     title: Option<String>,
@@ -1036,6 +1060,38 @@ impl Server {
     )]
     fn handoff_resume(&self, Parameters(p): Parameters<HandoffId>) -> Reply {
         self.call(|db| db.handoff_resume(&p.id, now()))
+    }
+
+    #[tool(
+        name = "session.convert",
+        description = "Convert inline native session JSONL into memora.session/v1 or a supported export. Does not accept a filesystem transcript path."
+    )]
+    fn session_convert(&self, Parameters(p): Parameters<SessionConvert>) -> Reply {
+        self.call(|db| {
+            let provider =
+                memora_session::Provider::parse(p.provider.as_deref().unwrap_or("auto"))?;
+            let export =
+                memora_session::ExportTarget::parse(p.export.as_deref().unwrap_or("universal"))?;
+            db.session_convert(&p.content, provider, p.portable.unwrap_or(true), export)
+        })
+    }
+
+    #[tool(
+        name = "session.continue",
+        description = "Continue an inline session on the local checkout, a worktree, or a portable bundle. Does not accept a filesystem transcript path and does not provision a cloud VM."
+    )]
+    fn session_continue(&self, Parameters(p): Parameters<SessionContinue>) -> Reply {
+        self.call(|db| {
+            db.continue_on(&memora_runtime::ContinueRequest {
+                source: memora_runtime::ContinueSource::Text(p.content),
+                provider: memora_session::Provider::parse(p.provider.as_deref().unwrap_or("auto"))?,
+                target: memora_handoff::ContinueTarget::parse(p.on.as_deref().unwrap_or("bundle"))?,
+                name: p.name,
+                branch: p.branch,
+                dirty: memora_handoff::DirtyPolicy::parse(p.dirty.as_deref().unwrap_or("fail"))?,
+                include_uncommitted: p.include_uncommitted.unwrap_or(false),
+            })
+        })
     }
 
     #[tool(

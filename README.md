@@ -57,7 +57,7 @@ The workspace is a four-layer stack. Dependencies point downward only.
 | Layer | Crates | Responsibility |
 | --- | --- | --- |
 | L0 Foundation | [`memora-storage`](crates/storage), [`memora-model`](crates/model) | Shared SQLite access and local model clients |
-| L1 Domain engines | [`memora-memory`](crates/memory), [`memora-code`](crates/code), [`memora-decision`](crates/decision), [`memora-knowledge`](crates/knowledge), [`memora-context`](crates/context), [`memora-handoff`](crates/handoff) | Import and review, code index and search, decision rules, Domain IR, retrieval and byte-budget packing, structured session handoff |
+| L1 Domain engines | [`memora-memory`](crates/memory), [`memora-code`](crates/code), [`memora-decision`](crates/decision), [`memora-knowledge`](crates/knowledge), [`memora-context`](crates/context), [`memora-handoff`](crates/handoff), [`memora-session`](crates/session) | Import and review, code index and search, decision rules, Domain IR, retrieval and byte-budget packing, structured session handoff, universal session JSONL |
 | L2 Application runtime | [`memora-runtime`](crates/runtime) | `MemoraService` plus workbench orchestration |
 | L3 Host adapters | [`memora`](src/lib.rs), [`desktop/`](desktop) | CLI, MCP, Web HTTP, and the native desktop app |
 
@@ -154,6 +154,7 @@ The server does not scan or approve records. It exposes these tools.
 | `knowledge.query`, `knowledge.inspect`, `knowledge.expand` | Search and inspect eligible Domain IR nodes and typed paths |
 | `knowledge.recall` | Assemble a task Context Pack with coverage gaps and grounding |
 | `session_handoff.*` | Create, transfer, accept and resume structured session handoffs |
+| `session.convert`, `session.continue` | Convert inline transcripts and continue them on local, worktree, or a portable bundle |
 | `handoff.*` | Prepare, accept, read and complete WorkItem handoffs with immutable Context Packs |
 | `checkpoint.list`, `checkpoint.show` | Read native work checkpoints as an intent → session → change → validation → commit/PR graph |
 | `checkpoint.record`, `checkpoint.correlate` | Record a proposed checkpoint or correlate commits; heuristic links stay proposed until review |
@@ -188,6 +189,8 @@ memora web
 | Build Domain IR from project sources | `memora knowledge build` |
 | Assemble a task Context Pack | `memora context-pack "prepare release"` |
 | Hand off a cloud session to local Memora | `memora handoff pull` then `memora handoff resume <id>` |
+| Continue a conversation on a worktree | `memora continue --from session.jsonl --on worktree --name review` |
+| Convert a native transcript | `memora session-convert session.jsonl --to universal --portable` |
 | Record a native work checkpoint | `memora checkpoint create "Add retry helper" --session sess-1 --file src/retry.rs` |
 | Correlate commits with sessions | `memora checkpoint correlate --limit 32` |
 | Review a proposed checkpoint | `memora checkpoint review <id> --approve` |
@@ -237,6 +240,7 @@ Memora does not download model weights. Configure trusted local `llama-server` i
 - [`memora-knowledge`](crates/knowledge) stores Domain IR nodes and typed relations with provenance and review state.
 - [`memora-context`](crates/context) retrieves approved memories and packs them into a byte budget.
 - [`memora-handoff`](crates/handoff) stores structured session handoffs, native work checkpoints, and portable envelopes through Git refs.
+- [`memora-session`](crates/session) converts Claude Code, Codex, Cursor, Pi, Omnigent and Orca transcripts into `memora.session/v1`. See [session JSONL](docs/session-jsonl.md).
 - [`memora-runtime`](crates/runtime) owns `MemoraService` and workbench orchestration.
 - [`src/lib.rs`](src/lib.rs) keeps the `Center` facade. CLI, MCP, the web adapter and the desktop app call `MemoraService`.
 - [`desktop/`](desktop) is a separate workspace. The native UI dispatches workbench commands in-process through [`desktop/src/studio/client.rs`](desktop/src/studio/client.rs). Opening the current session in a browser still starts the loopback HTTP adapter on the same runtime handle.

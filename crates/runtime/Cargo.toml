@@ -29,6 +29,7 @@ memora-context = { path = "../context" }
 memora-code = { path = "../code", optional = true }
 memora-knowledge = { path = "../knowledge" }
 memora-handoff = { path = "../handoff" }
+memora-session = { path = "../session" }
 memora-memory = { path = "../memory" }
 memora-model = { path = "../model" }
 memora-storage = { path = "../storage" }

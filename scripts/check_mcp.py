@@ -73,7 +73,8 @@ def run(binary, root, server=None):
                         ("list", "search", "recall", "explain", "store", "update", "supersede", "verify")}
         checkpoint_tools = {"checkpoint." + s for s in
                             ("list", "show", "correlate", "for_commit", "for_pr", "record")}
-        assert names == memory_tools | handoff_tools | work_tools | checkpoint_tools
+        session_tools = {"session.convert", "session.continue"}
+        assert names == memory_tools | handoff_tools | work_tools | checkpoint_tools | session_tools
         seq = 2
 
         def call(name, expect_error=False, **args):
@@ -110,13 +111,23 @@ def run(binary, root, server=None):
                 return json.loads(result["content"][0]["text"])
             return result["content"][0]["text"]
 
-        return proc, call, handoff, work, checkpoint
+        def session_tool(tool, expect_error=False, raw=False, **args):
+            nonlocal seq
+            seq += 1
+            result = send("tools/call", {"name": "session." + tool, "arguments": args}, seq)
+            assert bool(result.get("isError")) == expect_error, result
+            if expect_error:
+                return result["content"][0]["text"]
+            text = result["content"][0]["text"]
+            return text if raw else json.loads(text)
 
-    enabled, _, _, _, _ = client("project", code=True)
+        return proc, call, handoff, work, checkpoint, session_tool
+
+    enabled, _, _, _, _, _ = client("project", code=True)
     enabled.stdin.close()
     assert enabled.wait(timeout=5) == 0
-    writer, write, write_handoff, write_work, write_checkpoint = client("writer")
-    reader, read, read_handoff, read_work, read_checkpoint = client("reader")
+    writer, write, write_handoff, write_work, write_checkpoint, write_session = client("writer")
+    reader, read, read_handoff, read_work, read_checkpoint, read_session = client("reader")
     try:
         first = write("store", kind="decision", topic="cache", content="Cache uses oak")
         assert read("list") == []
@@ -225,6 +236,23 @@ def run(binary, root, server=None):
         assert shown["intent"] == "Keep checkpoint links proposed until review"
         assert str(root) not in json.dumps(shown)
         write_checkpoint("record", True, intent="Authorization: Bearer abc")
+        claude = (
+            '{"type":"user","uuid":"u1","sessionId":"claude-1","cwd":"/repo",'
+            '"message":{"role":"user","content":"inspect TODO.md"}}\n'
+            '{"type":"assistant","uuid":"a1","message":{"role":"assistant",'
+            '"content":[{"type":"text","text":"Done."}]}}\n'
+        )
+        converted = json.loads(write_session("convert", raw=True, content=claude, portable=True))
+        assert '"schema":"memora.session/v1"' in converted
+        assert "inspect TODO.md" in converted
+        assert "/repo" not in converted
+        write_session("convert", True, content=claude, transcript_path="/tmp/secret.jsonl")
+        continued = write_session("continue", content=claude, on="bundle", name="todo")
+        assert continued["schema_version"] == "memora.continue/v1"
+        assert continued["landing"]["target"] == "bundle"
+        assert "inspect TODO.md" in continued["brief"]
+        resumed = json.loads(read_session("convert", raw=True, content=converted, provider="universal"))
+        assert "Done." in resumed
     finally:
         for proc in (writer, reader):
             proc.stdin.close()

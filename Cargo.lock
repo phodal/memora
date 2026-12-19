@@ -1206,6 +1206,7 @@ dependencies = [
  "memora-memory",
  "memora-model",
  "memora-runtime",
+ "memora-session",
  "memora-storage",
  "rmcp",
  "rusqlite",
@@ -1335,6 +1336,7 @@ dependencies = [
  "memora-knowledge",
  "memora-memory",
  "memora-model",
+ "memora-session",
  "memora-storage",
  "notify",
  "rusqlite",
@@ -1344,6 +1346,18 @@ dependencies = [
  "tokio",
  "walkdir",
  "zstd",
+]
+
+[[package]]
+name = "memora-session"
+version = "0.0.2"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "memora-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ pub use memora_model as model;
 pub use memora_runtime::WorkbenchHandle;
 pub use memora_runtime::{self as runtime, MemoraService};
 pub use memora_runtime::{ResumePack, TransferReport};
+pub use memora_session as portable_session;
 pub use memora_storage as storage;
 use std::path::Path;
 

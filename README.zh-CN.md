@@ -169,6 +169,8 @@ Rust 宿主可以单独使用 [memora-memory](crates/memory) 做采集和审核�
 
 云端或远端 Agent 可通过 `memora handoff export/push` 把结构化交接单写到 `refs/memora/handoffs/<id>` 或 `.memora-handoff.json`。本地执行 `memora handoff pull/import` 后，用 `resume` 查看工作区漂移并生成接手 brief。MCP 对应工具为 `session_handoff.*`。同一项目内的 WorkItem 交接使用 `memora handoff prepare|get|claim|context|complete` 和 MCP `handoff.*`。详见 [memora-handoff](crates/handoff)。
 
+要对齐 Cursor Continue On，先用 `memora session-convert` 把 Claude Code、Codex、Cursor、Pi、Omnigent 或 Orca 的 transcript 转成 `memora.session/v1`，再用 `memora continue --on local|worktree|bundle` 落到当前检出、隔离 worktree 或可移植包。MCP 对应 `session.convert` 与 `session.continue`，只接受内联 JSONL。格式见 [session JSONL](docs/session-jsonl.md)。
+
 Rust 消费方可用 `cargo add memora --path ../memora --no-default-features` 跳过 CLI、MCP 与 Web 依赖。`Center::open(db_path, project_dir)` 与 `MemoraService::open(db_path, project_dir)` 绑定项目。调用时传入 Unix 秒，示例见 [生命周期测试](tests/lifecycle.rs)。桌面端进程内调用 `MemoraService` 与 `WorkbenchHandle`，命令入口见 `desktop/src/studio/client.rs`。在浏览器打开当前会话时，仍使用回环工作台 URL。
 
 ## 隐私

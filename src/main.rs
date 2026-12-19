@@ -376,6 +376,39 @@ enum Command {
         #[command(subcommand)]
         action: Box<HandoffCmd>,
     },
+    /// Convert a native agent transcript into the universal session JSONL.
+    SessionConvert {
+        /// Native or universal session JSONL path.
+        from: PathBuf,
+        #[arg(long, default_value = "auto")]
+        provider: String,
+        #[arg(long, default_value = "universal")]
+        to: String,
+        /// Drop absolute workspace paths from the converted session.
+        #[arg(long)]
+        portable: bool,
+    },
+    /// Continue a conversation on this checkout, a worktree, or a portable bundle.
+    Continue {
+        /// Native or universal session JSONL path.
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long, default_value = "auto")]
+        provider: String,
+        /// local, worktree, or bundle. cloud is accepted as bundle.
+        #[arg(long, default_value = "local")]
+        on: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        branch: Option<String>,
+        /// fail, stash, or keep when a local checkout is dirty.
+        #[arg(long, default_value = "fail")]
+        dirty: String,
+        /// Copy uncommitted changes into a new worktree.
+        #[arg(long)]
+        include_uncommitted: bool,
+    },
     /// Record, correlate and review native work checkpoints.
     Checkpoint {
         #[command(subcommand)]
@@ -1130,6 +1163,41 @@ fn main() -> Result<()> {
                 Ok(())
             }
         },
+        Command::SessionConvert {
+            from,
+            provider,
+            to,
+            portable,
+        } => {
+            let text = std::fs::read_to_string(&from)?;
+            print!(
+                "{}",
+                service.session_convert(
+                    &text,
+                    memora::portable_session::Provider::parse(&provider)?,
+                    portable,
+                    memora::portable_session::ExportTarget::parse(&to)?,
+                )?
+            );
+            Ok(())
+        }
+        Command::Continue {
+            from,
+            provider,
+            on,
+            name,
+            branch,
+            dirty,
+            include_uncommitted,
+        } => output(service.continue_on(&memora::runtime::ContinueRequest {
+            source: memora::runtime::ContinueSource::Path(from),
+            provider: memora::portable_session::Provider::parse(&provider)?,
+            target: memora::handoff::ContinueTarget::parse(&on)?,
+            name,
+            branch,
+            dirty: memora::handoff::DirtyPolicy::parse(&dirty)?,
+            include_uncommitted,
+        })?),
         Command::Handoff { action } => match *action {
             HandoffCmd::Create(create) => {
                 let HandoffCreate {

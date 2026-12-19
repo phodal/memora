@@ -1,0 +1,4 @@
+{"type":"user","uuid":"user-1","sessionId":"a1b2c3d4-1234-5678-9abc-def012345678","cwd":"/repo","message":{"role":"user","content":"inspect TODO.md"}}
+{"type":"assistant","uuid":"assistant-1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_read_1","name":"Read","input":{"file_path":"TODO.md"}}]}}
+{"type":"user","uuid":"result-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_read_1","content":"contents"}]}}
+{"type":"assistant","uuid":"assistant-2","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}

@@ -6,9 +6,12 @@
 *.sqlite*
 *.json
 *.jsonl*
+!crates/**/testdata/
+!crates/**/testdata/**
 *.log
 *.zst
 *.ndjson
+.memora/
 .DS_Store
 /memories/
 /exports/
