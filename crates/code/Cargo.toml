@@ -59,4 +59,4 @@ tree-sitter-language = "0.1"
 tempfile = "3"
 
 [build-dependencies]
-cc = "1.15.0"
+cc = "1"
