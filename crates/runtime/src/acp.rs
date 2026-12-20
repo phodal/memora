@@ -65,13 +65,17 @@ impl AcpHost {
         }
     }
 
-    fn session_cancel_flag(&self, session_id: &str) -> Arc<AtomicBool> {
+    fn begin_turn(&self, session_id: &str) -> Arc<AtomicBool> {
+        let token = Arc::new(AtomicBool::new(false));
         self.cancelled
             .lock()
             .unwrap()
-            .entry(session_id.to_string())
-            .or_insert_with(|| Arc::new(AtomicBool::new(false)))
-            .clone()
+            .insert(session_id.to_string(), token.clone());
+        token
+    }
+
+    fn turn_cancelled(cancel: &AtomicBool, turn: &AtomicBool) -> bool {
+        TurnCancel { cancel, turn }.is_cancelled()
     }
 
     fn require_session(&self, session_id: &str) -> Result<()> {
@@ -91,7 +95,17 @@ impl AcpHost {
             .unwrap_or_default()
     }
 
-    fn remember_turn(&self, session_id: &str, question: &str, answer: &str) {
+    fn remember_turn(
+        &self,
+        session_id: &str,
+        question: &str,
+        answer: &str,
+        cancel: &AtomicBool,
+        turn: &AtomicBool,
+    ) {
+        if Self::turn_cancelled(cancel, turn) {
+            return;
+        }
         let mut sessions = self.sessions.lock().unwrap();
         let Some(session) = sessions.get_mut(session_id) else {
             return;
@@ -263,6 +277,7 @@ impl AcpHost {
         query: &str,
         context: &str,
         cancel: &AtomicBool,
+        turn: &AtomicBool,
         emit: &mut dyn FnMut(ServerUpdate) -> bool,
     ) -> Result<LocalOutcome> {
         let settings = {
@@ -270,12 +285,15 @@ impl AcpHost {
             memora_model::Settings::read(service.connection())?
         };
         let key = memora_model::chat_key(settings.chat)?;
+        if Self::turn_cancelled(cancel, turn) {
+            return Ok(LocalOutcome::Cancelled);
+        }
         let model =
             match memora_memory::models::catalog(settings.chat, key.as_deref(), &settings.model) {
                 Ok(model) => model,
                 Err(_) => return Ok(LocalOutcome::Unavailable),
             };
-        if cancel.load(Ordering::Relaxed) {
+        if Self::turn_cancelled(cancel, turn) {
             return Ok(LocalOutcome::Cancelled);
         }
         let question = if context.trim().is_empty() {
@@ -293,7 +311,7 @@ impl AcpHost {
             &model,
             &history,
             &question,
-            cancel,
+            TurnCancel { cancel, turn },
             &mut |chunk| {
                 answer.push_str(&chunk);
                 emit(ServerUpdate::Message(chunk))
@@ -301,7 +319,7 @@ impl AcpHost {
         ) {
             Ok(true) => Ok(LocalOutcome::Answered),
             Ok(false) => Ok(LocalOutcome::Cancelled),
-            Err(_) if cancel.load(Ordering::Relaxed) => Ok(LocalOutcome::Cancelled),
+            Err(_) if Self::turn_cancelled(cancel, turn) => Ok(LocalOutcome::Cancelled),
             Err(err) => Err(err),
         }
     }
@@ -309,6 +327,7 @@ impl AcpHost {
     fn stream_text(
         text: &str,
         cancel: &AtomicBool,
+        turn: &AtomicBool,
         emit: &mut dyn FnMut(ServerUpdate) -> bool,
     ) -> TurnStop {
         if text.is_empty() {
@@ -316,7 +335,7 @@ impl AcpHost {
         }
         let mut chunk = String::new();
         for ch in text.chars() {
-            if cancel.load(Ordering::Relaxed) {
+            if Self::turn_cancelled(cancel, turn) {
                 return TurnStop::Cancelled;
             }
             chunk.push(ch);
@@ -332,7 +351,7 @@ impl AcpHost {
         TurnStop::EndTurn
     }
 
-    fn hold_for_cancel(cancel: &AtomicBool) {
+    fn hold_for_cancel(cancel: &AtomicBool, turn: &AtomicBool) {
         let Ok(raw) = std::env::var("MEMORA_ACP_HOLD_MS") else {
             return;
         };
@@ -341,11 +360,23 @@ impl AcpHost {
         };
         let deadline = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < deadline {
-            if cancel.load(Ordering::Relaxed) {
+            if Self::turn_cancelled(cancel, turn) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TurnCancel<'a> {
+    cancel: &'a AtomicBool,
+    turn: &'a AtomicBool,
+}
+
+impl TurnCancel<'_> {
+    fn is_cancelled(self) -> bool {
+        self.cancel.load(Ordering::Relaxed) || self.turn.load(Ordering::Relaxed)
     }
 }
 
@@ -355,7 +386,7 @@ fn stream_local_chat(
     model: &str,
     history: &[serde_json::Value],
     question: &str,
-    cancel: &AtomicBool,
+    cancel: TurnCancel<'_>,
     emit: &mut dyn FnMut(String) -> bool,
 ) -> Result<bool> {
     let mut messages = vec![json!({
@@ -372,8 +403,14 @@ fn stream_local_chat(
         "max_tokens": 2048,
         "chat_template_kwargs": {"enable_thinking": false}
     });
+    if cancel.is_cancelled() {
+        return Ok(false);
+    }
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
+    if cancel.is_cancelled() {
+        return Ok(false);
+    }
     stream.set_read_timeout(Some(READ_SLICE))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     let body = serde_json::to_vec(&payload)?;
@@ -396,7 +433,7 @@ fn stream_local_chat(
     };
     let mut headers = Vec::new();
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             reader.shutdown();
             return Ok(false);
         }
@@ -432,7 +469,7 @@ fn stream_local_chat(
     let mut done = false;
     let mut answer = String::new();
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             return Ok(false);
         }
         let mut line = String::new();
@@ -455,7 +492,7 @@ fn stream_local_chat(
                 }
             }
             Err(err) if is_timeout(&err) => continue,
-            Err(_) if cancel.load(Ordering::Relaxed) => return Ok(false),
+            Err(_) if cancel.is_cancelled() => return Ok(false),
             Err(err) => return Err(err.into()),
         }
     }
@@ -472,7 +509,7 @@ fn is_timeout(err: &std::io::Error) -> bool {
 
 struct CancelReader<'a> {
     stream: TcpStream,
-    cancel: &'a AtomicBool,
+    cancel: TurnCancel<'a>,
     buf: Vec<u8>,
 }
 
@@ -484,7 +521,7 @@ impl CancelReader<'_> {
 
 impl Read for CancelReader<'_> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        if self.cancel.load(Ordering::Relaxed) {
+        if self.cancel.is_cancelled() {
             self.shutdown();
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
@@ -616,10 +653,9 @@ impl ServerHost for AcpHost {
         emit: &mut dyn FnMut(ServerUpdate) -> bool,
     ) -> Result<TurnStop> {
         self.require_session(session_id)?;
-        let flag = self.session_cancel_flag(session_id);
-        flag.store(false, Ordering::Relaxed);
-        Self::hold_for_cancel(cancel);
-        if cancel.load(Ordering::Relaxed) || flag.load(Ordering::Relaxed) {
+        let turn = self.begin_turn(session_id);
+        Self::hold_for_cancel(cancel, &turn);
+        if Self::turn_cancelled(cancel, &turn) {
             return Ok(TurnStop::Cancelled);
         }
         if !context.trim().is_empty()
@@ -631,15 +667,22 @@ impl ServerHost for AcpHost {
         }
         let mut answer = String::new();
         let mut streamed = false;
-        let stop = match self.local_answer(session_id, prompt, context, cancel, &mut |update| {
-            if let ServerUpdate::Message(text) = &update {
-                streamed = true;
-                answer.push_str(text);
-            }
-            emit(update)
-        }) {
+        let stop = match self.local_answer(
+            session_id,
+            prompt,
+            context,
+            cancel,
+            &turn,
+            &mut |update| {
+                if let ServerUpdate::Message(text) = &update {
+                    streamed = true;
+                    answer.push_str(text);
+                }
+                emit(update)
+            },
+        ) {
             Ok(LocalOutcome::Answered) => {
-                if cancel.load(Ordering::Relaxed) {
+                if Self::turn_cancelled(cancel, &turn) {
                     TurnStop::Cancelled
                 } else {
                     TurnStop::EndTurn
@@ -660,18 +703,22 @@ impl ServerHost for AcpHost {
                     )
                 };
                 answer = body.clone();
-                Self::stream_text(&body, cancel, emit)
+                Self::stream_text(&body, cancel, &turn, emit)
             }
         };
+        if Self::turn_cancelled(cancel, &turn) {
+            return Ok(TurnStop::Cancelled);
+        }
         if stop == TurnStop::EndTurn {
-            self.remember_turn(session_id, prompt, &answer);
+            self.remember_turn(session_id, prompt, &answer, cancel, &turn);
         }
         Ok(stop)
     }
 
     fn cancel(&self, session_id: &str) {
-        self.session_cancel_flag(session_id)
-            .store(true, Ordering::Relaxed);
+        if let Some(turn) = self.cancelled.lock().unwrap().get(session_id) {
+            turn.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -684,6 +731,15 @@ impl AcpHost {
     #[cfg(test)]
     fn assemble_count(&self) -> u64 {
         self.assemble_count.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    fn history_text(&self, session_id: &str) -> String {
+        self.session_history(session_id)
+            .iter()
+            .filter_map(|item| item.get("content")?.as_str().map(str::to_string))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -985,6 +1041,111 @@ mod tests {
             "cancel waited {:?}",
             started.elapsed()
         );
+        Ok(())
+    }
+
+    fn spawn_delayed_catalog_model(
+        delay: Duration,
+        requests: mpsc::Sender<String>,
+    ) -> (u16, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for incoming in listener.incoming().take(8) {
+                let mut stream = incoming.unwrap();
+                let request = read_http_request(&mut stream);
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+                if path.starts_with("/v1/models") {
+                    thread::sleep(delay);
+                    let payload = r#"{"data":[{"id":"fixture"}]}"#;
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                        payload.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    continue;
+                }
+                let body = request.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                let _ = requests.send(body);
+                let payload = "data: {\"choices\":[{\"delta\":{\"content\":\"fresh turn\"}}]}\n\ndata: [DONE]\n\n";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn cancelled_turn_stays_cancelled_when_the_next_prompt_starts() -> Result<()> {
+        let (tx, rx) = mpsc::channel();
+        let (port, _server) = spawn_delayed_catalog_model(Duration::from_millis(800), tx);
+        let dir = tempfile::tempdir()?;
+        let service = MemoraService::open(":memory:", dir.path())?;
+        memora_model::Settings {
+            chat: port,
+            embedding: 18885,
+            model: "fixture".into(),
+        }
+        .save(service.connection())?;
+        let host = Arc::new(AcpHost::new(service));
+        let session = host.new_session(dir.path())?;
+        let first =
+            host.recall_context(&session, "cancelled-turn-token", &AtomicBool::new(false))?;
+        let first_cancel = Arc::new(AtomicBool::new(false));
+        let worker_host = host.clone();
+        let worker_session = session.clone();
+        let worker_cancel = first_cancel.clone();
+        let worker_context = first.text.clone();
+        let worker = thread::spawn(move || {
+            worker_host.prompt(
+                &worker_session,
+                "cancelled-turn-token",
+                &worker_context,
+                &worker_cancel,
+                &mut |_| true,
+            )
+        });
+        thread::sleep(Duration::from_millis(80));
+        first_cancel.store(true, Ordering::Relaxed);
+        host.cancel(&session);
+        assert!(
+            first_cancel.load(Ordering::Relaxed),
+            "cancelled turn token was reset"
+        );
+
+        let second = host.recall_context(&session, "fresh-turn-token", &AtomicBool::new(false))?;
+        let second_cancel = AtomicBool::new(false);
+        let second_stop = host.prompt(
+            &session,
+            "fresh-turn-token",
+            &second.text,
+            &second_cancel,
+            &mut |_| true,
+        )?;
+        assert_eq!(second_stop, TurnStop::EndTurn);
+        assert!(
+            first_cancel.load(Ordering::Relaxed),
+            "starting the next prompt reset the cancelled turn token"
+        );
+        let first_stop = worker.join().unwrap()?;
+        assert_eq!(first_stop, TurnStop::Cancelled);
+        assert!(
+            first_cancel.load(Ordering::Relaxed),
+            "cancelled turn token did not stay cancelled"
+        );
+        let history = host.history_text(&session);
+        assert!(
+            !history.contains("cancelled-turn-token"),
+            "cancelled turn wrote history: {history}"
+        );
+        assert!(
+            history.contains("fresh-turn-token"),
+            "follow-up turn missing from history: {history}"
+        );
+        let _ = rx.recv_timeout(Duration::from_secs(3))?;
         Ok(())
     }
 }

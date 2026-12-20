@@ -194,15 +194,16 @@ fn agent_from_state(state: Arc<ServerState>) -> impl acp::ConnectTo<agent_client
                     return Err(acp::Error::invalid_params());
                 }
                 let cancel_flag = {
-                    let sessions = prompt.sessions.lock().unwrap();
-                    let Some(session) = sessions.get(&session_id) else {
+                    let mut sessions = prompt.sessions.lock().unwrap();
+                    let Some(session) = sessions.get_mut(&session_id) else {
                         return Err(acp::Error::invalid_params());
                     };
                     if session.running.swap(true, Ordering::Relaxed) {
                         return Err(acp::Error::invalid_params());
                     }
-                    session.cancel.store(false, Ordering::Relaxed);
-                    session.cancel.clone()
+                    let token = Arc::new(AtomicBool::new(false));
+                    session.cancel = token.clone();
+                    token
                 };
                 let host = prompt.host.clone();
                 let sessions = prompt.clone();
@@ -432,7 +433,9 @@ mod tests {
     use super::*;
     use agent_client_protocol::{
         Client,
-        schema::v1::{InitializeRequest, NewSessionRequest, PromptRequest, StopReason},
+        schema::v1::{
+            CancelNotification, InitializeRequest, NewSessionRequest, PromptRequest, StopReason,
+        },
     };
 
     #[test]
@@ -495,5 +498,109 @@ mod tests {
             .prompt(&session, "hold", "", &cancel, &mut |_| true)
             .unwrap();
         assert_eq!(stop, TurnStop::Cancelled);
+    }
+
+    struct DelayedCancelHost {
+        inner: StubHost,
+        seen: Mutex<Vec<(String, bool)>>,
+    }
+
+    impl ServerHost for DelayedCancelHost {
+        fn identity(&self) -> ServerIdentity {
+            self.inner.identity()
+        }
+
+        fn initialize(&self) -> Result<()> {
+            self.inner.initialize()
+        }
+
+        fn new_session(&self, cwd: &Path) -> Result<String> {
+            self.inner.new_session(cwd)
+        }
+
+        fn recall_context(
+            &self,
+            session_id: &str,
+            query: &str,
+            cancel: &AtomicBool,
+        ) -> Result<RecalledContext> {
+            self.inner.recall_context(session_id, query, cancel)
+        }
+
+        fn prompt(
+            &self,
+            session_id: &str,
+            prompt: &str,
+            context: &str,
+            cancel: &AtomicBool,
+            emit: &mut dyn FnMut(ServerUpdate) -> bool,
+        ) -> Result<TurnStop> {
+            if prompt == "linger" {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                let cancelled = cancel.load(Ordering::Relaxed);
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push((prompt.to_string(), cancelled));
+                if cancelled {
+                    return Ok(TurnStop::Cancelled);
+                }
+                let _ = emit(ServerUpdate::Message("resurrected".into()));
+                return Ok(TurnStop::EndTurn);
+            }
+            self.inner.prompt(session_id, prompt, context, cancel, emit)
+        }
+
+        fn cancel(&self, session_id: &str) {
+            self.inner.cancel(session_id);
+        }
+    }
+
+    #[test]
+    fn cancelled_turn_token_stays_set_after_the_next_prompt() {
+        let host = Arc::new(DelayedCancelHost {
+            inner: StubHost::new("."),
+            seen: Mutex::new(Vec::new()),
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let host_for_client = host.clone();
+            Client
+                .builder()
+                .connect_with(agent(host_for_client), async |conn| {
+                    conn.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                        .block_task()
+                        .await?;
+                    let session = conn
+                        .send_request(NewSessionRequest::new(PathBuf::from(".")))
+                        .block_task()
+                        .await?;
+                    let first = conn.send_request(PromptRequest::new(
+                        session.session_id.clone(),
+                        vec![ContentBlock::Text(TextContent::new("linger"))],
+                    ));
+                    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                    conn.send_notification(CancelNotification::new(session.session_id.clone()))?;
+                    let cancelled = first.block_task().await?;
+                    assert_eq!(cancelled.stop_reason, StopReason::Cancelled);
+                    let second = conn
+                        .send_request(PromptRequest::new(
+                            session.session_id,
+                            vec![ContentBlock::Text(TextContent::new("hello"))],
+                        ))
+                        .block_task()
+                        .await?;
+                    assert_eq!(second.stop_reason, StopReason::EndTurn);
+                    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        });
+        let seen = host.seen.lock().unwrap().clone();
+        assert_eq!(seen, vec![("linger".into(), true)], "{seen:?}");
     }
 }
