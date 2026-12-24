@@ -145,7 +145,18 @@ impl Server {
     }
 }
 
-#[tool_router]
+impl Server {
+    /// The unfiltered business catalog shared by serving and discovery evaluation.
+    /// Feature-specific graph and compact routes are added by the serving policy.
+    fn tool_router() -> ToolRouter<Self> {
+        Self::discovery_router()
+            + Self::code_router()
+            + Self::memory_router()
+            + Self::workflow_router()
+    }
+}
+
+#[tool_router(router = discovery_router)]
 impl Server {
     #[tool(
         name = "tool.search",

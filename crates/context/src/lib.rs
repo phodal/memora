@@ -218,15 +218,24 @@ impl<'a> ContextEngine<'a> {
         let preview = if trial.is_empty() {
             actual.context.clone()
         } else {
-            Context::trial(
-                &results,
+            // Retain withheld records in the human-facing inspection results,
+            // but do not let the trial's active fallback reintroduce them.
+            let deliverable: Vec<_> = results
+                .iter()
+                .filter(|record| !withheld.contains(&record.id))
+                .cloned()
+                .collect();
+            let mut preview = Context::trial(
+                &deliverable,
                 &mixed,
                 trial,
                 q.budget,
                 q.limit,
                 &scoring.passages,
                 q,
-            )
+            );
+            preview.withheld = withheld.clone();
+            preview
         };
         results.extend(mixed.into_iter().filter(|m| m.state != State::Active));
         // Keep eligible records even when only pending records are indexed.

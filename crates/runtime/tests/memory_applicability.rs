@@ -552,3 +552,65 @@ fn task_context_and_task_evidence_withhold_stale_code_bound_memory() -> Result<(
     );
     Ok(())
 }
+
+#[test]
+fn workbench_trial_never_reintroduces_withheld_active_memory() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    init_repo(dir.path(), "fn retry() {\n    1;\n}\n");
+    let db = dir.path().join("memora.db");
+    let mut service = MemoraService::open(&db, dir.path())?;
+    let stale = approve(
+        &mut service,
+        "Keep retry bounded while charging payment",
+        10,
+    )?;
+    bind_retry(&service, stale)?;
+    let pending = service.propose(
+        "local",
+        proposal("Keep retry bounded while charging invoices"),
+        12,
+    )?;
+    drop(service);
+    let mut workbench = memora_runtime::Workbench::open(
+        db,
+        dir.path().to_path_buf(),
+        Some(dir.path().to_path_buf()),
+    )?;
+    fs::write(dir.path().join("retry.rs"), "fn retry() {\n    8;\n}\n")?;
+    let actual = workbench.dispatch(
+        memora_runtime::Command::Lab {
+            task: "retry bounded charging".into(),
+            budget: 4096,
+            trial: vec![pending],
+        },
+        None,
+        13,
+    )?;
+    let has_id = |field: &str, id| {
+        actual[field]["selected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_i64() == Some(id))
+    };
+    assert!(!has_id("actual", stale), "{actual}");
+    assert!(has_id("preview", pending), "{actual}");
+    assert!(!has_id("preview", stale), "{actual}");
+    assert!(
+        actual["preview"]["withheld"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_i64() == Some(stale)),
+        "{actual}"
+    );
+    assert!(
+        actual["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["id"].as_i64() == Some(stale)),
+        "{actual}"
+    );
+    Ok(())
+}

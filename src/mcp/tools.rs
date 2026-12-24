@@ -302,10 +302,7 @@ pub(super) async fn serve_async(
         search::PREFIX_PAGE
     );
     let session_id = normalize_bound_session(session_id)?;
-    let mut tool_router = Server::tool_router()
-        + Server::code_router()
-        + Server::memory_router()
-        + Server::workflow_router();
+    let mut tool_router = Server::tool_router();
     ensure!(
         !(code_only && enable_code),
         "--code-only conflicts with --code"
