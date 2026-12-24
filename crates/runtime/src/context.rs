@@ -47,21 +47,11 @@ impl Library {
                 let mut query = memora_context::ContextRequest::new(question, 6000);
                 query.limit = Some(8);
                 let engine = memora_context::ContextEngine::new(&self.db, &path);
-                let ranked = engine.inspect(&query, now)?;
-                let stale = crate::applicability::stale_ids_at(
-                    &self.db,
-                    &path,
-                    &ranked
-                        .candidates
-                        .iter()
-                        .map(|candidate| candidate.id)
-                        .collect::<Vec<_>>(),
-                )?;
-                let context = if stale.is_empty() {
-                    ranked.context
-                } else {
-                    engine.inspect_excluding(&query, now, &stale)?.context
-                };
+                let context = engine
+                    .inspect_with_filter(&query, now, |ids| {
+                        crate::applicability::stale_ids_at(&self.db, &path, ids)
+                    })?
+                    .context;
                 a.ids = context.selected;
                 a.text = context.text;
             }

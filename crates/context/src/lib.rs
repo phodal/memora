@@ -117,8 +117,20 @@ impl<'a> ContextEngine<'a> {
         Ok(self.inspect(q, now)?.context)
     }
     pub fn inspect(&self, q: &ContextRequest, now: i64) -> Result<RecallTrace> {
+        self.inspect_with_filter(q, now, |_| Ok(Vec::new()))
+    }
+
+    /// Rank once, then run `filter` over the ranked candidate IDs to determine
+    /// which records to withhold before budget packing. Avoids double scoring
+    /// and model inference when stale records must be excluded.
+    pub fn inspect_with_filter(
+        &self,
+        q: &ContextRequest,
+        now: i64,
+        filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
+    ) -> Result<RecallTrace> {
         let mut scoring = Scoring::load(self, q, now, false)?;
-        Ok(self.active(q, now, &mut scoring, &[])?.0)
+        Ok(self.active_with_filter(q, now, &mut scoring, filter)?.0)
     }
 
     /// Rank as usual, then pack only memories whose IDs are not in `exclude`.
@@ -130,8 +142,7 @@ impl<'a> ContextEngine<'a> {
         now: i64,
         exclude: &[i64],
     ) -> Result<RecallTrace> {
-        let mut scoring = Scoring::load(self, q, now, false)?;
-        Ok(self.active(q, now, &mut scoring, exclude)?.0)
+        self.inspect_with_filter(q, now, |_| Ok(exclude.to_vec()))
     }
 
     /// Return the exact approved records used to select passages. A caller
@@ -142,15 +153,27 @@ impl<'a> ContextEngine<'a> {
         q: &ContextRequest,
         now: i64,
     ) -> Result<(Context, Vec<Memory>)> {
+        self.recall_with_sources_filtered(q, now, |_| Ok(Vec::new()))
+    }
+
+    /// Single-pass variant of [`Self::recall_with_sources`] that lets the
+    /// caller withhold ineligible (e.g. stale code-bound) candidate IDs before
+    /// budget packing.
+    pub fn recall_with_sources_filtered(
+        &self,
+        q: &ContextRequest,
+        now: i64,
+        filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
+    ) -> Result<(Context, Vec<Memory>)> {
         let mut scoring = Scoring::load(self, q, now, false)?;
-        let (trace, mut eligible) = self.active(q, now, &mut scoring, &[])?;
+        let (trace, mut eligible) = self.active_with_filter(q, now, &mut scoring, filter)?;
         eligible.retain(|memory| trace.context.selected.contains(&memory.id));
         Ok((trace.context, eligible))
     }
 
     /// Compute the real projection first. A trial cannot take a slot from it.
     pub fn simulate(&self, q: &ContextRequest, trial: &[i64], now: i64) -> Result<Inspection> {
-        self.simulate_excluding(q, trial, now, &[])
+        self.simulate_with_filter(q, trial, now, |_| Ok(Vec::new()))
     }
 
     pub fn simulate_excluding(
@@ -160,12 +183,25 @@ impl<'a> ContextEngine<'a> {
         now: i64,
         exclude: &[i64],
     ) -> Result<Inspection> {
+        self.simulate_with_filter(q, trial, now, |_| Ok(exclude.to_vec()))
+    }
+
+    /// Single-pass simulation with a candidate withholding filter evaluated
+    /// once over the ranked active candidates.
+    pub fn simulate_with_filter(
+        &self,
+        q: &ContextRequest,
+        trial: &[i64],
+        now: i64,
+        filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
+    ) -> Result<Inspection> {
         let mut scoring = Scoring::load(self, q, now, true)?;
-        let (actual, mut results) = self.active(q, now, &mut scoring, exclude)?;
+        let (actual, mut results) = self.active_with_filter(q, now, &mut scoring, filter)?;
+        let withheld = &actual.context.withheld;
         let mixed: Vec<_> = retrieval::blend(self.db, self.project, q, now, true, &scoring.scores)?
             .into_iter()
             .map(|r| r.memory)
-            .filter(|memory| !exclude.contains(&memory.id))
+            .filter(|memory| !withheld.contains(&memory.id))
             .collect();
         scoring.prepare_passages(&mixed, q);
         #[cfg(feature = "local-model")]
@@ -212,12 +248,12 @@ impl<'a> ContextEngine<'a> {
         })
     }
 
-    fn active(
+    fn active_with_filter(
         &self,
         q: &ContextRequest,
         now: i64,
         scoring: &mut Scoring,
-        exclude: &[i64],
+        filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
     ) -> Result<(RecallTrace, Vec<Memory>)> {
         let scores = scoring.active.as_ref().unwrap_or(&scoring.scores);
         let ranked = retrieval::blend(self.db, self.project, q, now, false, scores)?;
@@ -251,12 +287,15 @@ impl<'a> ContextEngine<'a> {
         };
         #[cfg(not(feature = "local-model"))]
         let (mode, eligible) = (RetrievalMode::Lexical, hits);
+        let candidate_ids: Vec<i64> = signals.iter().map(|(id, _, _)| *id).collect();
+        let exclude = filter(&candidate_ids)?;
         let deliverable: Vec<_> = eligible
             .iter()
             .filter(|memory| !exclude.contains(&memory.id))
             .cloned()
             .collect();
-        let context = Context::bounded(&deliverable, q.budget, q.limit, &scoring.passages, q);
+        let mut context = Context::bounded(&deliverable, q.budget, q.limit, &scoring.passages, q);
+        context.withheld = exclude.clone();
         let candidates = signals
             .into_iter()
             .map(|(id, bytes, signals)| {

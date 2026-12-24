@@ -471,18 +471,11 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             request.mode = mode;
             request.budget = budget;
             request.include_candidates = include_candidates;
-            let mut pack = ContextEngine::for_store(store).context_pack(&request, now)?;
-            let stale = crate::applicability::stale_ids_at(
-                store.connection(),
-                store.project(),
-                &pack
-                    .memory_context
-                    .iter()
-                    .map(|memory| memory.id)
-                    .collect::<Vec<_>>(),
+            let pack = ContextEngine::for_store(store).context_pack_with_filter(
+                &request,
+                now,
+                |ids| crate::applicability::stale_ids_at(store.connection(), store.project(), ids),
             )?;
-            pack.memory_context
-                .retain(|memory| !stale.contains(&memory.id));
             json!(pack)
         }
         Command::KnowledgeReview { id, action } => json!({
@@ -503,17 +496,9 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             let request = ContextRequest::new(task, budget);
             crate::lifecycle::refresh(store, now)?;
             let engine = ContextEngine::for_store(store);
-            let ranked = engine.inspect(&request, now)?;
-            let stale = crate::applicability::stale_ids_at(
-                store.connection(),
-                store.project(),
-                &ranked
-                    .candidates
-                    .iter()
-                    .map(|candidate| candidate.id)
-                    .collect::<Vec<_>>(),
-            )?;
-            let inspection = engine.simulate_excluding(&request, &trial, now, &stale)?;
+            let inspection = engine.simulate_with_filter(&request, &trial, now, |ids| {
+                crate::applicability::stale_ids_at(store.connection(), store.project(), ids)
+            })?;
             use memora_context::RetrievalMode;
             let metric = match inspection.actual.mode {
                 RetrievalMode::Lexical => "词项检索",

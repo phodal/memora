@@ -209,14 +209,26 @@ impl ContextEngine<'_> {
     }
 
     pub fn context_pack(&self, request: &PackRequest, now: i64) -> Result<ContextPack> {
-        assemble(self, request, now)
+        assemble_with_filter(self, request, now, |_| Ok(Vec::new()))
+    }
+
+    /// Assemble a Context Pack while withholding ineligible (e.g. stale
+    /// code-bound) memory candidates before memory budget packing.
+    pub fn context_pack_with_filter(
+        &self,
+        request: &PackRequest,
+        now: i64,
+        filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
+    ) -> Result<ContextPack> {
+        assemble_with_filter(self, request, now, filter)
     }
 }
 
-pub fn assemble(
+pub fn assemble_with_filter(
     engine: &ContextEngine<'_>,
     request: &PackRequest,
     now: i64,
+    filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
 ) -> Result<ContextPack> {
     ensure!(
         !request.query.trim().is_empty() && request.query.len() <= 4096,
@@ -341,7 +353,8 @@ pub fn assemble(
         let mut recall = ContextRequest::new(&request.query, budget.min(4096));
         recall.files = request.files.clone();
         recall.symbols = request.symbols.clone();
-        if let Ok(context) = engine.recall(&recall, now) {
+        if let Ok(trace) = engine.inspect_with_filter(&recall, now, filter) {
+            let context = trace.context;
             for &id in &context.selected {
                 if let Some(mut memory) = active_memory(engine, id, now)?
                     && let Some(content) = context.memory_content(id, &memory.content)

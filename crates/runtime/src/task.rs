@@ -524,8 +524,7 @@ impl MemoraService {
         let history = history_hits(commits, q, &memory.files);
         let mut approved = Vec::new();
         // Candidate recall must not count evidence dropped by the shared budget.
-        crate::lifecycle::refresh(&self.store, now)?;
-        let (recall, sources) = engine.recall_with_sources(&memory, now)?;
+        let (recall, sources) = self.deliver_with_sources(&memory, now)?;
         for source in sources {
             let id = source.id;
             let strength = memora_memory::Strength::load(self.connection(), self.project(), id)?;

@@ -448,3 +448,102 @@ fn deleting_the_only_symbol_withholds_the_anchored_memory() -> Result<()> {
     assert!(recalled.withheld.contains(&id), "{recalled:?}");
     Ok(())
 }
+
+#[test]
+fn task_context_and_task_evidence_withhold_stale_code_bound_memory() -> Result<()> {
+    use memora_code::NavigationSession;
+    use memora_runtime::{EvidenceSource, TaskEvidenceOptions, TaskRequest};
+
+    let dir = tempfile::tempdir()?;
+    init_repo(dir.path(), "fn retry() {\n    1;\n}\n");
+    let mut service = MemoraService::open(":memory:", dir.path())?;
+    let id = approve(&mut service, "Always keep retry bounded in task delivery", 10)?;
+    bind_retry(&service, id)?;
+
+    let mut nav = NavigationSession::default();
+    let req = TaskRequest {
+        query: "Should retry stay bounded in task delivery?",
+        intent: "should",
+        budget: 8192,
+        sessions: false,
+        semantic: false,
+        workspace: "default",
+    };
+    let current_task = service.task_context(req, &mut nav, 12)?;
+    assert!(
+        current_task
+            .evidence
+            .iter()
+            .any(|item| item["source"] == "approved_memory" && item["id"] == id),
+        "{current_task:?}"
+    );
+
+    let req = TaskRequest {
+        query: "Should retry stay bounded in task delivery?",
+        intent: "should",
+        budget: 8192,
+        sessions: false,
+        semantic: false,
+        workspace: "default",
+    };
+    let opts = TaskEvidenceOptions {
+        sources: &[EvidenceSource::ApprovedMemory],
+        expected_head: None,
+        review_base: None,
+    };
+    let current_ev = service.task_evidence(req, opts, &mut nav, 12, None)?;
+    let current_ev_json = serde_json::to_value(&current_ev)?;
+    assert!(
+        current_ev_json["evidence"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["ref"]["record"] == id.to_string()),
+        "{current_ev_json:?}"
+    );
+
+    fs::write(dir.path().join("retry.rs"), "fn retry() {\n    9;\n}\n")?;
+    service.engine().code_index().refresh()?;
+
+    let req = TaskRequest {
+        query: "Should retry stay bounded in task delivery?",
+        intent: "should",
+        budget: 8192,
+        sessions: false,
+        semantic: false,
+        workspace: "default",
+    };
+    let stale_task = service.task_context(req, &mut nav, 13)?;
+    assert!(
+        !stale_task
+            .evidence
+            .iter()
+            .any(|item| item["source"] == "approved_memory" && item["id"] == id),
+        "{stale_task:?}"
+    );
+
+    let req = TaskRequest {
+        query: "Should retry stay bounded in task delivery?",
+        intent: "should",
+        budget: 8192,
+        sessions: false,
+        semantic: false,
+        workspace: "default",
+    };
+    let opts = TaskEvidenceOptions {
+        sources: &[EvidenceSource::ApprovedMemory],
+        expected_head: None,
+        review_base: None,
+    };
+    let stale_ev = service.task_evidence(req, opts, &mut nav, 13, None)?;
+    let stale_ev_json = serde_json::to_value(&stale_ev)?;
+    assert!(
+        !stale_ev_json["evidence"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["ref"]["record"] == id.to_string()),
+        "{stale_ev_json:?}"
+    );
+    Ok(())
+}

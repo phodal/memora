@@ -531,11 +531,10 @@ impl MemoraService {
                     Ok((items, Some(head.clone()), 0))
                 })(),
                 EvidenceSource::ApprovedMemory => (|| {
-                    crate::lifecycle::refresh(&self.store, now)?;
                     let mut query = ContextRequest::new(plan.q, budget.bytes);
                     query.files.clone_from(&files);
                     query.symbols.clone_from(&symbols);
-                    let (recall, records) = engine.recall_with_sources(&query, now)?;
+                    let (recall, records) = self.deliver_with_sources(&query, now)?;
                     let mut items = Vec::new();
                     for record in records {
                         let Some(text) = recall.memory_content(record.id, &record.content) else {

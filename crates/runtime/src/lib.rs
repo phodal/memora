@@ -156,20 +156,15 @@ impl MemoraService {
         now: i64,
     ) -> Result<memora_context::RecallTrace> {
         lifecycle::refresh(&self.store, now)?;
-        let ranked = self.engine().inspect(request, now)?;
-        let candidate_ids: Vec<_> = ranked.candidates.iter().map(|c| c.id).collect();
-        let evaluations = applicability::evaluate_all(self, &candidate_ids, now)?;
-        let stale: Vec<_> = candidate_ids
-            .iter()
-            .copied()
-            .filter(|id| evaluations[id].applicability.withheld_from_default_recall())
-            .collect();
-        let mut trace = if stale.is_empty() {
-            ranked
-        } else {
-            self.engine().inspect_excluding(request, now, &stale)?
-        };
-        trace.context.withheld = stale;
+        let mut evaluations = std::collections::HashMap::new();
+        let mut trace = self.engine().inspect_with_filter(request, now, |ids| {
+            evaluations = applicability::evaluate_all(self, ids, now)?;
+            Ok(ids
+                .iter()
+                .copied()
+                .filter(|id| evaluations[id].applicability.withheld_from_default_recall())
+                .collect())
+        })?;
         self.attach_applicability(&mut trace.context, now, &evaluations)?;
         Ok(trace)
     }
@@ -188,27 +183,25 @@ impl MemoraService {
         Ok(context)
     }
 
-    /// Rank approved memories, withhold stale code-bound records, and pack the rest.
+    /// Rank approved memories once, withhold stale code-bound records, and pack the rest.
     pub(crate) fn deliver(&self, request: &ContextRequest, now: i64) -> Result<Context> {
+        Ok(self.inspect(request, now)?.context)
+    }
+
+    /// Single-pass delivery returning both the packed [`Context`] and the
+    /// underlying approved [`memora_memory::Memory`] records, with stale
+    /// code-bound memories withheld before budget packing.
+    #[cfg(feature = "code")]
+    pub(crate) fn deliver_with_sources(
+        &self,
+        request: &ContextRequest,
+        now: i64,
+    ) -> Result<(Context, Vec<memora_memory::Memory>)> {
         lifecycle::refresh(&self.store, now)?;
-        let ranked = self.engine().inspect(request, now)?;
-        let candidate_ids: Vec<_> = ranked.candidates.iter().map(|c| c.id).collect();
-        let evaluations = applicability::evaluate_all(self, &candidate_ids, now)?;
-        let stale: Vec<_> = candidate_ids
-            .iter()
-            .copied()
-            .filter(|id| evaluations[id].applicability.withheld_from_default_recall())
-            .collect();
-        let mut context = if stale.is_empty() {
-            ranked.context
-        } else {
-            self.engine()
-                .inspect_excluding(request, now, &stale)?
-                .context
-        };
-        context.withheld = stale;
-        self.attach_applicability(&mut context, now, &evaluations)?;
-        Ok(context)
+        self.engine()
+            .recall_with_sources_filtered(request, now, |ids| {
+                applicability::stale_ids(self, ids, now)
+            })
     }
 
     fn attach_applicability(
@@ -415,18 +408,9 @@ impl MemoraService {
 
     pub fn context_pack(&self, request: &PackRequest, now: i64) -> Result<ContextPack> {
         lifecycle::refresh(&self.store, now)?;
-        let mut pack = self.engine().context_pack(request, now)?;
-        let stale = applicability::stale_ids(
-            self,
-            &pack
-                .memory_context
-                .iter()
-                .map(|memory| memory.id)
-                .collect::<Vec<_>>(),
-            now,
-        )?;
-        pack.memory_context
-            .retain(|memory| !stale.contains(&memory.id));
+        let mut pack = self.engine().context_pack_with_filter(request, now, |ids| {
+            applicability::stale_ids(self, ids, now)
+        })?;
         self.attach_pack_drift(&mut pack, now)?;
         rebudget_pack(&mut pack)?;
         let head = hook::head_commit(self.project());
