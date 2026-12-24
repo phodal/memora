@@ -614,3 +614,45 @@ fn workbench_trial_never_reintroduces_withheld_active_memory() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn context_pack_propagates_applicability_filter_failure() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut service = MemoraService::open(":memory:", dir.path())?;
+    let id = approve(&mut service, "Keep retry bounded for filter failures", 10)?;
+    let mut request = memora_context::PackRequest::new("retry bounded filter failures");
+    request.include_code = false;
+    request.include_domain = false;
+    let current = service.engine().context_pack(&request, 12)?;
+    assert!(current.memory_context.iter().any(|m| m.id == id));
+    let result = service
+        .engine()
+        .context_pack_with_filter(&request, 12, |ids| {
+            assert!(ids.contains(&id));
+            anyhow::bail!("sentinel applicability failure")
+        });
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "sentinel applicability failure"
+    );
+    Ok(())
+}
+
+#[test]
+fn withheld_top_ranked_memory_frees_budget_for_current_alternative() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    init_repo(dir.path(), "fn retry() {\n    1;\n}\n");
+    let mut service = MemoraService::open(":memory:", dir.path())?;
+    let fallback = approve(&mut service, "Keep retry bounded during payment!", 10)?;
+    let stale = approve(&mut service, "Keep retry bounded during payment.", 12)?;
+    bind_retry(&service, stale)?;
+    let req = ContextRequest::new("retry bounded payment", 45);
+    let before = service.recall(&req, 14)?;
+    assert_eq!(before.selected, [stale], "{before:?}");
+    fs::write(dir.path().join("retry.rs"), "fn retry() {\n    8;\n}\n")?;
+    let after = service.recall(&req, 15)?;
+    assert_eq!(after.selected, [fallback], "{after:?}");
+    assert!(after.withheld.contains(&stale), "{after:?}");
+    assert!(after.bytes <= req.budget, "{after:?}");
+    Ok(())
+}

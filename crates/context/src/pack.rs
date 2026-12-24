@@ -355,7 +355,20 @@ pub fn assemble_with_filter(
         let mut recall = ContextRequest::new(&request.query, budget.min(4096));
         recall.files = request.files.clone();
         recall.symbols = request.symbols.clone();
-        if let Ok(trace) = engine.inspect_with_filter(&recall, now, filter) {
+        // Retrieval can remain best-effort, but an applicability check is a
+        // separate contract: its failure must not masquerade as no memory.
+        let mut filter_error = None;
+        let trace = engine.inspect_with_filter(&recall, now, |ids| match filter(ids) {
+            Ok(excluded) => Ok(excluded),
+            Err(error) => {
+                filter_error = Some(error);
+                anyhow::bail!("memory applicability check failed")
+            }
+        });
+        if let Some(error) = filter_error {
+            return Err(error);
+        }
+        if let Ok(trace) = trace {
             let context = trace.context;
             for &id in &context.selected {
                 if let Some(mut memory) = active_memory(engine, id, now)?

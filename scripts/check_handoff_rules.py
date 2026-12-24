@@ -103,7 +103,7 @@ def run(tmp):
             WHERE f.path='src/mcp/handlers_workflow.rs' AND c.name LIKE '%handoff%' AND c.receiver='db'
         """).fetchall()
         assert len(calls) == 21 and all(
-            (target, how, owner) == ("MemoraService::" + name, "closure_parameter", "MemoraService")
+            (target, how, owner) == ("MemoraService::" + name, "imported_impl", "MemoraService")
             for name, target, how, owner in calls), calls
     initial = claims()
     rule = initial["event"]

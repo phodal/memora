@@ -1,6 +1,7 @@
 //! Session handoff, work handoff, and checkpoint MCP tool handlers.
 
 use super::{Reply, Server, schemas::*};
+use crate::MemoraService;
 use memora_handoff::{
     DecisionInput, HandoffDraft, HandoffResult, HandoffStatus, PrepareRequest, ProgressInput,
     TargetConstraints, TargetInput, VerificationItem, WorkHandoffStatus, WorkItemInput,
@@ -16,7 +17,7 @@ impl Server {
         description = "Create a structured handoff for another agent. Store intent, decisions, pending work and safe references only. Do not include credentials, environment variables or raw transcripts."
     )]
     fn handoff_create(&self, Parameters(p): Parameters<HandoffCreate>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.handoff_create(
                 HandoffDraft {
                     source_session_id: p.source_session_id,
@@ -52,7 +53,7 @@ impl Server {
         description = "List project-scoped structured session handoffs."
     )]
     pub(super) fn handoff_list(&self, Parameters(p): Parameters<HandoffList>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let status = p.status.as_deref().map(HandoffStatus::parse).transpose()?;
             db.handoff_list(status, p.limit.unwrap_or(20).min(100), now())
         })
@@ -64,7 +65,7 @@ impl Server {
         description = "Read one structured session handoff by local id, portable id, or idempotency key."
     )]
     pub(super) fn handoff_get(&self, Parameters(p): Parameters<HandoffId>) -> Reply {
-        self.call(|db| db.handoff_get(&p.id, now()))
+        self.call(|db: &mut MemoraService| db.handoff_get(&p.id, now()))
     }
 
     #[tool(
@@ -77,7 +78,7 @@ impl Server {
         if self.code.is_some() && !capabilities.iter().any(|capability| capability == "code") {
             capabilities.push("code".into());
         }
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.handoff_accept(
                 &p.id,
                 &self.actor,
@@ -94,7 +95,9 @@ impl Server {
         description = "Mark an accepted handoff as consumed by the matching successor session."
     )]
     fn handoff_consume(&self, Parameters(p): Parameters<HandoffConsume>) -> Reply {
-        self.call(|db| db.handoff_consume(&p.id, &p.successor_session_id, now()))
+        self.call(|db: &mut MemoraService| {
+            db.handoff_consume(&p.id, &p.successor_session_id, now())
+        })
     }
 
     #[tool(
@@ -103,7 +106,7 @@ impl Server {
         description = "Cancel an open or accepted session handoff in the bound project."
     )]
     fn handoff_cancel(&self, Parameters(p): Parameters<HandoffId>) -> Reply {
-        self.call(|db| db.handoff_cancel(&p.id, now()))
+        self.call(|db: &mut MemoraService| db.handoff_cancel(&p.id, now()))
     }
 
     #[tool(
@@ -112,7 +115,7 @@ impl Server {
         description = "Export a portable handoff envelope and write refs/memora/handoffs/<id> in the bound Git project."
     )]
     fn handoff_export(&self, Parameters(p): Parameters<HandoffId>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let report = db.handoff_export(&p.id, None, now())?;
             Ok(serde_json::json!({
                 "envelope": report.envelope,
@@ -127,7 +130,7 @@ impl Server {
         description = "Import a portable handoff envelope JSON object into the bound project. Rejects tampered digests, secrets and unsafe paths."
     )]
     fn handoff_import(&self, Parameters(p): Parameters<HandoffImport>) -> Reply {
-        self.call(|db| db.handoff_import_json(&p.envelope.to_string(), now()))
+        self.call(|db: &mut MemoraService| db.handoff_import_json(&p.envelope.to_string(), now()))
     }
 
     #[tool(
@@ -136,7 +139,7 @@ impl Server {
         description = "Fetch refs/memora/handoffs from a Git remote and import the envelopes idempotently."
     )]
     fn handoff_pull(&self, Parameters(p): Parameters<HandoffPull>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.handoff_pull(
                 p.remote.as_deref().unwrap_or("origin"),
                 p.id.as_deref(),
@@ -151,7 +154,7 @@ impl Server {
         description = "Assemble a local resume context pack with workspace drift, handoff intent, conversation continuity and optional Continue On landing."
     )]
     fn handoff_resume(&self, Parameters(p): Parameters<HandoffResume>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let landing = match p.on.as_deref() {
                 Some(target) => Some(memora_handoff::LandingRequest {
                     target: memora_handoff::ContinueTarget::parse(target)?,
@@ -174,7 +177,7 @@ impl Server {
         description = "Convert inline native session JSONL into memora.session/v1 or a supported export. Does not accept a filesystem transcript path."
     )]
     fn session_convert(&self, Parameters(p): Parameters<SessionConvert>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let provider =
                 memora_session::Provider::parse(p.provider.as_deref().unwrap_or("auto"))?;
             let export =
@@ -189,7 +192,7 @@ impl Server {
         description = "Continue an inline session on the local checkout, a worktree, or a portable bundle. Does not accept a filesystem transcript path and does not provision a cloud VM."
     )]
     fn session_continue(&self, Parameters(p): Parameters<SessionContinue>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.continue_on(&memora_runtime::ContinueRequest {
                 source: memora_runtime::ContinueSource::Text(p.content),
                 provider: memora_session::Provider::parse(p.provider.as_deref().unwrap_or("auto"))?,
@@ -214,7 +217,7 @@ impl Server {
                 .as_deref()
                 .map(|native_session_id| bound_session_ref(&self.actor, native_session_id))
         });
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.work_handoff_prepare(
                 &self.actor,
                 &PrepareRequest {
@@ -271,7 +274,7 @@ impl Server {
         description = "Read WorkItem goal, acceptance criteria, handoff status, participants, version, pack summary, freshness and events."
     )]
     fn work_get(&self, Parameters(p): Parameters<WorkHandoffId>) -> Reply {
-        self.call(|db| db.work_handoff_get(&p.handoff_id, now()))
+        self.call(|db: &mut MemoraService| db.work_handoff_get(&p.handoff_id, now()))
     }
 
     #[tool(
@@ -285,7 +288,7 @@ impl Server {
                 .as_deref()
                 .map(|native_session_id| bound_session_ref(&self.actor, native_session_id))
         });
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.work_handoff_accept(
                 &self.actor,
                 &p.handoff_id,
@@ -302,7 +305,7 @@ impl Server {
         description = "Read an immutable Context Pack by section using a server-issued cursor."
     )]
     fn work_context(&self, Parameters(p): Parameters<WorkContext>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.work_handoff_context(
                 &p.handoff_id,
                 p.section.as_deref(),
@@ -319,7 +322,7 @@ impl Server {
         description = "Record the successor result and close the handoff without completing the WorkItem."
     )]
     fn work_complete(&self, Parameters(p): Parameters<WorkComplete>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.work_handoff_complete(
                 &self.actor,
                 &p.handoff_id,
@@ -367,7 +370,7 @@ impl Server {
         description = "List WorkItem handoffs newest first. Use id as handoff_id for handoff.get."
     )]
     fn work_list(&self, Parameters(p): Parameters<WorkList>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let status = p
                 .status
                 .as_deref()
@@ -388,7 +391,7 @@ impl Server {
         description = "Reject a prepared handoff as the target actor."
     )]
     fn work_reject(&self, Parameters(p): Parameters<WorkVersioned>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.work_handoff_reject(
                 &self.actor,
                 &p.handoff_id,
@@ -405,7 +408,7 @@ impl Server {
         description = "Cancel a prepared or accepted WorkItem handoff."
     )]
     fn work_cancel(&self, Parameters(p): Parameters<WorkVersioned>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.work_handoff_cancel(&self.actor, &p.handoff_id, p.expected_version, now())
         })
     }
@@ -417,7 +420,7 @@ impl Server {
     )]
     fn work_refresh(&self, Parameters(p): Parameters<WorkVersioned>) -> Reply {
         let code_enabled = self.code.is_some();
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.work_handoff_refresh(
                 &self.actor,
                 &p.handoff_id,
@@ -434,7 +437,9 @@ impl Server {
         description = "Renew the accepted handoff lease as the current owner."
     )]
     fn work_renew(&self, Parameters(p): Parameters<WorkVersioned>) -> Reply {
-        self.call(|db| db.work_handoff_renew(&self.actor, &p.handoff_id, p.expected_version, now()))
+        self.call(|db: &mut MemoraService| {
+            db.work_handoff_renew(&self.actor, &p.handoff_id, p.expected_version, now())
+        })
     }
 
     #[tool(
@@ -443,7 +448,9 @@ impl Server {
         description = "Recover a handoff after lease expiry so another actor can reclaim it."
     )]
     fn work_recover(&self, Parameters(p): Parameters<WorkHandoffId>) -> Reply {
-        self.call(|db| db.work_handoff_recover(&self.actor, &p.handoff_id, now()))
+        self.call(|db: &mut MemoraService| {
+            db.work_handoff_recover(&self.actor, &p.handoff_id, now())
+        })
     }
 
     #[tool(
@@ -452,7 +459,7 @@ impl Server {
         description = "List native work checkpoints for the bound project. Returns intent, review status and source without local paths."
     )]
     pub(super) fn checkpoint_list(&self, Parameters(p): Parameters<CheckpointList>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let mut items = db.checkpoint_list(p.limit.unwrap_or(20).min(100))?;
             for item in &mut items {
                 item.project.clear();
@@ -468,7 +475,7 @@ impl Server {
         description = "Show one checkpoint graph: intent, session slices, changes, validations, commits and pull requests. Omits local evidence paths."
     )]
     pub(super) fn checkpoint_show(&self, Parameters(p): Parameters<CheckpointId>) -> Reply {
-        self.call(|db| db.checkpoint_show_mcp(&p.id))
+        self.call(|db: &mut MemoraService| db.checkpoint_show_mcp(&p.id))
     }
 
     #[tool(
@@ -477,7 +484,7 @@ impl Server {
         description = "Correlate recent Git commits with checkpoints and imported sessions. Writes proposed links only; heuristic matches are never auto-confirmed."
     )]
     fn checkpoint_correlate(&self, Parameters(p): Parameters<CheckpointCorrelate>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.checkpoint_correlate(
                 p.range.as_deref(),
                 p.limit.unwrap_or(32).min(100),
@@ -496,7 +503,7 @@ impl Server {
         &self,
         Parameters(p): Parameters<CheckpointCommitQuery>,
     ) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             Ok(db
                 .checkpoint_for_commit(&p.sha)?
                 .into_iter()
@@ -511,7 +518,7 @@ impl Server {
         description = "Find checkpoint graphs linked to a pull request number."
     )]
     pub(super) fn checkpoint_for_pr(&self, Parameters(p): Parameters<CheckpointPrQuery>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             Ok(db
                 .checkpoint_for_pr(p.number)?
                 .into_iter()
@@ -529,7 +536,7 @@ impl Server {
         &self,
         Parameters(p): Parameters<CheckpointSymbolQuery>,
     ) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             Ok(db
                 .checkpoint_for_symbol(&p.symbol)?
                 .into_iter()
@@ -544,7 +551,7 @@ impl Server {
         description = "Record a proposed native checkpoint from intent, sessions, files, commits and pull requests. Review is required before confirmation."
     )]
     fn checkpoint_record(&self, Parameters(p): Parameters<CheckpointRecord>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let view = db.checkpoint_create(
                 crate::runtime::CheckpointCreate {
                     id: p.id,
@@ -573,7 +580,7 @@ impl Server {
         description = "Export a portable evidence packet of confirmed checkpoints. Proposed checkpoints require include_proposed. Rejected checkpoints, local paths and raw transcripts are omitted."
     )]
     fn checkpoint_export(&self, Parameters(p): Parameters<CheckpointExport>) -> Reply {
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let exported = db.checkpoint_export(
                 crate::runtime::CheckpointExport {
                     id: p.id,

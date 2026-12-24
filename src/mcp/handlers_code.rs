@@ -1,6 +1,7 @@
 //! Code search, navigation, definition, impact, diff, and snapshot MCP tool handlers.
 
 use super::{ContextReply, Reply, Server, TaskReply, schemas::*};
+use crate::MemoraService;
 use anyhow::{Result, ensure};
 use rmcp::{handler::server::wrapper::Parameters, tool, tool_router};
 
@@ -13,7 +14,7 @@ impl Server {
     )]
     pub(super) fn code_context(&self, Parameters(p): Parameters<Navigate>) -> Reply {
         let cache = self.code.as_ref().ok_or("code search disabled")?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let engine = db.engine();
             let index = engine.code_index().with_cache(cache);
             let defaults = crate::code::NavigationOptions::default();
@@ -75,7 +76,7 @@ impl Server {
             return self.federated_task(&p, names).map_err(|e| e.to_string());
         }
         let alias = p.workspace.as_deref().unwrap_or("default");
-        self.in_workspace(alias, |db| {
+        self.in_workspace(alias, |db: &mut MemoraService| {
             let mut nav = self
                 .navigation
                 .lock()
@@ -129,28 +130,31 @@ impl Server {
     )]
     pub(super) fn code_read(&self, Parameters(p): Parameters<ReadSource>) -> Reply {
         self.code.as_ref().ok_or("code search disabled")?;
-        self.in_workspace(p.workspace.as_deref().unwrap_or("default"), |db| {
-            let result = self
-                .navigation
-                .lock()
-                .map_err(|_| anyhow::anyhow!("navigation unavailable"))?
-                .read(
-                    &db.engine().code_index(),
-                    &p.handle,
-                    p.offset.unwrap_or(0),
-                    p.max_bytes.unwrap_or(8192),
-                )?;
-            if p.workspace.as_deref().unwrap_or("default") == "default"
-                && let Ok(mut evidence) = self.evidence.lock()
-            {
-                evidence.remember(std::iter::once((
-                    result.path.as_str(),
-                    result.page_start,
-                    result.text.as_str(),
-                )));
-            }
-            Ok(result)
-        })
+        self.in_workspace(
+            p.workspace.as_deref().unwrap_or("default"),
+            |db: &mut MemoraService| {
+                let result = self
+                    .navigation
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("navigation unavailable"))?
+                    .read(
+                        &db.engine().code_index(),
+                        &p.handle,
+                        p.offset.unwrap_or(0),
+                        p.max_bytes.unwrap_or(8192),
+                    )?;
+                if p.workspace.as_deref().unwrap_or("default") == "default"
+                    && let Ok(mut evidence) = self.evidence.lock()
+                {
+                    evidence.remember(std::iter::once((
+                        result.path.as_str(),
+                        result.page_start,
+                        result.text.as_str(),
+                    )));
+                }
+                Ok(result)
+            },
+        )
     }
 
     #[tool(
@@ -160,7 +164,7 @@ impl Server {
     )]
     pub(super) fn code_search(&self, Parameters(p): Parameters<CodeSearch>) -> Reply {
         let cache = self.code.as_ref().ok_or("code search disabled")?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let engine = db.engine();
             let index = engine.code_index().with_cache(cache);
             #[cfg(feature = "maxscore")]
@@ -182,7 +186,7 @@ impl Server {
         self.code.as_ref().ok_or("code search disabled")?;
         let rules = revision_rules(p.revision.as_deref(), p.path_rules.as_ref())
             .map_err(|error| error.to_string())?;
-        self.call(|db| match p.revision.as_deref() {
+        self.call(|db: &mut MemoraService| match p.revision.as_deref() {
             Some(revision) => db
                 .engine()
                 .code_index()
@@ -201,7 +205,7 @@ impl Server {
         self.code.as_ref().ok_or("code search disabled")?;
         let rules = revision_rules(p.revision.as_deref(), p.path_rules.as_ref())
             .map_err(|error| error.to_string())?;
-        self.call(|db| match p.revision.as_deref() {
+        self.call(|db: &mut MemoraService| match p.revision.as_deref() {
             Some(revision) => db
                 .engine()
                 .code_index()
@@ -220,7 +224,7 @@ impl Server {
         self.code.as_ref().ok_or("code search disabled")?;
         let rules = revision_rules(p.revision.as_deref(), p.path_rules.as_ref())
             .map_err(|error| error.to_string())?;
-        self.call(|db| match p.revision.as_deref() {
+        self.call(|db: &mut MemoraService| match p.revision.as_deref() {
             Some(revision) => db
                 .engine()
                 .code_index()
@@ -253,7 +257,7 @@ impl Server {
         let revision = p.revision.as_deref().unwrap_or("HEAD");
         let rules = revision_rules(Some(revision), p.path_rules.as_ref())
             .map_err(|error| error.to_string())?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let limit = p.limit.unwrap_or(12);
             anyhow::ensure!(
                 (1..=50).contains(&limit),
@@ -289,7 +293,7 @@ impl Server {
         let revision = p.revision.as_deref().unwrap_or("HEAD");
         let rules = revision_rules(Some(revision), p.path_rules.as_ref())
             .map_err(|error| error.to_string())?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.engine()
                 .code_index()
                 .with_revision_path_rules(rules)
@@ -318,7 +322,7 @@ impl Server {
         let revision = p.revision.as_deref().unwrap_or("HEAD");
         let rules = revision_rules(Some(revision), p.path_rules.as_ref())
             .map_err(|error| error.to_string())?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.engine()
                 .code_index()
                 .with_revision_path_rules(rules)
@@ -336,7 +340,7 @@ impl Server {
         let revision = p.revision.as_deref().unwrap_or("HEAD");
         let rules = revision_rules(Some(revision), p.path_rules.as_ref())
             .map_err(|error| error.to_string())?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.engine()
                 .code_index()
                 .with_revision_path_rules(rules)
@@ -356,7 +360,7 @@ impl Server {
     )]
     pub(super) fn code_pr_overlap(&self, Parameters(p): Parameters<PrOverlapQuery>) -> Reply {
         self.code.as_ref().ok_or("code search disabled")?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             db.engine()
                 .code_index()
                 .architecture_change_overlap(&p.base, &p.heads)
@@ -372,7 +376,7 @@ impl Server {
         self.code.as_ref().ok_or("code search disabled")?;
         let rules = revision_rules(p.revision.as_deref(), p.path_rules.as_ref())
             .map_err(|error| error.to_string())?;
-        self.call(|db| match p.revision.as_deref() {
+        self.call(|db: &mut MemoraService| match p.revision.as_deref() {
             Some(revision) => db
                 .engine()
                 .code_index()
@@ -389,7 +393,7 @@ impl Server {
     )]
     fn code_commit(&self, Parameters(p): Parameters<CommitQuery>) -> Reply {
         self.code.as_ref().ok_or("code search disabled")?;
-        self.call(|db| db.code_commit(&p.rev))
+        self.call(|db: &mut MemoraService| db.code_commit(&p.rev))
     }
 
     #[tool(
@@ -399,7 +403,7 @@ impl Server {
     )]
     fn code_diff(&self, Parameters(p): Parameters<DiffQuery>) -> Reply {
         self.code.as_ref().ok_or("code search disabled")?;
-        self.call(|db| db.code_diff(&p.base, &p.head))
+        self.call(|db: &mut MemoraService| db.code_diff(&p.base, &p.head))
     }
 
     #[tool(
@@ -411,7 +415,7 @@ impl Server {
         self.code.as_ref().ok_or("code search disabled")?;
         let profile = parse_profile(p.profile.as_deref())?;
         let rules = export_rules(p.path_rules.as_ref()).map_err(|error| error.to_string())?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let engine = db.engine();
             let index = engine.code_index().with_revision_path_rules(rules);
             match p.revision.as_deref() {
@@ -430,7 +434,7 @@ impl Server {
         self.code.as_ref().ok_or("code search disabled")?;
         let profile = parse_profile(p.profile.as_deref())?;
         let rules = export_rules(p.path_rules.as_ref()).map_err(|error| error.to_string())?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let engine = db.engine();
             let index = engine.code_index().with_revision_path_rules(rules);
             match p.revision.as_deref() {
@@ -451,7 +455,7 @@ impl Server {
         self.code.as_ref().ok_or("code search disabled")?;
         let profile = parse_profile(p.profile.as_deref())?;
         let rules = export_rules(p.path_rules.as_ref()).map_err(|error| error.to_string())?;
-        self.call(|db| {
+        self.call(|db: &mut MemoraService| {
             let engine = db.engine();
             let index = engine.code_index().with_revision_path_rules(rules);
             match p.revision.as_deref() {
@@ -479,7 +483,7 @@ impl Server {
     )]
     fn code_health(&self) -> Reply {
         self.code.as_ref().ok_or("code search disabled")?;
-        self.call(|db| db.code_health())
+        self.call(|db: &mut MemoraService| db.code_health())
     }
 
     #[tool(
@@ -489,7 +493,7 @@ impl Server {
     )]
     fn code_capabilities(&self) -> Reply {
         self.code.as_ref().ok_or("code search disabled")?;
-        self.call(|db| Ok(db.code_capabilities()))
+        self.call(|db: &mut MemoraService| Ok(db.code_capabilities()))
     }
 
     #[tool(
@@ -499,6 +503,6 @@ impl Server {
     )]
     pub(super) fn code_history(&self, Parameters(p): Parameters<SymbolQuery>) -> Reply {
         self.code.as_ref().ok_or("code search disabled")?;
-        self.call(|db| db.code_history(&p.symbol, now()))
+        self.call(|db: &mut MemoraService| db.code_history(&p.symbol, now()))
     }
 }
