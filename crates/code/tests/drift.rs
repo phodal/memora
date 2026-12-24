@@ -376,6 +376,67 @@ fn member_access_rename_is_detected() -> Result<()> {
 }
 
 #[test]
+fn legacy_hash_matches_the_qualified_method_when_names_collide() -> Result<()> {
+    let src = "struct A;\nstruct B;\nimpl A {\n    fn keep() {\n        1;\n    }\n}\nimpl B {\n    fn keep() {\n        2;\n    }\n}\n";
+    let (tmp, db, project) = repo(src)?;
+    let mut stored = locus(&project, &db, "A::keep")?;
+    stored.body_hash = main_legacy_hash("fn keep() {\n        1;\n    }", "keep");
+    CodeIndex::new(&db, &project).refresh()?;
+    assert_eq!(
+        detect_drift(&db, &project, &stored)?.kind,
+        DriftKind::Current,
+        "legacy hash must bind to A::keep rather than the first keep method"
+    );
+
+    fs::write(
+        tmp.path().join("lib.rs"),
+        "struct A;\nstruct B;\nimpl A {\n    fn keep() {\n        1;\n    }\n}\nimpl B {\n    fn keep() {\n        3;\n    }\n}\n",
+    )?;
+    CodeIndex::new(&db, &project).refresh()?;
+    assert_eq!(
+        detect_drift(&db, &project, &stored)?.kind,
+        DriftKind::Current,
+        "editing B::keep must not stale A::keep"
+    );
+
+    fs::write(
+        tmp.path().join("lib.rs"),
+        "struct A;\nstruct B;\nimpl A {\n    fn keep() {\n        4;\n    }\n}\nimpl B {\n    fn keep() {\n        3;\n    }\n}\n",
+    )?;
+    CodeIndex::new(&db, &project).refresh()?;
+    assert_eq!(
+        detect_drift(&db, &project, &stored)?.kind,
+        DriftKind::BodyChanged
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_refresh_does_not_mark_an_existing_symbol_deleted() -> Result<()> {
+    let (_tmp, db, _project) = repo("fn keep() {\n    1;\n}\n")?;
+    let other = tempfile::tempdir()?;
+    let root = other.path().canonicalize()?;
+    fs::write(root.join("lib.rs"), "fn keep() {\n    1;\n}\n")?;
+    let project = root.to_str().unwrap().to_owned();
+    let digest = format!(
+        "v8:{}",
+        blake3::hash(fs::read(root.join("lib.rs"))?.as_slice()).to_hex()
+    );
+    let stored = LocusRef {
+        path: "lib.rs".into(),
+        stable_id: String::new(),
+        symbol_name: "keep".into(),
+        body_hash: String::new(),
+        file_digest: digest,
+        signature: String::new(),
+    };
+    let hint = detect_drift(&db, &project, &stored)?;
+    assert_ne!(hint.kind, DriftKind::SymbolDeleted, "{hint:?}");
+    assert_eq!(hint.kind, DriftKind::Current, "{hint:?}");
+    Ok(())
+}
+
+#[test]
 fn signature_only_anchor_still_uses_file_digest() -> Result<()> {
     let (tmp, db, project) = repo("fn keep() {\n    1;\n}\n")?;
     let mut stored = locus(&project, &db, "keep")?;

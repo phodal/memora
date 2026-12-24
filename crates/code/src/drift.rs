@@ -183,9 +183,10 @@ pub fn detect(db: &Connection, project: &str, locus: &LocusRef) -> Result<DriftH
     };
     let parsed = crate::parse::supports(Path::new(&locus.path));
     let live_bytes = read_worktree_bytes(project, &locus.path);
+    let mut index_available = table_ready(db);
     if parsed
         && let Some(bytes) = live_bytes.as_ref()
-        && table_ready(db)
+        && index_available
     {
         let live = file_digest_bytes(bytes);
         let indexed = indexed_digest(db, project, &locus.path).ok().flatten();
@@ -193,7 +194,7 @@ pub fn detect(db: &Connection, project: &str, locus: &LocusRef) -> Result<DriftH
             .as_ref()
             .is_none_or(|digest| !digest_matches(digest, &live))
         {
-            let _ = CodeIndex::new(db, project).refresh();
+            index_available = CodeIndex::new(db, project).refresh().is_ok();
         }
     }
     let live_bytes = read_worktree_bytes(project, &locus.path);
@@ -259,10 +260,10 @@ pub fn detect(db: &Connection, project: &str, locus: &LocusRef) -> Result<DriftH
 
     if !locus.symbol_name.is_empty() || !locus.stable_id.is_empty() {
         if symbols.is_empty() {
-            hint.kind = if table_ready(db) {
-                // The index is available and this project currently has no
-                // symbols, so a symbol-anchored memory is stale rather than
-                // merely unverifiable.
+            hint.kind = if index_available {
+                // The index refreshed successfully and this project currently
+                // has no symbols, so a symbol-anchored memory is stale rather
+                // than merely unverifiable.
                 DriftKind::SymbolDeleted
             } else if !locus.file_digest.is_empty()
                 && digest_matches(&locus.file_digest, &live_digest)
@@ -337,10 +338,21 @@ fn live_legacy_hash(current: &LiveSymbol, project: &str) -> Option<String> {
     let path = Path::new(project).join(&current.path);
     let src = std::fs::read_to_string(&path).ok()?;
     let hashes = crate::parse::legacy_body_hashes(Path::new(&current.path), &src).ok()?;
-    hashes.into_iter().find_map(|(name, qualified, hash)| {
-        (name == current.name || qualified == current.qualified || name == current.qualified)
-            .then_some(hash)
-    })
+    if let Some((_, _, hash)) = hashes
+        .iter()
+        .find(|(_, qualified, _)| *qualified == current.qualified)
+    {
+        return Some(hash.clone());
+    }
+    let named: Vec<_> = hashes
+        .iter()
+        .filter(|(name, qualified, _)| *name == current.name || *qualified == current.name)
+        .collect();
+    if named.len() == 1 {
+        Some(named[0].2.clone())
+    } else {
+        None
+    }
 }
 
 fn unique_rename<'a>(
