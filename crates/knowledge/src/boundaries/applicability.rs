@@ -281,7 +281,7 @@ fn related_target(
         {
             continue;
         }
-        let Some([branch, projection]) = f.conditions.as_slice().last_chunk::<2>() else {
+        let Some([branch, projection]) = f.conditions.last_chunk::<2>() else {
             continue;
         };
         let test = branch.split_whitespace().collect::<String>();

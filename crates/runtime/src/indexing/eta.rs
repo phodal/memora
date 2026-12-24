@@ -29,7 +29,7 @@ impl Cost {
     }
 
     fn per_input(&self) -> Option<f64> {
-        (self.seconds > 0.).then(|| self.seconds / self.inputs)
+        (self.seconds > 0.).then_some(self.seconds / self.inputs)
     }
 }
 
