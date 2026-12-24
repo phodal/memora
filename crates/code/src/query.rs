@@ -318,7 +318,6 @@ impl CodeIndex<'_> {
         })
     }
 
-
     pub fn capabilities() -> Capabilities {
         let relation_support_by_profile = [
             IndexProfile::Full,
@@ -744,7 +743,6 @@ impl CodeIndex<'_> {
     }
 }
 
-
 fn failure_percentage(failed: usize, total: usize) -> f64 {
     if total == 0 {
         0.0
@@ -752,7 +750,6 @@ fn failure_percentage(failed: usize, total: usize) -> f64 {
         100.0 * failed as f64 / total as f64
     }
 }
-
 
 fn source_warning(path: &str, code: &str, message: &str) -> HealthDiagnostic {
     HealthDiagnostic {

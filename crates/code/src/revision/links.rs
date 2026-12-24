@@ -29,7 +29,11 @@ pub(super) fn transient_schema() -> String {
 /// receiver inference or an unmatched clone fingerprint. Compare per-column
 /// call evidence and raw relation sites, including unresolved ones, using
 /// stable identities rather than the database-specific row ids.
-pub(super) fn same_link_inputs(scratch: &Connection, live: &Connection, project: &str) -> Result<bool> {
+pub(super) fn same_link_inputs(
+    scratch: &Connection,
+    live: &Connection,
+    project: &str,
+) -> Result<bool> {
     let queries = [
         "SELECT f.path,s.stable_id,s.name,s.qualified,s.kind,s.first_line,s.last_line,
                 s.signature,s.body_hash,s.similarity_sketch,s.is_test
@@ -248,7 +252,11 @@ impl ResolvedLinks {
             resolution: self.strings.shared(&relation.resolution),
         }
     }
-    pub(super) fn read(db: &Connection, project: &str, canonical_symbols: &[RevSymbol]) -> Result<Self> {
+    pub(super) fn read(
+        db: &Connection,
+        project: &str,
+        canonical_symbols: &[RevSymbol],
+    ) -> Result<Self> {
         let mut links = Self::default();
         // The transient linker assigns symbol ids starting at 1. Generated
         // return-flow receivers contain a numeric caller id, which must be
@@ -742,4 +750,3 @@ pub(super) fn keep_relation(relation: &RevRelation) -> bool {
 pub(crate) fn keep_site(to: &str, kind: &str, resolution: &str) -> bool {
     !to.starts_with("unresolved:") || kind != "CALLS" && resolution != graph::CONSTRUCTOR_CANDIDATE
 }
-

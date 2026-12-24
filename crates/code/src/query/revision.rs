@@ -1,8 +1,6 @@
 //! Git revision-scoped definition, explanation, and neighbor queries.
 
-use super::{
-    DefResult, ExplainResult, Neighbor, NeighborResult, SymbolCard, graph_direction,
-};
+use super::{DefResult, ExplainResult, Neighbor, NeighborResult, SymbolCard, graph_direction};
 use crate::{
     CodeIndex,
     git::GitRepo,
@@ -152,7 +150,6 @@ impl CodeIndex<'_> {
         let repo = GitRepo::open(self.project)?;
         revision_cache::load(self.db, &repo, revision, &self.revision_paths, depth)
     }
-
 }
 
 pub(crate) fn revision_card(symbol: &RevSymbol) -> SymbolCard {
@@ -295,4 +292,3 @@ pub(crate) fn revision_neighbors(
     }
     Ok(output)
 }
-

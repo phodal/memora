@@ -153,7 +153,7 @@ impl TaskContext {
         }
     }
     fn measure(&mut self) -> Result<usize> {
-        let wire = BudgetLimits::measure_fixed_point(
+        let wire = memora_context::evidence::measure_fixed_point(
             self,
             |ctx| ctx.used_bytes,
             |ctx, size| ctx.used_bytes = size,
@@ -161,8 +161,11 @@ impl TaskContext {
         Ok(wire.len())
     }
     fn remaining(&mut self) -> Result<Option<usize>> {
-        self.limits()
-            .remaining_tokens(self, |ctx| ctx.used_bytes, |ctx, size| ctx.used_bytes = size)
+        self.limits().remaining_tokens(
+            self,
+            |ctx| ctx.used_bytes,
+            |ctx, size| ctx.used_bytes = size,
+        )
     }
 
     fn fits(&mut self) -> Result<bool> {

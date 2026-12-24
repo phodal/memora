@@ -970,7 +970,6 @@ impl CodeIndex<'_> {
         ))
     }
 
-
     fn append_cochange_edges(
         &self,
         emit: &mut impl FnMut(serde_json::Value) -> Result<()>,
@@ -1010,7 +1009,6 @@ impl CodeIndex<'_> {
         }
         Ok(())
     }
-
 }
 
 fn visit_graph_records(
@@ -1152,4 +1150,3 @@ fn snapshot_file(path: &str, digest: &str) -> serde_json::Value {
         "language": identity::language(path),
     })
 }
-

@@ -179,10 +179,7 @@ pub(super) fn apply_profile(
     values
 }
 
-pub(super) fn count_relation(
-    counts: &mut serde_json::Map<String, serde_json::Value>,
-    kind: &str,
-) {
+pub(super) fn count_relation(counts: &mut serde_json::Map<String, serde_json::Value>, kind: &str) {
     let next = counts.get(kind).and_then(|n| n.as_u64()).unwrap_or(0) + 1;
     counts.insert(kind.to_owned(), serde_json::json!(next));
 }
@@ -235,7 +232,10 @@ pub(super) fn profile_metadata(
     }
 }
 
-pub(super) fn write_snapshot_record(output: &mut impl Write, record: &serde_json::Value) -> Result<()> {
+pub(super) fn write_snapshot_record(
+    output: &mut impl Write,
+    record: &serde_json::Value,
+) -> Result<()> {
     serde_json::to_writer(&mut *output, record)?;
     output.write_all(b"\n")?;
     Ok(())
@@ -290,4 +290,3 @@ pub(super) fn match_edge_record(
         && from.is_none_or(|want| record["from_id"].as_str() == Some(want))
         && to.is_none_or(|want| record["to_id"].as_str() == Some(want))
 }
-

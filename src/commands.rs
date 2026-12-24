@@ -1,0 +1,523 @@
+use super::*;
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(super) enum KindArg {
+    Episodic,
+    Semantic,
+    Procedural,
+    Decision,
+    Preference,
+    Constraint,
+    ClosedNegative,
+}
+
+impl From<KindArg> for Kind {
+    fn from(value: KindArg) -> Self {
+        match value {
+            KindArg::Episodic => Self::Episodic,
+            KindArg::Semantic => Self::Semantic,
+            KindArg::Procedural => Self::Procedural,
+            KindArg::Decision => Self::Decision,
+            KindArg::Preference => Self::Preference,
+            KindArg::Constraint => Self::Constraint,
+            KindArg::ClosedNegative => Self::ClosedNegative,
+        }
+    }
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(super) enum ReviewArg {
+    Approve,
+    Reject,
+    Revoke,
+    Reopen,
+}
+
+impl From<ReviewArg> for Review {
+    fn from(value: ReviewArg) -> Self {
+        match value {
+            ReviewArg::Approve => Self::Approve,
+            ReviewArg::Reject => Self::Reject,
+            ReviewArg::Revoke => Self::Revoke,
+            ReviewArg::Reopen => Self::Reopen,
+        }
+    }
+}
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(super) enum RerankMode {
+    Always,
+    Auto,
+    /// Local Laya Code R2 over the first 12 candidates.
+    Laya,
+    /// R2 with one adaptive graph expansion.
+    Gar,
+    /// Fuse Chinese and local English retrieval without a hosted model.
+    #[cfg(feature = "jev")]
+    Bilingual,
+    /// Send uncertain queries and code excerpts to TypeSafe for Noul scoring.
+    #[cfg(feature = "jev")]
+    Jev,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(super) enum ProfileArg {
+    Full,
+    Fast,
+    #[value(name = "syntax-only")]
+    SyntaxOnly,
+}
+
+impl From<ProfileArg> for memora::code::IndexProfile {
+    fn from(value: ProfileArg) -> Self {
+        match value {
+            ProfileArg::Full => Self::Full,
+            ProfileArg::Fast => Self::Fast,
+            ProfileArg::SyntaxOnly => Self::SyntaxOnly,
+        }
+    }
+}
+
+#[derive(Parser)]
+#[command(version, about)]
+pub(super) struct Args {
+    /// Build or use the experimental Tantivy MAXSCORE accelerator for code-index, code and mcp --code.
+    #[cfg(feature = "maxscore")]
+    #[arg(long, global = true)]
+    pub(super) maxscore: bool,
+    #[arg(long)]
+    pub(super) project: Option<PathBuf>,
+    #[arg(long)]
+    pub(super) db: Option<PathBuf>,
+    #[arg(long)]
+    pub(super) home: Option<PathBuf>,
+    #[command(subcommand)]
+    pub(super) command: Command,
+}
+#[derive(Subcommand)]
+pub(super) enum MemoryGuideCmd {
+    /// Install project instructions for agents using Memora Memory.
+    Setup(agent_guide::GuideArgs),
+    /// Preview the Memora Memory agent instructions.
+    AgentGuide(agent_guide::GuideArgs),
+}
+
+#[derive(Subcommand)]
+pub(super) enum Command {
+    /// List source paths without persisting their contents.
+    Discover {
+        #[arg(long)]
+        archives: bool,
+    },
+    /// Import local history. All new items start pending.
+    Scan {
+        #[arg(long)]
+        archives: bool,
+    },
+    /// Repeat scans in the foreground until stopped.
+    Watch {
+        #[arg(long,default_value_t=60,value_parser=clap::value_parser!(u64).range(1..))]
+        seconds: u64,
+        #[arg(long)]
+        archives: bool,
+    },
+    /// Show live source and distinct memory counts by agent.
+    Sources,
+    /// Configure project guidance for retrieving task context and prior decisions.
+    Memory {
+        #[command(subcommand)]
+        action: MemoryGuideCmd,
+    },
+    /// Index tracked source files in the current Git working tree.
+    CodeIndex {
+        /// Keep the database journal mode instead of enabling WAL (e.g. on network storage).
+        #[arg(long)]
+        keep_journal_mode: bool,
+        /// Merge definition and passage FTS segments across this database.
+        #[arg(long)]
+        optimize: bool,
+        /// Also compute vectors with the configured local embedding model.
+        #[arg(long)]
+        embed: bool,
+    },
+    /// Inspect incoming and outgoing imports for a project-relative file.
+    CodeDeps {
+        path: String,
+    },
+    /// Find definitions, call sites and optional local conversation evidence.
+    /// Graph verbs live under the same command: `memora code def|explain|neighbors|impact|commit|diff|snapshot|symbols|edges|health|capabilities`.
+    Code {
+        query: Option<String>,
+        #[arg(long, default_value_t = 8)]
+        limit: usize,
+        /// Search local conversations as well, including unreviewed messages.
+        #[arg(long)]
+        history: bool,
+        /// Disable code vector search.
+        #[arg(long)]
+        lexical: bool,
+        /// Experimental. Wait up to 600 ms for up to 16 body vectors from the active workbench.
+        #[arg(long, conflicts_with_all = ["lexical", "rerank", "rerank_full"])]
+        refine: bool,
+        /// Disable call and reverse import expansion while keeping caller and callee links.
+        #[arg(long)]
+        no_expand: bool,
+        /// Include extractive purpose summaries and experimental module-based query expansion.
+        #[arg(long)]
+        modules: bool,
+        /// Rerank with local chat (default), Laya Code R2 or graph-assisted R2.
+        /// `--rerank=auto` skips the model for a clear semantic winner. A graph-supported
+        /// first result can still be kept without a chat call.
+        #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="always", conflicts_with_all=["lexical", "rerank_full", "refine"])]
+        rerank: Option<RerankMode>,
+        /// Compare full excerpts even when the graph suggests an answer.
+        #[arg(long, conflicts_with_all = ["lexical", "rerank", "refine"])]
+        rerank_full: bool,
+        #[command(subcommand)]
+        graph: Option<CodeGraph>,
+    },
+    /// Local inspection includes historical and pending records.
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long)]
+        active: bool,
+    },
+    /// Search imported conversation messages locally, including unapproved history.
+    Sessions {
+        #[arg(default_value = "")]
+        query: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Inspect a local session search occurrence, with nearby and closing messages.
+    Session {
+        occurrence: i64,
+        #[arg(long, default_value_t = 3)]
+        before: usize,
+        #[arg(long, default_value_t = 4)]
+        after: usize,
+    },
+    Inbox {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Recall {
+        task: String,
+        #[arg(long, default_value_t = 4096)]
+        budget: usize,
+        #[arg(long = "file")]
+        files: Vec<String>,
+        #[arg(long = "symbol")]
+        symbols: Vec<String>,
+        /// Include ranking signals and reasons for exclusions (local only).
+        #[arg(long)]
+        trace: bool,
+    },
+    Explain {
+        id: i64,
+    },
+    Store {
+        content: String,
+        #[arg(long, value_enum, default_value = "semantic")]
+        kind: KindArg,
+        #[arg(long)]
+        topic: Option<String>,
+        #[arg(long)]
+        replaces: Option<i64>,
+        #[arg(long)]
+        valid_until: Option<i64>,
+    },
+    Review {
+        id: i64,
+        action: ReviewArg,
+    },
+    /// Propose a concise summary grounded in one or more imported observations.
+    Distill {
+        content: String,
+        #[arg(required = true)]
+        observations: Vec<i64>,
+        #[arg(long, value_enum, default_value = "procedural")]
+        kind: KindArg,
+    },
+    /// Propose a brief from imported evidence with a local llama.cpp model.
+    Consolidate {
+        /// Override the local chat port saved in the workbench (default 18884).
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Index active memories and current suggestions on local Qwen3. Include raw observations only on request.
+    Embed {
+        /// Also build English search translations of current summaries on the configured chat port.
+        #[arg(long)]
+        english: bool,
+        #[arg(long)]
+        history: bool,
+    },
+    Reindex,
+    /// Open Review Inbox and Context Lab on loopback.
+    #[cfg(feature = "web")]
+    Web {
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
+    /// Serve project-scoped ACP over stdio for IDEs and coding agents.
+    #[cfg(feature = "acp")]
+    Acp,
+    /// Serve project-scoped MCP over stdio. No scan or approval tools.
+    Mcp {
+        #[arg(long, default_value = "mcp")]
+        agent: String,
+        #[command(flatten)]
+        tools: memora::mcp::ToolOptions,
+        /// Provider-native session ID used to bind implicit handoff SessionRefs.
+        #[arg(long)]
+        session: Option<String>,
+        /// Allow this client to search source excerpts in the selected Git project.
+        #[arg(long)]
+        code: bool,
+    },
+    /// Build, query, inspect, or review Domain IR, or assemble a task Context Pack.
+    Knowledge {
+        #[command(subcommand)]
+        command: KnowledgeCmd,
+    },
+    /// Retrieve versioned implementation, tests, documentation, changes and approved rules.
+    TaskContext {
+        query: String,
+        #[arg(long,default_value="auto",value_parser=["auto","what","why","should"])]
+        intent: String,
+        #[arg(long)]
+        budget: Option<usize>,
+        /// Also limit the whole response in cl100k_base tokens (512..32768).
+        #[arg(long)]
+        budget_tokens: Option<usize>,
+        /// Include unreviewed local session excerpts. Never enabled for MCP.
+        #[arg(long)]
+        sessions: bool,
+        #[arg(long)]
+        lexical: bool,
+        /// Opt into versioned evidence. Comma-separated code,history,knowledge,approved_memory.
+        #[arg(long, value_delimiter = ',')]
+        sources: Vec<String>,
+        /// Fail if the current Git HEAD differs (requires --sources).
+        #[arg(long, requires = "sources")]
+        expected_head: Option<String>,
+        /// Review this exact ancestor against --expected-head, on a clean tracked checkout.
+        #[arg(long, requires_all = ["sources", "expected_head"])]
+        review_base: Option<String>,
+    },
+    /// Assemble a task-driven Context Pack from Domain IR, memory, and code.
+    ContextPack {
+        query: String,
+        #[arg(long, default_value = "auto")]
+        mode: String,
+        #[arg(long, default_value_t = 8192)]
+        budget: usize,
+        #[arg(long)]
+        candidates: bool,
+    },
+    /// Create, transfer and resume structured session handoffs.
+    Handoff {
+        #[command(subcommand)]
+        action: Box<HandoffCmd>,
+    },
+    /// Convert a native agent transcript into the universal session JSONL.
+    SessionConvert {
+        /// Native or universal session JSONL path.
+        from: PathBuf,
+        #[arg(long, default_value = "auto")]
+        provider: String,
+        #[arg(long, default_value = "universal")]
+        to: String,
+        /// Drop absolute workspace paths from the converted session.
+        #[arg(long)]
+        portable: bool,
+    },
+    /// Continue a conversation on this checkout, a worktree, or a portable bundle.
+    Continue {
+        /// Native or universal session JSONL path.
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long, default_value = "auto")]
+        provider: String,
+        /// local, worktree, or bundle. cloud is accepted as bundle.
+        #[arg(long, default_value = "local")]
+        on: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        branch: Option<String>,
+        /// fail, stash, or keep when a local checkout is dirty.
+        #[arg(long, default_value = "fail")]
+        dirty: String,
+        /// Copy uncommitted changes into a new worktree.
+        #[arg(long)]
+        include_uncommitted: bool,
+    },
+    /// Record, correlate and review native work checkpoints.
+    Checkpoint {
+        #[command(subcommand)]
+        action: CheckpointCmd,
+    },
+    /// Verify evidence hashes, code loci, and store integrity.
+    Verify,
+    /// Build and query the Markdown and code graph, or traverse project history.
+    Graph {
+        #[command(subcommand)]
+        action: GraphCmd,
+    },
+    /// Distill recurring session and checkpoint patterns into pending review items.
+    Patterns {
+        #[command(subcommand)]
+        action: PatternsCmd,
+    },
+    /// Inspect or sweep confirmed-memory lifecycle health without deleting records.
+    Lifecycle {
+        #[command(subcommand)]
+        action: LifecycleCmd,
+    },
+    /// List memories and decisions anchored to a file path or symbol.
+    Anchored {
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long)]
+        stable_id: Option<String>,
+        #[arg(long)]
+        symbol: Option<String>,
+        /// Include pending and inactive records. MCP returns approved records only.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Bind an optional code locus to a memory record.
+    Locus {
+        id: i64,
+        #[arg(long)]
+        path: String,
+        #[arg(long)]
+        stable_id: Option<String>,
+        #[arg(long)]
+        symbol: Option<String>,
+        #[arg(long)]
+        body_hash: Option<String>,
+        #[arg(long)]
+        file_digest: Option<String>,
+        #[arg(long)]
+        signature: Option<String>,
+    },
+    /// Silent harness hooks for coding agents.
+    Hook {
+        #[command(subcommand)]
+        action: HookCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum HookCmd {
+    /// Return approved memories relevant to an upcoming edit.
+    PreEdit,
+    /// Return approved failure-related memories after a command fails.
+    PostFailure,
+}
+
+#[derive(Subcommand)]
+pub(super) enum KnowledgeCmd {
+    /// Preview indexed Rust operation facts and domain candidates. Only --stage writes model proposals.
+    Discover {
+        /// Project-relative directory or file. Defaults to the whole project.
+        #[arg(long, default_value = "")]
+        scope: String,
+        /// Opt into local model inference over extracted facts only.
+        #[arg(long)]
+        llm_port: Option<u16>,
+        #[arg(long, requires = "llm_port", default_value = "")]
+        model: String,
+        /// Maximum model calls. Static output always covers the entire scope.
+        #[arg(long, default_value_t = 5)]
+        limit: usize,
+        #[arg(long, requires = "llm_port")]
+        stage: bool,
+    },
+    /// Extract Domain IR from docs, crates, memories, and indexed symbols.
+    Build,
+    /// Search eligible Domain IR nodes.
+    Query {
+        query: String,
+        #[arg(long, default_value_t = 12)]
+        limit: usize,
+        #[arg(long)]
+        candidates: bool,
+    },
+    /// Inspect one node or relation with provenance and review history.
+    Inspect { id: String },
+    /// Expand typed relations from one node.
+    Expand {
+        id: String,
+        #[arg(long, default_value = "auto")]
+        mode: String,
+        #[arg(long)]
+        candidates: bool,
+    },
+    /// Review a node or relation. Local only.
+    Review { id: String, action: String },
+}
+
+#[derive(Subcommand)]
+pub(super) enum LifecycleCmd {
+    /// Show lifecycle health, drift, vitality, and pending review items.
+    Status {
+        /// Show one confirmed memory by id.
+        id: Option<i64>,
+    },
+    /// Flag drifted or critically stale confirmed memories for review.
+    Sweep,
+    /// List pending lifecycle review items.
+    List,
+}
+
+#[derive(Subcommand)]
+pub(super) enum PatternsCmd {
+    /// Detect recurring patterns and store pending candidates with evidence.
+    Run,
+    /// List distilled candidates and the sessions, checkpoints, and symbols that support them.
+    List {
+        /// Show one candidate by memory id.
+        id: Option<i64>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum GraphCmd {
+    #[command(flatten)]
+    Evidence(graph_cli::Command),
+    /// Rebuild cross-domain nodes and edges from current domain tables.
+    Backfill,
+    /// Walk the cross-domain graph from a typed node.
+    Traverse {
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long)]
+        stable_id: Option<String>,
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, default_value_t = 2)]
+        depth: usize,
+        #[arg(long = "node-kind")]
+        node_kinds: Vec<String>,
+        #[arg(long = "edge-kind")]
+        edge_kinds: Vec<String>,
+        #[arg(long, default_value_t = 64)]
+        limit: usize,
+        /// Follow persisted links into other registered projects in this database.
+        #[arg(long)]
+        cross_repo: bool,
+    },
+}

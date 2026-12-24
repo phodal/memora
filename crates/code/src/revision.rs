@@ -26,24 +26,23 @@ use std::{
 mod batched;
 pub(crate) use batched::ResolvedSites;
 mod groups;
-pub(crate) mod projection;
-mod raw_audit;
 mod links;
 mod parse_cache;
+pub(crate) mod projection;
+mod raw_audit;
 mod resolved;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use links::{ResolvedLinks, ResolvedSiteTarget, keep_site};
-use links::{LinkStrings, keep_relation, same_link_inputs, transient_schema};
+pub use groups::{FilePair, RelationGroups, SymbolPair};
 #[cfg(test)]
 use links::LinkSymbol;
+use links::{LinkStrings, keep_relation, same_link_inputs, transient_schema};
+pub(crate) use links::{ResolvedLinks, ResolvedSiteTarget, keep_site};
 pub(crate) use parse_cache::ParsedUnit;
-use parse_cache::{parse_batch, parse_many, revision_symbol};
 #[cfg(test)]
 use parse_cache::{ParseCache, parse_one};
-pub use groups::{FilePair, RelationGroups, SymbolPair};
-
+use parse_cache::{parse_batch, parse_many, revision_symbol};
 
 #[derive(Clone, Copy)]
 pub(crate) enum RevisionDepth {
@@ -1150,7 +1149,6 @@ impl RevisionGraph {
         timer.lap("revision.links.apply", self.relations.len());
     }
 }
-
 
 impl RevisionGraph {
     pub fn symbol(&self, id: &str) -> Option<&RevSymbol> {

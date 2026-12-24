@@ -296,7 +296,8 @@ impl MemoraService {
     ) -> Result<(Vec<serde_json::Value>, Vec<EvidenceRef>, Option<String>)> {
         #[cfg(feature = "code")]
         {
-            let results = self.engine().code(query, 8, false, false, now)?;
+            let results = memora_context::evidence::CodeEvidenceProvider { semantic: false }
+                .retrieve(&self.engine(), query, now)?;
             let mut items = Vec::new();
             let mut evidence = Vec::new();
             for hit in results.results.hits {

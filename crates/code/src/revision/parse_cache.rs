@@ -427,4 +427,3 @@ pub(super) fn parse_batch(
     }
     Ok(parsed)
 }
-

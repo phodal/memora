@@ -51,7 +51,8 @@ def client(project, db, actor, code=False, binary=None):
 def run(tmp):
     db, project = tmp / "rules.db", tmp / "workspace"
     work = "crates/handoff/src/work.rs"
-    for path in [work, "src/mcp.rs", "src/lib.rs", "Cargo.toml", "crates/runtime/Cargo.toml",
+    for path in [work, "src/mcp.rs", "src/mcp/handlers_workflow.rs", "src/lib.rs",
+                 "Cargo.toml", "crates/runtime/Cargo.toml",
                  "crates/runtime/src/lib.rs", "crates/handoff/Cargo.toml", "crates/handoff/src/lib.rs",
                  "crates/runtime/src/work_ops.rs",
                  "crates/runtime/src/handoff_ops.rs", "crates/handoff/tests/work_lifecycle.rs"]:
@@ -99,7 +100,7 @@ def run(tmp):
             SELECT c.name, t.qualified, c.resolution, c.inferred_type FROM code_call c
             JOIN code_symbol s ON s.id=c.caller JOIN code_file f ON s.file=f.id
             LEFT JOIN code_symbol t ON t.id=c.target
-            WHERE f.path='src/mcp.rs' AND c.name LIKE '%handoff%' AND c.receiver='db'
+            WHERE f.path='src/mcp/handlers_workflow.rs' AND c.name LIKE '%handoff%' AND c.receiver='db'
         """).fetchall()
         assert len(calls) == 21 and all(
             (target, how, owner) == ("MemoraService::" + name, "closure_parameter", "MemoraService")

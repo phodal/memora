@@ -1,9 +1,9 @@
-use anyhow::ensure;
-use std::collections::BTreeSet;
-use std::process::Command;
 use super::*;
+use anyhow::ensure;
 use memora_memory::{Kind, MemoryStore, Proposal, Review};
 use memora_storage::apply_sql;
+use std::collections::BTreeSet;
+use std::process::Command;
 
 fn setup() -> (tempfile::TempDir, MemoryStore) {
     let dir = tempfile::tempdir().unwrap();

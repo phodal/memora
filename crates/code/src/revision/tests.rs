@@ -208,13 +208,8 @@ fn revision_reuses_exact_indexed_blobs_and_reparses_dirty_sources() -> Result<()
 
     let rev = repo.resolve("HEAD")?;
     let selected = crate::RevisionPathRules::default().select(&repo, &rev)?;
-    let graph = RevisionGraph::load_selected(
-        &repo,
-        &rev,
-        Some(&db),
-        &selected,
-        RevisionDepth::Resolved,
-    )?;
+    let graph =
+        RevisionGraph::load_selected(&repo, &rev, Some(&db), &selected, RevisionDepth::Resolved)?;
     // The exact unchanged product was read from the working index, while
     // the dirty file needed a fresh revision parse. Neither global nor
     // committed cache contains these distinct fixture bytes beforehand.
@@ -516,13 +511,8 @@ fn resolved_chunks_reuse_unchanged_sources_and_group_exact_sites() -> Result<()>
 
     let check = |graph: &RevisionGraph, studio: bool| -> Result<()> {
         let paths = crate::RevisionPathRules::default().select(&repo, &graph.rev)?;
-        let mut expected = RevisionGraph::load_selected(
-            &repo,
-            &graph.rev,
-            None,
-            &paths,
-            RevisionDepth::Resolved,
-        )?;
+        let mut expected =
+            RevisionGraph::load_selected(&repo, &graph.rev, None, &paths, RevisionDepth::Resolved)?;
         if studio {
             expected
                 .relations
@@ -538,8 +528,8 @@ fn resolved_chunks_reuse_unchanged_sources_and_group_exact_sites() -> Result<()>
             serde_json::to_vec(&graph.unresolved_calls)?,
             serde_json::to_vec(&expected.unresolved_calls)?
         );
-        let full = index
-            .architecture_graph(graph, crate::architecture::ArchitectureOptions::default())?;
+        let full =
+            index.architecture_graph(graph, crate::architecture::ArchitectureOptions::default())?;
         let grouped = index.architecture_graph_for_studio(
             graph,
             crate::architecture::ArchitectureOptions::default(),
@@ -698,13 +688,8 @@ fn derived_test_target_ignores_legacy_call_rowid_order() -> Result<()> {
     assert!(crate::revision_reuse::can_reuse(
         &db, &repo, &expected, &selected
     )?);
-    let actual = RevisionGraph::load_selected(
-        &repo,
-        &rev,
-        Some(&db),
-        &selected,
-        RevisionDepth::Resolved,
-    )?;
+    let actual =
+        RevisionGraph::load_selected(&repo, &rev, Some(&db), &selected, RevisionDepth::Resolved)?;
     assert_eq!(actual.relations, expected.relations);
     Ok(())
 }

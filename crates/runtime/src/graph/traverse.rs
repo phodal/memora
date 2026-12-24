@@ -2,8 +2,8 @@
 
 use super::{
     AnchoredMemory, DEFAULT_DEPTH, DEFAULT_LIMIT, GraphEdge, GraphNode, GraphPath, MAX_DEPTH,
-    MAX_LIMIT, MAX_VISIT, TraverseReport, TraverseRequest, ensure_synced, json_text,
-    memory_active, table_exists,
+    MAX_LIMIT, MAX_VISIT, TraverseReport, TraverseRequest, ensure_synced, json_text, memory_active,
+    table_exists,
 };
 use anyhow::{Result, ensure};
 use memora_memory::store::SCOPED;
@@ -206,7 +206,6 @@ pub fn anchored(
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-
 fn memory_kind(kind: &str) -> bool {
     matches!(kind, "memory" | "decision")
 }
@@ -238,7 +237,6 @@ fn node_visible(
     }
     crate::distill::distilled_pending_visible(db, project, id, now)
 }
-
 
 fn resolve_start(db: &Connection, project: &str, request: &TraverseRequest) -> Result<GraphNode> {
     if let Some(stable_id) = request.stable_id.as_deref().filter(|s| !s.is_empty()) {
@@ -309,7 +307,12 @@ fn lookup_symbol(
     Ok(None)
 }
 
-pub(super) fn load_node(db: &Connection, project: &str, kind: &str, key: &str) -> Result<Option<GraphNode>> {
+pub(super) fn load_node(
+    db: &Connection,
+    project: &str,
+    kind: &str,
+    key: &str,
+) -> Result<Option<GraphNode>> {
     Ok(db
         .query_row(
             "SELECT project, kind, key, label, path, name FROM graph_node

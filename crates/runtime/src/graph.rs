@@ -12,19 +12,19 @@ use std::path::Path;
 
 mod cochange;
 mod projection;
-mod traverse;
 #[cfg(test)]
 mod tests;
+mod traverse;
 
-pub use traverse::{anchored, traverse};
-#[cfg(test)]
-use traverse::load_node;
 pub(crate) use projection::{
     ensure_projected_node, resolve_projected_symbol, upsert_projected_edge, upsert_projected_node,
 };
 use projection::{
     project_checkpoints, project_cochange, project_code, project_knowledge, project_loci,
 };
+#[cfg(test)]
+use traverse::load_node;
+pub use traverse::{anchored, traverse};
 #[cfg(feature = "code")]
 pub mod evidence;
 
@@ -225,11 +225,9 @@ fn sync_if_changed(db: &Connection, project: &str, root: &Path, now: i64) -> Res
     Ok(!unchanged)
 }
 
-
 fn json_text(value: String) -> String {
     value.trim_matches('"').to_string()
 }
-
 
 pub(crate) fn memory_is_active(db: &Connection, project: &str, id: i64, now: i64) -> Result<bool> {
     memory_active(db, project, id, now)
@@ -385,4 +383,3 @@ fn hash_query(
     }
     Ok(())
 }
-

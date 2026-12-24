@@ -409,9 +409,11 @@ impl MemoraService {
 
     pub fn context_pack(&self, request: &PackRequest, now: i64) -> Result<ContextPack> {
         lifecycle::refresh(&self.store, now)?;
-        let mut pack = self.engine().context_pack_with_filter(request, now, |ids| {
-            applicability::stale_ids(self, ids, now)
-        })?;
+        let mut pack = self
+            .engine()
+            .context_pack_with_filter(request, now, |ids| {
+                applicability::stale_ids(self, ids, now)
+            })?;
         self.attach_pack_drift(&mut pack, now)?;
         rebudget_pack(&mut pack)?;
         let head = hook::head_commit(self.project());
@@ -562,7 +564,9 @@ impl MemoraService {
         name: &str,
         file: Option<&str>,
     ) -> Result<memora_context::code::DefResult> {
-        self.engine().code_index().def_revision(revision, name, file)
+        self.engine()
+            .code_index()
+            .def_revision(revision, name, file)
     }
     #[cfg(feature = "code")]
     pub fn code_explain(
@@ -606,9 +610,9 @@ impl MemoraService {
         direction: &str,
         depth: usize,
     ) -> Result<memora_context::code::NeighborResult> {
-        self.engine().code_index().graph_neighbors_revision(
-            revision, name, file, relation, direction, depth,
-        )
+        self.engine()
+            .code_index()
+            .graph_neighbors_revision(revision, name, file, relation, direction, depth)
     }
     #[cfg(feature = "code")]
     pub fn code_impact(
@@ -658,7 +662,9 @@ impl MemoraService {
     }
     #[cfg(feature = "code")]
     pub fn code_snapshot_head(&self, revision: &str) -> Result<String> {
-        self.engine().code_index().snapshot_revision_ndjson(revision)
+        self.engine()
+            .code_index()
+            .snapshot_revision_ndjson(revision)
     }
     #[cfg(feature = "code")]
     pub fn code_revision_graph(
@@ -766,24 +772,23 @@ impl MemoraService {
 
 fn rebudget_pack(pack: &mut ContextPack) -> Result<()> {
     let budget = pack.budget.limit_bytes;
-    let mut encoded = serde_json::to_vec(pack)?;
-    if encoded.len() <= budget {
-        pack.budget.used_bytes = encoded.len();
+    let mut size = pack.measure_bytes()?;
+    if size <= budget {
         return Ok(());
     }
     pack.budget.truncated = true;
     pack.coverage.budget_truncated = true;
-    while encoded.len() > budget && !pack.drift.is_empty() {
+    while size > budget && !pack.drift.is_empty() {
         pack.drift.pop();
-        encoded = serde_json::to_vec(pack)?;
+        size = pack.measure_bytes()?;
     }
     for index in 0..pack.memory_context.len() {
-        while encoded.len() > budget && !pack.memory_context[index].drift.is_empty() {
+        while size > budget && !pack.memory_context[index].drift.is_empty() {
             pack.memory_context[index].drift.pop();
-            encoded = serde_json::to_vec(pack)?;
+            size = pack.measure_bytes()?;
         }
     }
-    pack.budget.used_bytes = encoded.len();
+
     anyhow::ensure!(
         pack.budget.used_bytes <= budget,
         "context pack exceeds byte budget"

@@ -457,7 +457,11 @@ fn task_context_and_task_evidence_withhold_stale_code_bound_memory() -> Result<(
     let dir = tempfile::tempdir()?;
     init_repo(dir.path(), "fn retry() {\n    1;\n}\n");
     let mut service = MemoraService::open(":memory:", dir.path())?;
-    let id = approve(&mut service, "Always keep retry bounded in task delivery", 10)?;
+    let id = approve(
+        &mut service,
+        "Always keep retry bounded in task delivery",
+        10,
+    )?;
     bind_retry(&service, id)?;
 
     let mut nav = NavigationSession::default();

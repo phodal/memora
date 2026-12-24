@@ -471,11 +471,10 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             request.mode = mode;
             request.budget = budget;
             request.include_candidates = include_candidates;
-            let pack = ContextEngine::for_store(store).context_pack_with_filter(
-                &request,
-                now,
-                |ids| crate::applicability::stale_ids_at(store.connection(), store.project(), ids),
-            )?;
+            let pack =
+                ContextEngine::for_store(store).context_pack_with_filter(&request, now, |ids| {
+                    crate::applicability::stale_ids_at(store.connection(), store.project(), ids)
+                })?;
             json!(pack)
         }
         Command::KnowledgeReview { id, action } => json!({

@@ -1,0 +1,350 @@
+//! Memory, knowledge, graph, and pattern distillation MCP tool handlers.
+
+use super::{Reply, Server, ToolProfile, schemas::*};
+use crate::{Proposal, State};
+use anyhow::ensure;
+use rmcp::{handler::server::wrapper::Parameters, tool, tool_router};
+
+#[tool_router(router = memory_router, vis = "pub(super)")]
+impl Server {
+    #[tool(
+        name = "knowledge.build",
+        annotations(read_only_hint = false),
+        description = "Extract Domain IR from this project's docs, crates, approved memories, and indexed symbols. Heuristic relations stay pending."
+    )]
+    fn knowledge_build(&self) -> Reply {
+        self.call(|db| {
+            let report = if self.code.is_some() {
+                db.knowledge_build(now())?
+            } else {
+                let report = crate::knowledge::build(&db.knowledge()?, now())?;
+                db.graph_sync(now())?;
+                report
+            };
+            Ok(report)
+        })
+    }
+
+    #[tool(
+        name = "knowledge.query",
+        annotations(read_only_hint = true),
+        description = "Search Domain IR nodes for the bound project. Pending candidates are omitted unless include_candidates is true."
+    )]
+    pub(super) fn knowledge_query(&self, Parameters(p): Parameters<KnowledgeQuery>) -> Reply {
+        let limit = p.limit.unwrap_or(12).min(50);
+        if self.profile == ToolProfile::Guided
+            && let Some(key) = p.query.trim().strip_prefix("memory:")
+        {
+            return self.call(|db| {
+                ensure!(
+                    !p.include_candidates,
+                    "memory selectors only return approved nodes"
+                );
+                let id = match key {
+                    "*" => None,
+                    _ => Some(key.parse::<i64>().map_err(|_| {
+                        anyhow::anyhow!("use memory:* or memory:<positive integer>")
+                    })?),
+                };
+                let nodes = db.knowledge()?.memory_nodes(id, limit, now())?;
+                Ok(nodes
+                    .into_iter()
+                    .map(|n| {
+                        serde_json::json!({
+                            "id": n.id, "memory_id": n.memory_id, "summary": n.summary,
+                            "source": n.provenance.source, "aliases": n.aliases,
+                        })
+                    })
+                    .collect::<Vec<_>>())
+            });
+        }
+        self.call(|db| db.knowledge_query(&p.query, p.include_candidates, limit, now()))
+    }
+
+    #[tool(
+        name = "knowledge.inspect",
+        annotations(read_only_hint = true),
+        description = "Inspect one Domain IR node or relation, including provenance and review history."
+    )]
+    pub(super) fn knowledge_inspect(&self, Parameters(p): Parameters<KnowledgeId>) -> Reply {
+        self.call(|db| db.knowledge_inspect(&p.id, now()))
+    }
+
+    #[tool(
+        name = "knowledge.expand",
+        annotations(read_only_hint = true),
+        description = "Expand typed Domain IR relations from one node. Ineligible nodes cannot bridge the default graph."
+    )]
+    pub(super) fn knowledge_expand(&self, Parameters(p): Parameters<KnowledgeExpand>) -> Reply {
+        self.call(|db| {
+            let mode = match p.mode.as_deref() {
+                Some(value) => crate::knowledge::QueryMode::parse(value)?,
+                None => crate::knowledge::QueryMode::Auto,
+            };
+            db.knowledge_expand(&p.id, mode, p.include_candidates, now())
+        })
+    }
+
+    #[tool(
+        name = "knowledge.recall",
+        annotations(read_only_hint = true),
+        description = "Assemble a task-driven Context Pack with Domain IR paths, approved memory, optional code hits, coverage gaps, and grounding."
+    )]
+    pub(super) fn knowledge_recall(&self, Parameters(p): Parameters<KnowledgePack>) -> Reply {
+        let mut request = crate::PackRequest::new(p.query);
+        request.mode = p.mode;
+        request.budget = p.budget;
+        request.files = p.files;
+        request.symbols = p.symbols;
+        request.include_code = self.code.is_some();
+        self.call(|db| {
+            ensure!(
+                !p.include_candidates,
+                "knowledge.recall only returns approved knowledge. Use knowledge.query for candidate inspection."
+            );
+            db.context_pack(&request, now())
+        })
+    }
+
+    #[tool(
+        name = "memory.search",
+        annotations(read_only_hint = true),
+        description = "Search current reviewed project memories only."
+    )]
+    fn search(&self, Parameters(p): Parameters<Search>) -> Reply {
+        self.call(|db| {
+            db.search(
+                Some(&p.query),
+                Some(State::Active),
+                p.limit.unwrap_or(10).min(50),
+                now(),
+            )
+        })
+    }
+    #[tool(
+        name = "memory.list",
+        annotations(read_only_hint = true),
+        description = "List current reviewed memories in the bound project."
+    )]
+    pub(super) fn list(&self, Parameters(p): Parameters<List>) -> Reply {
+        self.call(|db| {
+            db.search(
+                None,
+                Some(State::Active),
+                p.limit.unwrap_or(10).min(50),
+                now(),
+            )
+        })
+    }
+    #[tool(
+        name = "memory.recall",
+        annotations(read_only_hint = true),
+        description = "Before changing behavior, describe the goal and constraints to recall current approved project decisions. Optionally provide relative files and exact symbols separately. Use memory.search for known words and memory.explain for a selected ID. An empty result is not proof that no rule exists. No transcripts are returned. Budget is in UTF-8 bytes."
+    )]
+    fn recall(&self, Parameters(p): Parameters<Recall>) -> Reply {
+        let mut request = crate::ContextRequest::new(p.task, p.budget.unwrap_or(4096).min(32768));
+        request.files = p.files;
+        request.symbols = p.symbols;
+        self.call(|db| db.context(&request, now()))
+    }
+
+    #[tool(
+        name = "memory.anchored",
+        annotations(read_only_hint = true),
+        description = "List approved memories and decisions anchored to a file path, stable_id, or symbol name."
+    )]
+    fn anchored(&self, Parameters(p): Parameters<AnchoredQuery>) -> Reply {
+        self.call(|db| {
+            db.anchored(
+                p.path.as_deref(),
+                p.stable_id.as_deref(),
+                p.symbol.as_deref(),
+                true,
+                now(),
+            )
+        })
+    }
+
+    #[tool(
+        name = "memory.verify",
+        annotations(read_only_hint = true),
+        description = "Verify evidence hashes, code loci, and store integrity. Does not change review state."
+    )]
+    fn verify(&self) -> Reply {
+        self.call(|db| db.verify_redacted("mcp", now()))
+    }
+    #[tool(
+        name = "memory.lifecycle",
+        annotations(read_only_hint = true),
+        description = "Show confirmed-memory lifecycle health from vitality, code-locus drift, and conflict signals. Does not delete records."
+    )]
+    fn lifecycle(&self, Parameters(p): Parameters<LifecycleQuery>) -> Reply {
+        self.call(|db| db.lifecycle_status(p.id, now()))
+    }
+    #[tool(
+        name = "memory.lifecycle_sweep",
+        annotations(read_only_hint = false),
+        description = "Queue drifted or critically stale confirmed memories for review. Repeated sweeps reuse pending items and never delete confirmed records."
+    )]
+    fn lifecycle_sweep(&self) -> Reply {
+        self.call(|db| db.lifecycle_sweep("mcp", now()))
+    }
+    #[tool(
+        name = "memory.explain",
+        annotations(read_only_hint = true),
+        description = "Show current memory and contributing agent labels without paths or transcripts."
+    )]
+    fn explain(&self, Parameters(p): Parameters<Id>) -> Reply {
+        self.call(|db| {
+            let e = db
+                .explain(p.id, now())
+                .ok()
+                .filter(|e| e.memory.state == State::Active)
+                .ok_or_else(|| anyhow::anyhow!("unavailable"))?;
+            let agents: std::collections::BTreeSet<_> = e
+                .evidence
+                .into_iter()
+                .filter(|e| e.live)
+                .map(|e| e.agent)
+                .collect();
+            let applicability = e.applicability.as_ref().map(|item| {
+                let mut value = serde_json::to_value(item).unwrap_or(serde_json::Value::Null);
+                redact_applicability(&mut value);
+                value
+            });
+            Ok(serde_json::json!({
+                "memory": e.memory,
+                "agents": agents,
+                "applicability": applicability,
+                "lifecycle": e.lifecycle.as_ref().map(|snapshot| serde_json::json!({
+                    "health": snapshot.health,
+                    "vitality": snapshot.vitality,
+                    "drift": snapshot.drift,
+                    "demotion": snapshot.demotion,
+                    "reasons": snapshot.reasons,
+                })),
+            }))
+        })
+    }
+    #[tool(
+        name = "memory.store",
+        annotations(read_only_hint = false),
+        description = "Propose a memory. Human approval is required before recall."
+    )]
+    fn store(&self, Parameters(p): Parameters<ProposalInput>) -> Reply {
+        self.call(|db| {
+            ensure!(p.replaces.is_none(), "use memory.supersede");
+            db.propose(&self.actor, p.into(), now())
+        })
+    }
+    #[tool(
+        name = "memory.update",
+        annotations(read_only_hint = false),
+        description = "Propose a content revision while retaining kind, topic and expiry."
+    )]
+    fn update(&self, Parameters(p): Parameters<Update>) -> Reply {
+        self.call(|db| {
+            let t = now();
+            let old = db.explain(p.id, t)?.memory;
+            db.propose(
+                &self.actor,
+                Proposal {
+                    content: p.content,
+                    kind: old.kind,
+                    topic: old.topic,
+                    valid_until: old.valid_until,
+                    replaces: Some(p.id),
+                },
+                t,
+            )
+        })
+    }
+    #[tool(
+        name = "memory.supersede",
+        annotations(read_only_hint = false),
+        description = "Propose a replacement for an active memory using replaces. Approval required."
+    )]
+    fn supersede(&self, Parameters(p): Parameters<ProposalInput>) -> Reply {
+        self.call(|db| {
+            ensure!(p.replaces.is_some(), "missing replaces");
+            db.propose(&self.actor, p.into(), now())
+        })
+    }
+
+    #[tool(
+        name = "graph.backfill",
+        annotations(read_only_hint = false),
+        description = "Rebuild persisted cross-domain nodes and edges from memory loci, checkpoints, knowledge, and code co-change."
+    )]
+    fn graph_backfill(&self) -> Reply {
+        self.call(|db| db.graph_sync(now()))
+    }
+
+    #[tool(
+        name = "graph.traverse",
+        annotations(read_only_hint = true),
+        description = "Walk the cross-domain graph from a typed node, stable_id, or path+name. Default depth 2, maximum 3. Set cross_repo to follow links into other registered projects."
+    )]
+    pub(super) fn graph_traverse(&self, Parameters(p): Parameters<GraphTraverse>) -> Reply {
+        self.call(|db| {
+            db.graph_traverse(
+                &crate::runtime::TraverseRequest {
+                    kind: p.kind,
+                    key: p.key,
+                    stable_id: p.stable_id,
+                    path: p.path,
+                    name: p.name,
+                    depth: p.depth,
+                    node_kinds: p.node_kinds,
+                    edge_kinds: p.edge_kinds,
+                    limit: p.limit,
+                    cross_repo: p.cross_repo,
+                },
+                now(),
+            )
+        })
+    }
+
+    #[tool(
+        name = "graph.anchored",
+        annotations(read_only_hint = true),
+        description = "Reverse-lookup approved memories and decisions anchored to a symbol or file through memory_locus and the cross-domain graph."
+    )]
+    pub(super) fn graph_anchored(&self, Parameters(p): Parameters<AnchoredQuery>) -> Reply {
+        self.call(|db| {
+            db.anchored(
+                p.path.as_deref(),
+                p.stable_id.as_deref(),
+                p.symbol.as_deref(),
+                true,
+                now(),
+            )
+        })
+    }
+
+    #[tool(
+        name = "patterns.distill",
+        annotations(read_only_hint = false),
+        description = "Distill recurring session and checkpoint patterns into pending memories. Candidates keep evidence links and never become confirmed without review."
+    )]
+    fn patterns_distill(&self) -> Reply {
+        self.call(|db| {
+            let mut report = db.distill_patterns(now())?;
+            memora_runtime::redact_pending_candidates(&mut report.candidates);
+            Ok(report)
+        })
+    }
+
+    #[tool(
+        name = "patterns.list",
+        annotations(read_only_hint = true),
+        description = "List distilled pattern candidates with supporting sessions, checkpoints, and symbols. Pending content stays out of recall until review."
+    )]
+    pub(super) fn patterns_list(&self, Parameters(p): Parameters<DistillList>) -> Reply {
+        self.call(|db| {
+            let mut candidates = db.distill_candidates(p.id, now())?;
+            memora_runtime::redact_pending_candidates(&mut candidates);
+            Ok(candidates)
+        })
+    }
+}

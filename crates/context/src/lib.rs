@@ -1,6 +1,7 @@
 //! Read-only task context across memory, optional code search, and decision ranking.
 //! No workspace discovery or model lifecycle.
 mod context;
+pub mod evidence;
 mod pack;
 mod passages;
 #[cfg(feature = "local-model")]

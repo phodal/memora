@@ -27,22 +27,6 @@ impl BudgetLimits {
         Ok(Self { bytes, tokens })
     }
 
-    /// Converge a self-reporting `used_bytes` field against the serialized JSON
-    /// length (since changing `used_bytes` from e.g. 99 to 100 adds 1 byte).
-    pub(crate) fn measure_fixed_point<T: Serialize>(
-        value: &mut T,
-        get_used: impl Fn(&T) -> usize,
-        set_used: impl Fn(&mut T, usize),
-    ) -> Result<String> {
-        loop {
-            let wire = serde_json::to_string(value)?;
-            if wire.len() == get_used(value) {
-                return Ok(wire);
-            }
-            set_used(value, wire.len());
-        }
-    }
-
     /// Return remaining token headroom if `value` fits within both byte and
     /// optional token limits, or `None` if either limit is exceeded.
     pub(crate) fn remaining_tokens<T: Serialize>(
@@ -51,7 +35,7 @@ impl BudgetLimits {
         get_used: impl Fn(&T) -> usize,
         set_used: impl Fn(&mut T, usize),
     ) -> Result<Option<usize>> {
-        let wire = Self::measure_fixed_point(value, get_used, set_used)?;
+        let wire = memora_context::evidence::measure_fixed_point(value, get_used, set_used)?;
         if wire.len() > self.bytes {
             return Ok(None);
         }

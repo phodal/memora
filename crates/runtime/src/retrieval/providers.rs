@@ -13,12 +13,7 @@ use memora_knowledge::Node;
 #[cfg(feature = "code")]
 use memora_memory::{Memory, Strength, passage::Passage};
 
-pub(crate) trait EvidenceProvider {
-    type Query<'a>;
-    type Output;
-
-    fn retrieve(&self, service: &MemoraService, query: Self::Query<'_>, now: i64) -> Result<Self::Output>;
-}
+pub(crate) use memora_context::evidence::EvidenceProvider;
 
 pub(crate) fn content_digest(text: &str) -> String {
     format!("blake3:{}", blake3::hash(text.as_bytes()).to_hex())
@@ -46,7 +41,7 @@ pub(crate) struct ApprovedMemoryQuery<'a> {
 pub(crate) struct ApprovedMemoryProvider;
 
 #[cfg(feature = "code")]
-impl EvidenceProvider for ApprovedMemoryProvider {
+impl EvidenceProvider<MemoraService> for ApprovedMemoryProvider {
     type Query<'a> = ApprovedMemoryQuery<'a>;
     type Output = Vec<ApprovedMemoryHit>;
 
@@ -99,7 +94,7 @@ pub(crate) struct SessionEvidenceQuery<'a> {
 
 pub(crate) struct SessionEvidenceProvider;
 
-impl EvidenceProvider for SessionEvidenceProvider {
+impl EvidenceProvider<MemoraService> for SessionEvidenceProvider {
     type Query<'a> = SessionEvidenceQuery<'a>;
     type Output = Vec<SessionHit>;
 
@@ -131,7 +126,7 @@ pub(crate) struct DomainEvidenceQuery<'a> {
 
 pub(crate) struct DomainEvidenceProvider;
 
-impl EvidenceProvider for DomainEvidenceProvider {
+impl EvidenceProvider<MemoraService> for DomainEvidenceProvider {
     type Query<'a> = DomainEvidenceQuery<'a>;
     type Output = (i64, Vec<Node>);
 
@@ -165,7 +160,7 @@ pub(crate) struct HistoryEvidenceQuery<'a> {
 pub(crate) struct HistoryEvidenceProvider;
 
 #[cfg(feature = "code")]
-impl EvidenceProvider for HistoryEvidenceProvider {
+impl EvidenceProvider<MemoraService> for HistoryEvidenceProvider {
     type Query<'a> = HistoryEvidenceQuery<'a>;
     type Output = Vec<memora_code::Lineage>;
 

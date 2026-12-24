@@ -483,7 +483,10 @@ impl CodeIndex<'_> {
                 && (intent == Intent::IMPLEMENTATION || state.plan.goal.action.is_some())
             {
                 // Only a verified dispatch path can nominate an endpoint.
-                let shortlist = ranked.iter().take(8).map(|(_, id)| (*id, &state.scores[id]));
+                let shortlist = ranked
+                    .iter()
+                    .take(8)
+                    .map(|(_, id)| (*id, &state.scores[id]));
                 let strong_action =
                     first::upper_class(shortlist.clone().filter_map(|(_, c)| c.action));
                 let route = shortlist.clone().find(|(_, c)| {
