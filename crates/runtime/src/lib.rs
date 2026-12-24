@@ -553,7 +553,7 @@ impl MemoraService {
         name: &str,
         file: Option<&str>,
     ) -> Result<memora_context::code::DefResult> {
-        self.engine().code_def(name, file)
+        self.engine().code_index().def(name, file)
     }
     #[cfg(feature = "code")]
     pub fn code_def_head(
@@ -562,7 +562,7 @@ impl MemoraService {
         name: &str,
         file: Option<&str>,
     ) -> Result<memora_context::code::DefResult> {
-        self.engine().code_def_head(revision, name, file)
+        self.engine().code_index().def_revision(revision, name, file)
     }
     #[cfg(feature = "code")]
     pub fn code_explain(
@@ -570,7 +570,7 @@ impl MemoraService {
         name: &str,
         file: Option<&str>,
     ) -> Result<memora_context::code::ExplainResult> {
-        self.engine().code_explain(name, file)
+        self.engine().code_index().explain(name, file)
     }
     #[cfg(feature = "code")]
     pub fn code_explain_head(
@@ -579,7 +579,9 @@ impl MemoraService {
         name: &str,
         file: Option<&str>,
     ) -> Result<memora_context::code::ExplainResult> {
-        self.engine().code_explain_head(revision, name, file)
+        self.engine()
+            .code_index()
+            .explain_revision(revision, name, file)
     }
     #[cfg(feature = "code")]
     pub fn code_neighbors(
@@ -591,7 +593,8 @@ impl MemoraService {
         depth: usize,
     ) -> Result<memora_context::code::NeighborResult> {
         self.engine()
-            .code_neighbors(name, file, relation, direction, depth)
+            .code_index()
+            .graph_neighbors(name, file, relation, direction, depth)
     }
     #[cfg(feature = "code")]
     pub fn code_neighbors_head(
@@ -603,8 +606,9 @@ impl MemoraService {
         direction: &str,
         depth: usize,
     ) -> Result<memora_context::code::NeighborResult> {
-        self.engine()
-            .code_neighbors_head(revision, name, file, relation, direction, depth)
+        self.engine().code_index().graph_neighbors_revision(
+            revision, name, file, relation, direction, depth,
+        )
     }
     #[cfg(feature = "code")]
     pub fn code_impact(
@@ -613,7 +617,7 @@ impl MemoraService {
         file: Option<&str>,
         depth: usize,
     ) -> Result<memora_context::code::ImpactReport> {
-        self.engine().code_impact(name, file, depth)
+        self.engine().code_index().impact(name, file, depth)
     }
     #[cfg(feature = "code")]
     pub fn code_impact_head(
@@ -623,7 +627,9 @@ impl MemoraService {
         file: Option<&str>,
         depth: usize,
     ) -> Result<memora_context::code::ImpactReport> {
-        self.engine().code_impact_head(revision, name, file, depth)
+        self.engine()
+            .code_index()
+            .impact_revision(revision, name, file, depth)
     }
     #[cfg(feature = "code")]
     pub fn code_commit(
@@ -633,33 +639,33 @@ impl MemoraService {
         memora_context::code::CommitInfo,
         memora_context::code::ChangeSet,
     )> {
-        self.engine().code_commit(rev)
+        self.engine().code_index().commit_change(rev)
     }
     #[cfg(feature = "code")]
     pub fn code_diff(&self, base: &str, head: &str) -> Result<memora_context::code::ChangeSet> {
-        self.engine().code_diff(base, head)
+        self.engine().code_index().diff_change(base, head)
     }
     #[cfg(feature = "code")]
     pub fn code_snapshot(&self) -> Result<String> {
-        self.engine().code_snapshot()
+        self.engine().code_index().snapshot_ndjson()
     }
     #[cfg(feature = "code")]
     pub fn code_snapshot_profile(
         &self,
         profile: memora_context::code::IndexProfile,
     ) -> Result<String> {
-        self.engine().code_snapshot_profile(profile)
+        self.engine().code_index().snapshot_ndjson_profile(profile)
     }
     #[cfg(feature = "code")]
     pub fn code_snapshot_head(&self, revision: &str) -> Result<String> {
-        self.engine().code_snapshot_head(revision)
+        self.engine().code_index().snapshot_revision_ndjson(revision)
     }
     #[cfg(feature = "code")]
     pub fn code_revision_graph(
         &self,
         revision: &str,
     ) -> Result<memora_context::code::RevisionGraph> {
-        self.engine().code_revision_graph(revision)
+        self.engine().code_index().load_revision(revision)
     }
     #[cfg(feature = "code")]
     pub fn code_snapshot_head_profile(
@@ -667,11 +673,13 @@ impl MemoraService {
         revision: &str,
         profile: memora_context::code::IndexProfile,
     ) -> Result<String> {
-        self.engine().code_snapshot_head_profile(revision, profile)
+        self.engine()
+            .code_index()
+            .snapshot_revision_ndjson_profile(revision, profile)
     }
     #[cfg(feature = "code")]
     pub fn code_symbols(&self, file: Option<&str>) -> Result<String> {
-        self.engine().code_symbols(file)
+        self.engine().code_index().symbols_ndjson(file)
     }
     #[cfg(feature = "code")]
     pub fn code_symbols_profile(
@@ -679,11 +687,15 @@ impl MemoraService {
         file: Option<&str>,
         profile: memora_context::code::IndexProfile,
     ) -> Result<String> {
-        self.engine().code_symbols_profile(file, profile)
+        self.engine()
+            .code_index()
+            .symbols_ndjson_profile(file, profile)
     }
     #[cfg(feature = "code")]
     pub fn code_symbols_head(&self, revision: &str, file: Option<&str>) -> Result<String> {
-        self.engine().code_symbols_head(revision, file)
+        self.engine()
+            .code_index()
+            .symbols_revision_ndjson(revision, file)
     }
     #[cfg(feature = "code")]
     pub fn code_symbols_head_profile(
@@ -693,7 +705,8 @@ impl MemoraService {
         profile: memora_context::code::IndexProfile,
     ) -> Result<String> {
         self.engine()
-            .code_symbols_head_profile(revision, file, profile)
+            .code_index()
+            .symbols_revision_ndjson_profile(revision, file, profile)
     }
     #[cfg(feature = "code")]
     pub fn code_edges(
@@ -702,7 +715,7 @@ impl MemoraService {
         to: Option<&str>,
         relation: Option<&str>,
     ) -> Result<String> {
-        self.engine().code_edges(from, to, relation)
+        self.engine().code_index().edges_ndjson(from, to, relation)
     }
     #[cfg(feature = "code")]
     pub fn code_edges_profile(
@@ -713,7 +726,8 @@ impl MemoraService {
         profile: memora_context::code::IndexProfile,
     ) -> Result<String> {
         self.engine()
-            .code_edges_profile(from, to, relation, profile)
+            .code_index()
+            .edges_ndjson_profile(from, to, relation, profile)
     }
     #[cfg(feature = "code")]
     pub fn code_edges_head(
@@ -723,7 +737,9 @@ impl MemoraService {
         to: Option<&str>,
         relation: Option<&str>,
     ) -> Result<String> {
-        self.engine().code_edges_head(revision, from, to, relation)
+        self.engine()
+            .code_index()
+            .edges_revision_ndjson(revision, from, to, relation)
     }
     #[cfg(feature = "code")]
     pub fn code_edges_head_profile(
@@ -735,15 +751,16 @@ impl MemoraService {
         profile: memora_context::code::IndexProfile,
     ) -> Result<String> {
         self.engine()
-            .code_edges_head_profile(revision, from, to, relation, profile)
+            .code_index()
+            .edges_revision_ndjson_profile(revision, from, to, relation, profile)
     }
     #[cfg(feature = "code")]
     pub fn code_health(&self) -> Result<memora_context::code::HealthReport> {
-        self.engine().code_health()
+        self.engine().code_index().health()
     }
     #[cfg(feature = "code")]
     pub fn code_capabilities(&self) -> memora_context::code::Capabilities {
-        self.engine().code_capabilities()
+        memora_code::CodeIndex::capabilities()
     }
 }
 
