@@ -491,6 +491,7 @@ fn task_context_and_task_evidence_withhold_stale_code_bound_memory() -> Result<(
         expected_head: None,
         review_base: None,
     };
+    let id_str = id.to_string();
     let current_ev = service.task_evidence(req, opts, &mut nav, 12, None)?;
     let current_ev_json = serde_json::to_value(&current_ev)?;
     assert!(
@@ -498,7 +499,7 @@ fn task_context_and_task_evidence_withhold_stale_code_bound_memory() -> Result<(
             .as_array()
             .into_iter()
             .flatten()
-            .any(|item| item["ref"]["record"] == id.to_string()),
+            .any(|item| item["ref"]["record"] == id_str.as_str()),
         "{current_ev_json:?}"
     );
 
@@ -542,7 +543,7 @@ fn task_context_and_task_evidence_withhold_stale_code_bound_memory() -> Result<(
             .as_array()
             .into_iter()
             .flatten()
-            .any(|item| item["ref"]["record"] == id.to_string()),
+            .any(|item| item["ref"]["record"] == id_str.as_str()),
         "{stale_ev_json:?}"
     );
     Ok(())

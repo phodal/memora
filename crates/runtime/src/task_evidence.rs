@@ -1,10 +1,14 @@
 //! Opt-in evidence orchestration. Source ranks remain local to their provider;
 //! the only global comparison is a measured, diverse response budget.
 use self::budget::BudgetAllocator;
+use crate::retrieval::providers::{
+    ApprovedMemoryProvider, ApprovedMemoryQuery, DomainEvidenceProvider, DomainEvidenceQuery,
+    EvidenceProvider, HistoryEvidenceProvider, HistoryEvidenceQuery, content_digest as digest,
+};
 use crate::{MemoraService, TaskRequest, task};
 use anyhow::{Context, Result, ensure};
 use memora_code::{GitRepo, NavigationSession};
-use memora_context::{ContextRequest, PackRequest};
+use memora_context::PackRequest;
 use memora_knowledge::{Modality, Node, NodeKind, Origin};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -263,10 +267,6 @@ fn write_trace(code: &Option<CodeTrace>, output: &ContextEnvelope, verification:
     let _ = writeln!(std::io::stderr().lock(), "memora.task_evidence {trace}");
 }
 
-fn digest(text: &str) -> String {
-    format!("blake3:{}", blake3::hash(text.as_bytes()).to_hex())
-}
-
 fn source_current(root: &Path, node: &Node, allowed: &HashSet<String>) -> bool {
     if node.memory_id.is_some() || node.provenance.origin == Origin::Memory {
         // This route never emits memory nodes, regardless of review state.
@@ -482,10 +482,15 @@ impl MemoraService {
                     let Some(head) = &head else {
                         return Ok((vec![], None, 0));
                     };
-                    let mut commits = index.lineage(head)?;
-                    if plan.history_requested && plan.semantic {
-                        index.rank_lineage(&mut commits, plan.q);
-                    }
+                    let commits = HistoryEvidenceProvider.retrieve(
+                        self,
+                        HistoryEvidenceQuery {
+                            query: plan.q,
+                            head,
+                            semantic: plan.history_requested && plan.semantic,
+                        },
+                        now,
+                    )?;
                     let mut items = review.as_ref().map(|r| r.history(head)).unwrap_or_default();
                     let lineage = task::history_hits(commits, plan.q, &files)
                         .into_iter()
@@ -531,41 +536,40 @@ impl MemoraService {
                     Ok((items, Some(head.clone()), 0))
                 })(),
                 EvidenceSource::ApprovedMemory => (|| {
-                    let mut query = ContextRequest::new(plan.q, budget.bytes);
-                    query.files.clone_from(&files);
-                    query.symbols.clone_from(&symbols);
-                    let (recall, records) = self.deliver_with_sources(&query, now)?;
-                    let mut items = Vec::new();
-                    for record in records {
-                        let Some(text) = recall.memory_content(record.id, &record.content) else {
-                            continue;
-                        };
-                        if !self.matches_active(record.id, &record.content, now)? {
-                            continue;
-                        }
-                        let ranges = recall.passages_for(record.id);
-                        let revision = digest(&record.content);
+                    let hits = ApprovedMemoryProvider.retrieve(
+                        self,
+                        ApprovedMemoryQuery {
+                            query: plan.q,
+                            budget_bytes: budget.bytes,
+                            files: &files,
+                            symbols: &symbols,
+                            load_strength: false,
+                        },
+                        now,
+                    )?;
+                    let mut items = Vec::with_capacity(hits.len());
+                    for hit in hits {
                         items.push(Candidate {
                             reference: EvidenceRef {
                                 provider: *source,
-                                record: record.id.to_string(),
-                                revision,
+                                record: hit.record.id.to_string(),
+                                revision: hit.content_digest,
                                 digest: None,
-                                anchor: if ranges.is_empty() {
+                                anchor: if hit.passages.is_empty() {
                                     Anchor::Record
                                 } else {
                                     Anchor::Bytes {
-                                        ranges: ranges.to_vec(),
+                                        ranges: hit.passages,
                                     }
                                 },
                             },
                             kind: "approved_memory".into(),
                             provenance: "approved",
                             rank: items.len() + 1,
-                            excerpt: json!({"kind": record.kind, "content": text}),
+                            excerpt: json!({"kind": hit.record.kind, "content": hit.content}),
                             handle: None,
                         });
-                        memory_versions.push(record);
+                        memory_versions.push(hit.record);
                     }
                     Ok((items, None, 0))
                 })(),
@@ -574,17 +578,23 @@ impl MemoraService {
                     let revision = store.revision()?;
                     ensure!(revision > 0, "Domain IR index has not been built");
                     let allowed = repo.evidence_paths()?;
-                    let mut query = PackRequest::new(plan.q);
-                    query.include_code = plan.uses(EvidenceSource::Code);
-                    // Memory records use the approved-memory provider; do not
-                    // expose their content through the knowledge-only route.
-                    query.include_memory = false;
-                    query.symbols.clone_from(&symbols);
                     let (nodes, relations, mut rejected) = match &review {
                         Some(review) => review.knowledge(&repo, &store, now)?,
                         None => {
                             let mut nodes = std::mem::take(&mut forward.nodes);
-                            for node in engine.domain_matches(&query, now)? {
+                            let (_, matched) = DomainEvidenceProvider.retrieve(
+                                self,
+                                DomainEvidenceQuery {
+                                    query: plan.q,
+                                    include_code: plan.uses(EvidenceSource::Code),
+                                    // Memory records use the approved-memory provider; do not
+                                    // expose their content through the knowledge-only route.
+                                    include_memory: false,
+                                    symbols: &symbols,
+                                },
+                                now,
+                            )?;
+                            for node in matched {
                                 if !nodes.iter().any(|existing| existing.id == node.id) {
                                     nodes.push(node);
                                 }

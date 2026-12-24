@@ -62,6 +62,7 @@ mod handoff_ops;
 mod history;
 mod hook;
 mod lifecycle;
+mod retrieval;
 #[cfg(feature = "code")]
 mod task;
 #[cfg(feature = "code")]

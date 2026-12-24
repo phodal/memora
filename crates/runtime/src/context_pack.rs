@@ -1,4 +1,8 @@
 use crate::MemoraService;
+use crate::retrieval::providers::{
+    DomainEvidenceProvider, DomainEvidenceQuery, EvidenceProvider, SessionEvidenceProvider,
+    SessionEvidenceQuery, content_digest,
+};
 use anyhow::Result;
 use memora_context::ContextRequest;
 use memora_handoff::{
@@ -335,16 +339,21 @@ impl MemoraService {
         request: &ContextRequestInput,
         now: i64,
     ) -> Result<(Vec<serde_json::Value>, Vec<EvidenceRef>, Option<String>)> {
-        let knowledge = self.knowledge()?;
-        let revision = knowledge.revision()?;
+        let (revision, matched) = DomainEvidenceProvider.retrieve(
+            self,
+            DomainEvidenceQuery {
+                query,
+                include_code: false,
+                include_memory: request.include_memory,
+                symbols: &request.symbols,
+            },
+            now,
+        )?;
         if revision > 0 {
-            let mut search = memora_context::PackRequest::new(query);
-            search.include_code = false;
-            search.include_memory = request.include_memory;
-            search.symbols = request.symbols.clone();
+            let knowledge = self.knowledge()?;
             let mut items = Vec::new();
             let mut evidence = Vec::new();
-            for node in self.engine().domain_matches(&search, now)? {
+            for node in matched {
                 let mut item = json!({
                     "id": node.id, "kind": node.kind, "name": node.name, "summary": node.summary,
                     "review_state": node.provenance.review_state, "provenance": node.provenance.modality,
@@ -420,12 +429,18 @@ impl MemoraService {
         if imported.is_none() {
             return Ok((Vec::new(), Vec::new()));
         }
-        let mut session_query = memora_context::session::SessionQuery::new(query);
-        session_query.limit = 5;
-        let page = self.engine().search_sessions(&session_query, now)?;
+        let hits = SessionEvidenceProvider.retrieve(
+            self,
+            SessionEvidenceQuery {
+                query,
+                limit: 5,
+                exclude_ids: &[],
+            },
+            now,
+        )?;
         let mut items = Vec::new();
         let mut evidence = Vec::new();
-        for hit in page.items {
+        for hit in hits {
             items.push(json!({
                 "agent": hit.agent,
                 "session_ref": memora_handoff::imported_session_token(&hit.agent, &hit.session),
@@ -439,10 +454,7 @@ impl MemoraService {
                     "session_ref": memora_handoff::imported_session_token(&hit.agent, &hit.session),
                     "occurrence": hit.occurrence,
                 }),
-                source_digest: Some(format!(
-                    "blake3:{}",
-                    blake3::hash(hit.content.as_bytes()).to_hex()
-                )),
+                source_digest: Some(content_digest(&hit.content)),
                 provenance: "observed".into(),
                 freshness: "current".into(),
                 relation: Some("explains".into()),

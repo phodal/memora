@@ -1,8 +1,14 @@
 //! Evidence for a single task, under compact JSON byte and token limits.
 use crate::MemoraService;
+use crate::retrieval::{
+    budget::BudgetLimits,
+    providers::{
+        ApprovedMemoryProvider, ApprovedMemoryQuery, EvidenceProvider, SessionEvidenceProvider,
+        SessionEvidenceQuery,
+    },
+};
 use anyhow::{Context, Result, ensure};
 use memora_code::{Compact, Lineage, NavigationSession, TaskPlan, token_count};
-use memora_context::{ContextRequest, session::SessionQuery};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -140,23 +146,23 @@ fn shorten_history(record: &mut Value) -> bool {
 }
 
 impl TaskContext {
-    fn measure(&mut self) -> Result<usize> {
-        loop {
-            let size = serde_json::to_vec(self)?.len();
-            if self.used_bytes == size {
-                return Ok(size);
-            }
-            self.used_bytes = size;
+    fn limits(&self) -> BudgetLimits {
+        BudgetLimits {
+            bytes: self.limit_bytes,
+            tokens: self.limit_tokens,
         }
     }
+    fn measure(&mut self) -> Result<usize> {
+        let wire = BudgetLimits::measure_fixed_point(
+            self,
+            |ctx| ctx.used_bytes,
+            |ctx, size| ctx.used_bytes = size,
+        )?;
+        Ok(wire.len())
+    }
     fn remaining(&mut self) -> Result<Option<usize>> {
-        if self.measure()? > self.limit_bytes {
-            return Ok(None);
-        }
-        Ok(match self.limit_tokens {
-            Some(max) => max.checked_sub(token_count(&serde_json::to_string(self)?)),
-            None => Some(usize::MAX),
-        })
+        self.limits()
+            .remaining_tokens(self, |ctx| ctx.used_bytes, |ctx, size| ctx.used_bytes = size)
     }
 
     fn fits(&mut self) -> Result<bool> {
@@ -491,19 +497,12 @@ impl MemoraService {
         now: i64,
         limit_tokens: Option<usize>,
     ) -> Result<TaskContext> {
-        ensure!(
-            limit_tokens.is_none_or(|n| (512..=32768).contains(&n)),
-            "expected budget_tokens 512..32768"
-        );
+        let limits = BudgetLimits::new(request.budget, limit_tokens)?;
         let q = request.query.trim();
-        let budget = request.budget;
+        let budget = limits.bytes;
         ensure!(
             !q.is_empty() && q.len() <= 4096 && !memora_storage::sensitive(q),
             "invalid or sensitive query"
-        );
-        ensure!(
-            (1024..=65536).contains(&budget),
-            "expected budget 1024..65536 bytes"
         );
         let requested = intent(request.intent, q)?;
         let intent = requested.mode();
@@ -518,49 +517,54 @@ impl MemoraService {
                 Lineage::anchor(commits.to_vec(), q)
             })?;
         let head = plan.head().map(str::to_owned);
-        let mut memory = ContextRequest::new(q, budget);
-        memory.files.clone_from(&plan.files);
-        memory.symbols.clone_from(&plan.symbols);
-        let history = history_hits(commits, q, &memory.files);
-        let mut approved = Vec::new();
+        let history = history_hits(commits, q, &plan.files);
         // Candidate recall must not count evidence dropped by the shared budget.
-        let (recall, sources) = self.deliver_with_sources(&memory, now)?;
-        for source in sources {
-            let id = source.id;
-            let strength = memora_memory::Strength::load(self.connection(), self.project(), id)?;
-            if !self.matches_active(id, &source.content, now)? {
-                continue;
-            }
-            let Some(content) = recall.memory_content(id, &source.content) else {
-                continue;
-            };
-            let mut item = json!({
-                "source":"approved_memory", "id":id, "kind":source.kind,
-                "content":content, "strength":strength,
-            });
-            let passages = recall.passages_for(id);
-            if !passages.is_empty() {
-                item["passages"] = json!(passages);
-                item["content_digest"] = json!(format!(
-                    "blake3:{}",
-                    blake3::hash(source.content.as_bytes())
-                ));
-            }
-            approved.push(item);
-        }
-        let mut sessions = vec![];
-        if request.sessions {
-            let mut query = SessionQuery::new(q);
-            query.limit = 6;
-            for item in engine.search_sessions(&query, now)?.items {
-                if !approved.iter().any(|v| v["id"] == item.id) {
-                    sessions.push(
-                        json!({"source":"local_session","occurrence":item.occurrence,
-                        "role":item.role,"state":item.state,"excerpt":item.content}),
-                    );
+        let memory_hits = ApprovedMemoryProvider.retrieve(
+            self,
+            ApprovedMemoryQuery {
+                query: q,
+                budget_bytes: budget,
+                files: &plan.files,
+                symbols: &plan.symbols,
+                load_strength: true,
+            },
+            now,
+        )?;
+        let approved_ids: Vec<i64> = memory_hits.iter().map(|hit| hit.record.id).collect();
+        let approved: Vec<Value> = memory_hits
+            .into_iter()
+            .map(|hit| {
+                let mut item = json!({
+                    "source":"approved_memory", "id":hit.record.id, "kind":hit.record.kind,
+                    "content":hit.content, "strength":hit.strength,
+                });
+                if !hit.passages.is_empty() {
+                    item["passages"] = json!(hit.passages);
+                    item["content_digest"] = json!(hit.content_digest);
                 }
-            }
-        }
+                item
+            })
+            .collect();
+        let sessions = if request.sessions {
+            SessionEvidenceProvider
+                .retrieve(
+                    self,
+                    SessionEvidenceQuery {
+                        query: q,
+                        limit: 6,
+                        exclude_ids: &approved_ids,
+                    },
+                    now,
+                )?
+                .into_iter()
+                .map(|item| {
+                    json!({"source":"local_session","occurrence":item.occurrence,
+                    "role":item.role,"state":item.state,"excerpt":item.content})
+                })
+                .collect()
+        } else {
+            vec![]
+        };
         let mut output = TaskContext {
             workspace: request.workspace.into(),
             head,

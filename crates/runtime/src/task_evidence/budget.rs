@@ -3,6 +3,7 @@ use super::{
     Anchor, Candidate, ContextEnvelope, EvidenceFormat, EvidenceRef, EvidenceSource,
     ProviderResult, digest, wire,
 };
+use crate::retrieval::budget::BudgetLimits;
 use anyhow::{Result, ensure};
 use memora_code::{Compact, TaskPlan, token_count};
 use serde_json::json;
@@ -16,26 +17,19 @@ pub(super) struct BudgetAllocator {
 
 impl BudgetAllocator {
     pub(super) fn new(bytes: usize, tokens: Option<usize>) -> Result<Self> {
-        ensure!(
-            (1024..=65536).contains(&bytes),
-            "expected budget 1024..65536 bytes"
-        );
-        ensure!(
-            tokens.is_none_or(|n| (512..=32768).contains(&n)),
-            "expected budget_tokens 512..32768"
-        );
-        Ok(Self { bytes, tokens })
+        let limits = BudgetLimits::new(bytes, tokens)?;
+        Ok(Self {
+            bytes: limits.bytes,
+            tokens: limits.tokens,
+        })
     }
 
     fn fits(&self, output: &mut ContextEnvelope) -> Result<bool> {
-        loop {
-            let wire = serde_json::to_string(output)?;
-            if wire.len() == output.used_bytes {
-                return Ok(wire.len() <= self.bytes
-                    && self.tokens.is_none_or(|limit| token_count(&wire) <= limit));
-            }
-            output.used_bytes = wire.len();
+        BudgetLimits {
+            bytes: self.bytes,
+            tokens: self.tokens,
         }
+        .fits_envelope(output, |e| e.used_bytes, |e, n| e.used_bytes = n)
     }
 
     /// For a code-only query, price the exact versioned response before
