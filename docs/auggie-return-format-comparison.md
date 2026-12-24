@@ -1,0 +1,160 @@
+# Memora 与 Auggie 的原始返回格式对比
+
+这份对比回答的是同一问题在两个 Context Engine 中返回了什么，以及这些返回在进入统一评测格式之前有什么差异。命中率和 Agent 作答结果只作为背景，不把归一化后的行列表误称为引擎原生协议。
+
+## 证据边界
+
+- Memora 的原始 MCP 响应在本地用 `target/debug/memora mcp --code` 实际采样，保留了 JSON-RPC 外层、`content` 文本块和内部 JSON。
+- Auggie 的评测采集通过真实 MCP `codebase-retrieval`，采集器把 `result.content` 中的文本块拼成正文，再用 `^Path: (.+)$` 解析路径。现有公开文件保存的是解析后的行记录和请求日志，没有保留完整 Auggie JSON-RPC envelope。
+- 因此，Auggie 的 `Path:` 文本布局可以由采集器和行记录核实。Auggie 是否在同一响应中提供句柄、区间对象、预算统计或续页标识，当前这批证据无法确认。
+
+## 三层格式
+
+### 1. MCP 线协议
+
+两端都通过 JSON-RPC `initialize`、`tools/list` 和 `tools/call` 工作。Memora 的一次调用外层形态是：
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [{"type": "text", "text": "{...}"}],
+    "isError": false
+  }
+}
+```
+
+Auggie 的采集代码同样读取 `result.content`，但没有把完整外层响应写入评测文件。外层字段的存在由 MCP 客户端调用约定保证，字段级差异需要重新采集原始响应才能确认。
+
+### 2. 引擎 payload
+
+Memora `code.context` 的文本块内部是结构化 JSON。一次 2K token 采样的核心形态如下：
+
+```json
+{
+  "context_id": "04745331443104728183",
+  "entries": [
+    {
+      "path": "src/models/BaseModules.py",
+      "ranges": [
+        {
+          "start": 82,
+          "end": 112,
+          "text": "...源码行...",
+          "handle": "r209532007921186409728855108828857512919"
+        }
+      ]
+    }
+  ],
+  "semantic": false,
+  "offline": false,
+  "tokenizer": "cl100k_base"
+}
+```
+
+Memora 原生返回的定位信息包括：
+
+| 字段 | 作用 |
+|---|---|
+| `context_id` | 绑定同一查询计划和后续分页上下文 |
+| `entries[].path` | 相对路径 |
+| `ranges[].start/end` | 一基闭区间源码行号 |
+| `ranges[].text` | 区间正文，保留空行和原始顺序 |
+| `ranges[].handle` | 交给 `code.read` 精确回读的句柄 |
+| `semantic/offline` | 本次是否使用语义检索或离线回退 |
+| `tokenizer` | 预算计量使用的分词器名称 |
+
+Auggie 的采集路径是另一种形态。采集器将 `content` 文本块连接后，从形如下面的正文中抽取路径标题和带行号的源码行：
+
+```text
+Path: src/models/BaseModules.py
+1    import numpy as np
+2    import torch
+3    import torch.nn as nn
+...
+```
+
+这里的 `Path:`、行号和正文是已被评测解析器识别到的文本表示。当前保存的 Auggie 文件没有结构化 `ranges`、`handle`、`context_id` 或服务端预算字段，因此这些字段不能与 Memora 的字段直接一一对应。
+
+### 3. 评测归一化格式
+
+两端最终都被转换成同一列表：
+
+```text
+Path: relative/path
+12    source line
+13    source line
+```
+
+统一格式只保留路径、行号和正文，目的是按源码行核对证据。它丢失了 Memora 的句柄、范围边界、语义状态、tokenizer 和上下文 ID，也丢失了 Auggie 可能存在但本轮没有持久化的其他元数据。这个列表适合做行级覆盖率，不适合反推引擎原生协议。
+
+## 三个代表场景
+
+数据来自 `/tmp/memora-crosscodeeval-prefix/holdout-memora.jsonl` 和 `holdout-auggie.jsonl`。两份文件都保存了解析后的 `(path, line, text)` 行记录，所以下表用于比较返回形态和返回量，不用于恢复 Auggie 的完整 wire envelope。
+
+| 场景 | Memora 解析结果 | Auggie 解析结果 | 观察 |
+|---|---:|---:|---|
+| 单文件实现，`project_cc_python/2787` | 2 个文件，134 行，约 8.4 KB | 15 个文件，449 行，约 26.1 KB | Memora 以目标文件和一个依赖文件为主。Auggie 展开了更多包文件、示例和文档 |
+| 跨文件实现，`project_cc_python/420` | 8 个文件，277 行，约 19.0 KB | 3 个文件，360 行，约 25.1 KB | Memora 的文件面更宽，Auggie 在少数文件中返回更长的连续正文 |
+| 实现与测试，`project_cc_python/6935` | 8 个文件，126 行，约 8.7 KB | 6 个文件，440 行，约 27.9 KB | Memora 返回多个短范围，Auggie 更像按文件块输出完整片段 |
+
+Memora 的同一文件可以有多个不连续 `ranges`。例如 `project_cc_python/420` 的 `BaseModules.py` 同时出现定义行、初始化片段、解码器定义和实现片段，每段有独立行号和句柄。Auggie 的同题结果按 `Path:` 分段，同一文件内部主要表现为连续编号文本，无法从已保存的行记录恢复原始片段边界。
+
+## 120 条同题的返回量
+
+统计来自 [`eval/evidence/retrieval.tsv`](../eval/evidence/retrieval.tsv)，包含 3 个仓库、60 个问题的中英文问法，共 120 个引擎请求。`tokens` 是完整工具文本的 token 数，`source_tokens` 去掉 JSON 元数据后测量源码部分，`files` 是解析后首次出现的文件数。
+
+| 指标 | Memora 中位数 | Auggie 中位数 | 解释 |
+|---|---:|---:|---|
+| 完整工具文本 token | 2,808.5 | 7,144.5 | Auggie 的一次响应更长 |
+| 源码 token | 1,456.0 | 6,091.5 | Auggie 的文本块包含更多连续源码 |
+| 文件数 | 8 | 8 | 文件数接近，片段长度差异更大 |
+| 完整工具文本平均值 | 2,830.7 | 7,171.9 | Auggie 全部 120 题都比 Memora 更长 |
+| 源码平均值 | 1,442.6 | 6,101.9 | 配对的 120 题全部是 Auggie 更长 |
+
+在相同题目和语言配对后，Auggie 相对 Memora 的完整文本 token 中位数多 4,336，源码 token 中位数多 4,598.5。这个差异同时包含引擎返回策略和评测保存的响应长度，不能单独解释为召回质量差异。
+
+另一组 65 题的函数预算评测也呈现同一结构差异。Auggie 的保存结果包含 874 个 `Path:` 段和 53,397 行带行号文本。Memora 的对应结果包含 2,301 个结构化范围和 33,931 行源码。这个统计来自[函数预算评测说明](../eval/evidence/budget/task/definition-budget.md)，它支持“文本块对结构化范围”的格式判断，但不等价于两端内部候选数量。
+
+对已经保存的行记录，可以用 [`eval/format_report.py`](../eval/format_report.py) 重算文件数、范围碎片化、重复坐标和配对差值：
+
+```sh
+python3 eval/format_report.py \
+  /tmp/memora-crosscodeeval-prefix/holdout-memora.jsonl \
+  /tmp/memora-crosscodeeval-prefix/holdout-auggie.jsonl
+```
+
+## 预算行为的格式影响
+
+- Memora 的预算约束作用于结构化 JSON 序列化结果，并在 payload 中携带 `tokenizer`。范围选择可以保留多个文件的多个区间，预算不足时仍能留下可回读的句柄。
+- Auggie 本轮 `codebase-retrieval` 没有向调用方暴露 token 预算字段。评测先保存完整文本，再用同一 tokenizer 对两端做 2K、4K、8K 前缀截断。这个过程是评测层的二次预算，不是 Auggie 服务端的动态规划证明。
+- 因此，2K/4K/8K 的差异要分成两类。Memora 是原生预算响应，Auggie 是一次完整文本响应的统一截断。两者的源文本比例、片段完整性和尾部证据位置不能只看统一格式后的行数。
+
+## 对 Agent 的实际影响
+
+1. Memora 的 `handle` 和 `start/end` 让 Agent 可以在同一会话中精确回读一个区间。评测若只保留行列表，会低估这种续读能力。
+2. Auggie 的 `Path:` 文本更容易直接放入模型上下文，但当前证据只能确认文本块顺序，不能确认是否支持等价的句柄续读。
+3. Memora 的多范围结构更适合区分“一个文件中的多个证据片段”和“完整文件块”。Auggie 的归一化行列表会掩盖这两种组织方式的差异。
+4. 仅比较 `raw2048/src2048` 等行级字段，会把引擎返回格式、评测截断和源码覆盖混在一起。格式评测应同时保留原始 payload、解析后的范围和最终模型上下文三个版本。
+
+## 下一轮采集要求
+
+为了完成真正的 envelope 级对比，下一轮应为两端各保存一份脱敏的原始 `tools/call` 响应，并至少记录：
+
+- JSON-RPC `result` 的所有顶层字段
+- `content` block 数量和类型
+- 路径标题、范围或行号的原始表达
+- 服务端返回字节、token、截断和分页字段
+- 句柄、续页标识和错误 payload
+- 进入 Agent 前的完整文本，以及 2K、4K、8K 截断后的文本
+
+Auggie 采集器现在支持在评测时保存完整请求和响应：
+
+```sh
+python3 eval/compare.py --auggie --raw-dir /tmp/auggie-wire
+```
+
+每个文件同时包含 `request`、`response` 和该 RPC 的 `elapsed_ms`，初始化、工具列表、预热和正式查询使用不同文件名。默认不启用该选项，现有排名评测的输出保持不变。
+
+当前没有修改生产检索逻辑。这个结论只收拢现有返回格式证据，并把 Auggie 未持久化的原始字段标为待重新采集。

@@ -133,10 +133,13 @@ def augment_rows(i, result, ms):
     yield row("auggie-source", i, [p for p in paths if Path(p).suffix in SUPPORTED], ms)
 
 
-def augment(repo, parse=augment_rows, *, require_index=False):
+def augment(repo, parse=augment_rows, *, require_index=False, raw_dir=None):
     # A separate run only ever sees the public archive. No private history inputs.
     cmd = ["auggie", "--mcp", "--workspace-root", str(repo), "--no-discover-workspaces",
            "--no-session", "--no-extensions", "--no-skills", "--no-rules"]
+    if raw_dir is not None:
+        raw_dir = Path(raw_dir)
+        raw_dir.mkdir(parents=True, exist_ok=True)
     ready = Event()
     if require_index:
         cmd.append("--wait-for-indexing")
@@ -156,11 +159,31 @@ def augment(repo, parse=augment_rows, *, require_index=False):
             msg = dict(jsonrpc="2.0", method=method, params=params)
             if seq:
                 msg["id"] = seq
+            started = perf_counter()
             print(json.dumps(msg), file=proc.stdin, flush=True)
             if seq:
                 for line in proc.stdout:
                     reply = json.loads(line)
                     if reply.get("id") == seq:
+                        if raw_dir is not None:
+                            label = {
+                                1: "initialize",
+                                2: "tools-list",
+                                10000: "warmup",
+                            }.get(seq, f"query-{seq - 2:03d}")
+                            path = raw_dir / f"{seq:05d}-{label}.json"
+                            path.write_text(
+                                json.dumps(
+                                    {
+                                        "request": msg,
+                                        "response": reply,
+                                        "elapsed_ms": round((perf_counter() - started) * 1000, 2),
+                                    },
+                                    ensure_ascii=False,
+                                    indent=2,
+                                )
+                                + "\n"
+                            )
                         return reply["result"]
                 raise RuntimeError("MCP connection closed")
         try:
@@ -207,6 +230,8 @@ if __name__ == "__main__":
     parser.add_argument("--session", type=Path, action="append", default=[])
     parser.add_argument("--ablation", action="store_true", help="also measure chunks without call expansion")
     parser.add_argument("--auggie", action="store_true", help="index public snapshot with Augment instead")
+    parser.add_argument("--raw-dir", type=Path,
+                        help="save Auggie requests and JSON-RPC responses under this directory")
     parser.add_argument("--rerank-port", type=int, help="also run code reranking with a local chat model")
     rounds = parser.add_mutually_exclusive_group()
     rounds.add_argument("--specific", action="store_true", help="16 additional source-only behavior questions")
@@ -229,7 +254,9 @@ if __name__ == "__main__":
             parser.error(f"Expected {count} different target files")
     if args.auggie and (args.session or args.embedding_port or args.ablation):
         parser.error("Auggie cannot be combined with local history or embeddings")
+    if args.raw_dir is not None and not args.auggie:
+        parser.error("--raw-dir requires --auggie")
     with TemporaryDirectory() as folder:
         tmp = Path(folder).resolve()
         repo = snapshot(tmp, source_only=source_only)
-        report(list(augment(repo) if args.auggie else local(repo, tmp, args)))
+        report(list(augment(repo, raw_dir=args.raw_dir) if args.auggie else local(repo, tmp, args)))
