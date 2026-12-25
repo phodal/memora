@@ -166,10 +166,11 @@ pub(crate) fn visible(project: &str) -> Result<HashSet<String>> {
 }
 
 fn section(src: &str, start: usize, end: usize) -> String {
-    src.lines()
+    redact_source(src)
+        .lines()
         .skip(start - 1)
         .take(end - start + 1)
-        .map(redact_line)
+        .map(str::to_owned)
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -177,16 +178,171 @@ fn section(src: &str, start: usize, end: usize) -> String {
 /// Keep source coordinates and surrounding code while hiding only lines that
 /// match the repository's secret detector. A sensitive line must not discard
 /// the rest of its file from retrieval.
-pub(crate) fn redact_line(line: &str) -> String {
-    if memora_storage::sensitive(line) {
-        "[redacted]".into()
-    } else {
-        line.into()
+#[derive(Default)]
+struct ExpressionState {
+    closers: Vec<u8>,
+    quote: Option<(u8, bool, bool)>,
+}
+
+fn scan_expression(text: &str, mut state: ExpressionState) -> ExpressionState {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if let Some((quote, triple, escaped)) = state.quote {
+            if escaped {
+                state.quote = Some((quote, triple, false));
+                at += 1;
+            } else if bytes[at] == b'\\' {
+                state.quote = Some((quote, triple, true));
+                at += 1;
+            } else if triple && bytes.get(at..at + 3).is_some_and(|part| part == [quote; 3]) {
+                state.quote = None;
+                at += 3;
+            } else if !triple && bytes[at] == quote {
+                state.quote = None;
+                at += 1;
+            } else {
+                at += 1;
+            }
+            continue;
+        }
+
+        match bytes[at] {
+            quote @ (b'\'' | b'"') => {
+                let triple = bytes.get(at..at + 3).is_some_and(|part| part == [quote; 3]);
+                state.quote = Some((quote, triple, false));
+                at += if triple { 3 } else { 1 };
+            }
+            b'(' => {
+                state.closers.push(b')');
+                at += 1;
+            }
+            b'[' => {
+                state.closers.push(b']');
+                at += 1;
+            }
+            b'{' => {
+                state.closers.push(b'}');
+                at += 1;
+            }
+            closer @ (b')' | b']' | b'}') => {
+                if state.closers.last() == Some(&closer) {
+                    state.closers.pop();
+                }
+                at += 1;
+            }
+            b'#' => break,
+            b'/' if bytes.get(at + 1) == Some(&b'/') => break,
+            _ => at += 1,
+        }
     }
+    state
+}
+
+fn assignment_value(line: &str) -> Option<&str> {
+    let lower = line.to_ascii_lowercase();
+    for key in memora_storage::CREDENTIAL_KEYS {
+        for (offset, _) in lower.match_indices(key) {
+            let mut at = offset + key.len();
+            while line.as_bytes().get(at).is_some_and(u8::is_ascii_whitespace) {
+                at += 1;
+            }
+            if line.as_bytes().get(at) == Some(&b'"') {
+                at += 1;
+                while line.as_bytes().get(at).is_some_and(u8::is_ascii_whitespace) {
+                    at += 1;
+                }
+            }
+            match line.as_bytes().get(at) {
+                Some(b'=') => return Some(&line[at + 1..]),
+                Some(b':') => {
+                    let after_colon = &line[at + 1..];
+                    if let Some(equal) = after_colon.find('=') {
+                        return Some(&after_colon[equal + 1..]);
+                    }
+                    let value = after_colon.trim_start();
+                    if value.is_empty()
+                        || matches!(
+                            value.as_bytes().first(),
+                            Some(b'(' | b'[' | b'{' | b'\'' | b'"')
+                        )
+                    {
+                        return Some(after_colon);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn pem_begin(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("-----begin ") && lower.contains("private key-----")
+}
+
+fn pem_end(line: &str) -> bool {
+    line.to_ascii_lowercase().contains("-----end ")
 }
 
 pub(crate) fn redact_source(src: &str) -> String {
-    src.lines().map(redact_line).collect::<Vec<_>>().join("\n")
+    let lines: Vec<_> = src.lines().collect();
+    let mut output = Vec::with_capacity(lines.len());
+    let mut pem = false;
+    let mut continuation: Option<ExpressionState> = None;
+    let mut awaiting_value = false;
+
+    for line in lines {
+        let lower = line.to_ascii_lowercase();
+        let sensitive = memora_storage::sensitive(line);
+        let redact = pem
+            || continuation.is_some()
+            || awaiting_value
+            || sensitive
+            || assignment_value(line).is_some();
+        output.push(if redact { "[redacted]" } else { line });
+
+        if pem {
+            pem = !pem_end(line);
+            continue;
+        }
+        if pem_begin(line) {
+            pem = true;
+            continue;
+        }
+
+        let next = if let Some(state) = continuation.take() {
+            let state = scan_expression(line, state);
+            (state.quote.is_some() || !state.closers.is_empty()).then_some(state)
+        } else if awaiting_value {
+            awaiting_value = false;
+            let value = line.trim();
+            if value.is_empty() {
+                awaiting_value = true;
+                None
+            } else {
+                let state = scan_expression(value, ExpressionState::default());
+                (state.quote.is_some() || !state.closers.is_empty()).then_some(state)
+            }
+        } else if let Some(value) = assignment_value(line) {
+            let value = value.trim();
+            if value.is_empty() {
+                awaiting_value = true;
+                None
+            } else {
+                let state = scan_expression(value, ExpressionState::default());
+                (state.quote.is_some() || !state.closers.is_empty()).then_some(state)
+            }
+        } else if lower.trim_end().ends_with("authorization: bearer") {
+            awaiting_value = true;
+            None
+        } else {
+            None
+        };
+        continuation = next;
+    }
+    output.join("\n")
 }
 
 // Literal search and indexed previews can read source before planning.
@@ -428,6 +584,9 @@ impl NavigationSession {
             } else {
                 index.outline(&c.path, &hash, c.start, c.end)?
             };
+            for declaration in &mut outline {
+                declaration.signature = redact_source(&declaration.signature);
+            }
             let (start, end) = range::assemble(&src, q, c.start, c.end, &outline);
             outline.truncate(6);
             let handle = blake3::hash(&serde_json::to_vec(&(
@@ -748,5 +907,42 @@ flag: bool = True"#,
             "fn f() {\n[redacted]\n}"
         );
         assert!(!admissible("password=value.py", "pass"));
+    }
+
+    #[test]
+    fn multiline_credentials_and_pem_payloads_are_redacted_as_spans() {
+        assert_eq!(
+            redact_source("fn connect_remote(password: String) {}"),
+            "fn connect_remote(password: String) {}"
+        );
+        let source = concat!(
+            "fn connect() {\n",
+            "    let password = (\n",
+            "        \"first\",\n",
+            "        \"second\",\n",
+            "    );\n",
+            "    safe_call();\n",
+            "}\n",
+            "-----BEGIN PRIVATE KEY-----\n",
+            "encoded-secret\n",
+            "-----END PRIVATE KEY-----\n",
+            "fn after() {}\n",
+        );
+        assert_eq!(
+            redact_source(source),
+            concat!(
+                "fn connect() {\n",
+                "[redacted]\n",
+                "[redacted]\n",
+                "[redacted]\n",
+                "[redacted]\n",
+                "    safe_call();\n",
+                "}\n",
+                "[redacted]\n",
+                "[redacted]\n",
+                "[redacted]\n",
+                "fn after() {}",
+            )
+        );
     }
 }
