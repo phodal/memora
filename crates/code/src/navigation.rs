@@ -169,8 +169,24 @@ fn section(src: &str, start: usize, end: usize) -> String {
     src.lines()
         .skip(start - 1)
         .take(end - start + 1)
+        .map(redact_line)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Keep source coordinates and surrounding code while hiding only lines that
+/// match the repository's secret detector. A sensitive line must not discard
+/// the rest of its file from retrieval.
+pub(crate) fn redact_line(line: &str) -> String {
+    if memora_storage::sensitive(line) {
+        "[redacted]".into()
+    } else {
+        line.into()
+    }
+}
+
+pub(crate) fn redact_source(src: &str) -> String {
+    src.lines().map(redact_line).collect::<Vec<_>>().join("\n")
 }
 
 // Literal search and indexed previews can read source before planning.
@@ -184,11 +200,10 @@ pub(crate) fn safe_mapping(path: &str, src: &str) -> bool {
 
 pub(crate) fn admissible(path: &str, src: &str) -> bool {
     !memora_storage::sensitive(path)
-        && (if path.ends_with(".py") {
-            credentials::safe_python(src)
-        } else {
-            !memora_storage::sensitive(src)
-        })
+        // Python has an additional syntax-aware credential gate. Other code
+        // may retain safe surrounding lines and redact only detected secrets
+        // when the selected source is rendered.
+        && (!path.ends_with(".py") || credentials::safe_python(src))
         && (!supplement::text_path(Path::new(path)) || supplement::safe_text(src))
 }
 

@@ -1,0 +1,10 @@
+dataset	queries	2048_candidates	4096_candidates	policy_candidates	2048_target	4096_target	policy_target	2048_nonblank_target	4096_nonblank_target	policy_nonblank_target	auggie_2048_nonblank_target	auggie_4096_nonblank_target	policy_target_gain	policy_target_loss	lost_candidates	restored_candidates	unrestored_union_candidates	policy_added_candidates	policy_lost_candidates	union_candidates	skipped_union_candidates	adjusted_queries	reserved_records	4096_bytes	policy_bytes	4096_lines	policy_lines	4096_mean_bytes	policy_mean_bytes	4096_mean_lines	policy_mean_lines
+dev	48	71	160	165	34	38	39	34	38	39	23	34	1	0	5	5	0	5	0	165	0	29	385	194355	193165	2298	2303	4049.1	4024.3	47.9	48.0
+blind	48	90	164	170	37	44	44	37	44	44	20	30	0	0	6	6	0	6	0	170	0	40	432	194823	193946	2783	2771	4058.8	4040.5	58.0	57.7
+badger	24	51	90	92	13	14	14	13	14	14	8	14	0	0	2	2	0	2	0	92	0	21	309	97639	97500	2104	2109	4068.3	4062.5	87.7	87.9
+driver	24	48	89	92	14	16	16	14	16	16	9	14	0	0	3	3	0	3	0	92	0	21	271	97745	97245	1841	1848	4072.7	4051.9	76.7	77.0
+librosa	24	32	64	69	11	18	18	12	18	18	2	7	0	0	5	5	0	5	0	69	0	21	226	97014	96811	4066	4122	4042.2	4033.8	169.4	171.8
+pannellum	24	23	75	76	4	20	20	4	20	20	0	2	0	0	1	1	0	1	0	76	0	24	267	96888	96960	1643	1647	4037.0	4040.0	68.5	68.6
+qiskit	24	38	82	83	19	21	21	19	21	21	6	10	0	0	1	1	0	1	0	83	0	19	248	97531	97462	1958	1954	4063.8	4060.9	81.6	81.4
+raft	24	36	74	77	13	19	19	13	19	19	5	11	0	0	3	3	0	3	0	77	0	19	252	97780	97483	2014	2030	4074.2	4061.8	83.9	84.6
+all	240	389	798	824	145	190	191	146	190	191	73	122	1	0	26	26	0	26	0	824	0	194	2390	973775	970572	18707	18784	4057.4	4044.1	77.9	78.3

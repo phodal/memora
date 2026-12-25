@@ -153,14 +153,19 @@ impl CodeIndex<'_> {
                 omitted_ranges: Vec::new(),
             };
             let limit = MAX_EXCERPT_BYTES.min(remaining);
-            let lines: Vec<_> = source.as_deref().unwrap_or_default().lines().collect();
+            let display_source = source.as_deref().map(crate::navigation::redact_source);
+            let lines: Vec<_> = display_source
+                .as_deref()
+                .unwrap_or_default()
+                .lines()
+                .collect();
             if !results.literal_only
                 && let Some(src) = source.as_deref()
             {
                 if lines.len() <= 40 && src.len() <= limit {
                     item.start = 1;
                     item.end = lines.len();
-                    item.snippet = src.to_owned();
+                    item.snippet = display_source.as_deref().unwrap_or_default().to_owned();
                 } else {
                     // Indexed fragments may omit indentation or start inside a function.
                     // Return exact lines when possible, including guards before the hit.

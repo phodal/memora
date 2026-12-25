@@ -56,6 +56,46 @@ fn verified_handle_restores_the_guard_and_matches_the_excerpt() -> Result<()> {
 }
 
 #[test]
+fn one_sensitive_line_is_redacted_without_hiding_its_function() -> Result<()> {
+    let source = concat!(
+        "fn connect_remote() {\n",
+        "    let socket = open_socket();\n",
+        "    let password = \"password=fixture-sentinel\";\n",
+        "    socket.connect();\n",
+        "}\n",
+    );
+    let tmp = repo(&[("lib.rs", source)])?;
+    let db = Connection::open_in_memory()?;
+    let path = tmp.path().canonicalize()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+
+    let mut session = NavigationSession::default();
+    let result = session.navigate(
+        index(),
+        "connect_remote",
+        NavigationOptions {
+            excerpt_bytes: 4096,
+            ..opts()
+        },
+    )?;
+
+    let entry = result
+        .entries
+        .iter()
+        .find(|entry| entry.path == "lib.rs")
+        .expect("sensitive line must not hide its surrounding function");
+    assert!(entry.excerpt.contains("fn connect_remote()"));
+    assert!(entry.excerpt.contains("socket.connect()"));
+    assert!(entry.excerpt.contains("[redacted]"));
+    assert!(!entry.excerpt.contains("fixture-sentinel"));
+    let page = session.read(&index(), &entry.handle, 0, 4096)?;
+    assert!(page.text.contains("[redacted]"));
+    assert!(!page.text.contains("fixture-sentinel"));
+    Ok(())
+}
+
+#[test]
 fn supplement_links_declarations_without_displacing_implementation() -> Result<()> {
     let tmp = repo(&[
         (

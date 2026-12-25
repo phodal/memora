@@ -1,0 +1,241 @@
+dataset	key	small_candidates	large_candidates	policy_candidates	small_target	large_target	policy_target	small_nonblank_target	large_nonblank_target	policy_nonblank_target	policy_target_gain	policy_target_loss	lost_candidates	restored_candidates	unrestored_union_candidates	policy_added_candidates	policy_lost_candidates	union_candidates	skipped_union_candidates	policy_added_names	policy_lost_names	reserved_records	large_bytes	policy_bytes	large_lines	policy_lines	adjusted	auggie_2048_nonblank_target	auggie_4096_nonblank_target
+dev	004a711ecbe4	1	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			7	4077	4077	47	47	False	True	True
+dev	005fb72b69ad	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			9	4088	4088	46	46	True	False	False
+dev	017d2cd44838	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			11	4085	4085	45	45	True	True	True
+dev	0304956ab4c0	1	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			9	4087	4087	51	51	True	False	True
+dev	0309cff9ce19	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			8	4078	4078	48	48	False	False	False
+dev	05e86aaa1db5	1	2	2	False	False	False	False	False	False	False	False	0	0	0	0	0	2	0			11	4093	4093	54	54	True	True	True
+dev	06e32fe30636	1	2	2	False	True	True	False	True	True	False	False	0	0	0	0	0	2	0			11	4087	4087	55	55	True	False	False
+dev	0810b4eed7de	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			6	4058	4058	43	43	False	True	True
+dev	08657d811e05	2	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			8	4081	4081	41	41	True	False	True
+dev	08946c78562a	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			12	4070	4070	51	51	False	False	False
+dev	08ad222c47ff	0	2	2	False	False	False	False	False	False	False	False	0	0	0	0	0	2	0			10	4092	4092	53	53	False	False	False
+dev	090d88001e0e	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			8	4093	4093	45	45	True	False	False
+dev	093e51ebd39b	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			9	4094	4094	38	38	True	False	False
+dev	0a458d012909	2	6	6	True	True	True	True	True	True	False	False	0	0	0	0	0	6	0			6	3807	3807	54	54	False	True	True
+dev	0e7c84b4039c	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			6	4013	4013	56	56	True	True	True
+dev	0ea5e0ffbda6	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			6	4053	4053	71	71	True	True	True
+dev	0eb37d3f32cb	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			9	4041	4041	41	41	True	True	True
+dev	1085cb41a57e	2	1	3	True	False	True	True	False	True	True	False	2	2	0	2	0	3	0	bulk_load,bulk_load		6	4083	3861	49	51	True	False	False
+dev	115bb0cf620d	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			7	4089	4089	52	52	True	False	True
+dev	1191db528d7e	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			8	4096	4096	47	47	True	False	False
+dev	1228eaf757bb	0	1	1	False	True	True	False	True	True	False	False	0	0	0	0	0	1	0			3	4056	4056	12	12	False	True	True
+dev	122ff0a01986	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			10	4051	4051	42	42	True	True	True
+dev	12c06829d83e	1	2	2	False	True	True	False	True	True	False	False	0	0	0	0	0	2	0			5	4064	4064	51	51	True	False	True
+dev	13664c60b86b	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			9	4091	4091	52	52	False	False	True
+dev	13aa89ea9c9e	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			8	4093	4093	47	47	False	True	True
+dev	143a92eae95d	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	3950	3950	41	41	True	False	True
+dev	14d5f0d72cc3	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			10	4087	4087	40	40	False	False	False
+dev	16364966e653	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			8	4081	4081	58	58	False	True	True
+dev	1653b99fa94b	1	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			10	4093	4093	40	40	True	False	False
+dev	18400a1ba51f	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			6	3997	3997	30	30	True	False	True
+dev	192f7a0de8b8	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			7	4095	4095	38	38	True	False	True
+dev	1a43464e5af9	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			7	3859	3859	47	47	False	True	True
+dev	1a9919be4008	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			6	3928	3928	59	59	False	True	True
+dev	1bbb2dc1e564	1	7	7	True	True	True	True	True	True	False	False	0	0	0	0	0	7	0			5	3861	3861	57	57	False	True	True
+dev	1bbc8198bd05	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			11	4085	4085	43	43	True	True	True
+dev	1bca1a707606	2	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			9	4053	4053	47	47	False	True	True
+dev	1cdd3c6a5ab0	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			10	4065	4065	45	45	False	True	True
+dev	1d0ffa9518f4	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	4072	4072	56	56	True	True	True
+dev	1d72c8bd6627	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			9	4036	4036	46	46	False	True	True
+dev	2129a180a11a	3	4	5	True	True	True	True	True	True	False	False	1	1	0	1	0	5	0	get_records		7	4062	3544	45	47	True	False	False
+dev	25044e047ab1	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			10	4089	4089	59	59	True	True	True
+dev	25bf7e96b6dd	2	3	4	False	False	False	False	False	False	False	False	1	1	0	1	0	4	0	get_metastore_client::sasl_factory		6	4081	3906	44	47	True	False	True
+dev	25e16e0686bc	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			5	4094	4094	61	61	True	True	True
+dev	2625c193cd5e	1	2	2	False	False	False	False	False	False	False	False	0	0	0	0	0	2	0			7	4042	4042	40	40	False	False	False
+dev	26bfe39a4e24	3	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			12	4080	4080	41	41	False	False	True
+dev	27c802e2d1d0	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	4090	4090	56	56	True	False	True
+dev	28865eb37661	2	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			7	3862	3862	57	57	True	False	False
+dev	28bffed00fef	4	6	7	True	True	True	True	True	True	False	False	1	1	0	1	0	7	0	key		7	4073	3798	57	55	True	True	True
+blind	0216eca2bb37	2	2	3	True	True	True	True	True	True	False	False	1	1	0	1	0	3	0	table_lines_from_stats		8	4095	3923	54	56	True	False	True
+blind	0221670dcb71	2	3	4	True	True	True	True	True	True	False	False	1	1	0	1	0	4	0	process_module		8	4095	3987	65	63	True	True	True
+blind	03141812ece5	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			7	4092	4092	65	65	True	True	True
+blind	03551121e001	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			9	4094	4094	70	70	True	False	False
+blind	035de5d1ffa7	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			10	4092	4092	47	47	True	True	True
+blind	040104ced873	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	4061	4061	53	53	True	True	True
+blind	065801b9d94e	4	6	6	True	True	True	True	True	True	False	False	0	0	0	0	0	6	0			12	4087	4087	66	66	True	True	True
+blind	069dbbd9c35d	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			10	3978	3978	66	66	True	False	False
+blind	06cb7918af50	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			7	4070	4070	54	54	True	False	False
+blind	07b1eed74bf6	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			13	4096	4096	47	47	True	True	True
+blind	08dc95876dbb	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			9	4095	4095	53	53	True	True	True
+blind	0c7b318fca52	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4087	4087	53	53	False	True	True
+blind	0fac1a28b641	2	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			9	3944	3944	66	66	False	False	True
+blind	1218f33dc58b	2	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			8	4090	4090	51	51	True	False	False
+blind	12b28d2f2980	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			11	4047	4047	57	57	True	False	False
+blind	133f9e41b5b0	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	3913	3913	53	53	True	True	True
+blind	137199a19823	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4072	4072	44	44	True	True	True
+blind	138266fc727a	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			10	4088	4088	55	55	True	False	False
+blind	13ee159c79d1	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			10	4087	4087	64	64	True	False	True
+blind	143e41c04f3b	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			5	4093	4093	61	61	True	False	False
+blind	144aa224a3ce	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			9	4069	4069	46	46	True	False	False
+blind	1460364252cf	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			12	4091	4091	53	53	True	False	False
+blind	148f13e4b2db	2	4	4	False	True	True	False	True	True	False	False	0	0	0	0	0	4	0			8	4076	4076	73	73	True	False	True
+blind	152a44b25456	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	4035	4035	61	61	True	False	False
+blind	15e431c02072	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			8	4030	4030	55	55	True	True	True
+blind	1d42483d72b0	2	3	4	True	True	True	True	True	True	False	False	1	1	0	1	0	4	0	is_complex_format_str		7	4091	4008	72	75	True	True	True
+blind	1e3a8195d3f6	2	3	4	False	False	False	False	False	False	False	False	1	1	0	1	0	4	0	_check_deprecated_module		6	3933	3721	67	58	True	True	True
+blind	1ea02417186c	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	4038	4038	55	55	False	False	False
+blind	1ea65239db9c	3	4	4	False	True	True	False	True	True	False	False	0	0	0	0	0	4	0			9	4084	4084	68	68	True	False	False
+blind	1f7bd3d4dbba	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			9	4085	4085	59	59	False	False	True
+blind	2035ad7298a8	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			10	4073	4073	59	59	True	True	True
+blind	2044ce6c0f59	2	5	5	False	True	True	False	True	True	False	False	0	0	0	0	0	5	0			10	4075	4075	55	55	True	False	False
+blind	20bfdbfc57aa	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			10	4092	4092	52	52	True	False	True
+blind	238bd11c2ca6	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			11	4060	4060	62	62	True	False	True
+blind	26819137d7b0	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			9	4077	4077	53	53	False	True	True
+blind	283f647ebc4a	3	4	5	True	True	True	True	True	True	False	False	1	1	0	1	0	5	0	is_attr_private		8	4072	3859	64	62	True	False	False
+blind	2b0807839986	3	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			11	4058	4058	47	47	True	False	False
+blind	2d324014c629	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			9	4006	4006	53	53	True	False	True
+blind	2d815604f215	2	2	3	True	True	True	True	True	True	False	False	1	1	0	1	0	3	0	add_from_depend		8	4055	3966	59	55	True	False	True
+blind	2dd366c5a12c	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	4092	4092	63	63	True	False	True
+blind	2fb3dc5699c8	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			7	4087	4087	56	56	True	False	False
+blind	2fc75a145102	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			10	4041	4041	62	62	True	True	True
+blind	3033c9c6becc	2	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			7	4095	4095	60	60	False	True	True
+blind	3051a4763518	2	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			7	3913	3913	56	56	True	True	True
+blind	314e8e414068	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			10	4090	4090	55	55	False	False	False
+blind	329df7d35307	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			10	4083	4083	55	55	True	False	False
+blind	3449243d5c5a	3	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			10	4056	4056	59	59	True	True	True
+blind	34a8a6fd4403	2	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			9	3990	3990	60	60	False	True	True
+badger	00d70b45785d	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			15	4087	4087	70	70	True	False	True
+badger	050360ea0c6e	4	6	6	True	True	True	True	True	True	False	False	0	0	0	0	0	6	0			12	4093	4093	124	124	True	True	True
+badger	07b873d31527	3	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			12	3979	3979	103	103	True	False	False
+badger	0966b68c9341	3	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			15	4094	4094	84	84	True	False	True
+badger	096fb6ac0695	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			13	3977	3977	103	103	True	False	False
+badger	0d1a21b4952d	1	1	1	True	True	True	True	True	True	False	False	0	0	0	0	0	1	0			15	4087	4087	82	82	True	False	False
+badger	0d2b601813b9	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			9	4034	4034	113	113	True	False	False
+badger	10546362a714	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			12	4007	4007	83	83	True	False	False
+badger	123b00459774	2	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			13	4095	4095	92	92	False	True	True
+badger	14d9bf7a8b95	4	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			12	4075	4075	77	77	True	False	True
+badger	17147c224733	3	6	6	False	True	True	False	True	True	False	False	0	0	0	0	0	6	0			12	4092	4092	89	89	True	True	True
+badger	1b831eacfd7e	2	3	4	True	True	True	True	True	True	False	False	1	1	0	1	0	4	0	pendingWritesIterator::Seek		11	4073	3962	88	91	True	True	True
+badger	1d1dda90e7bf	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			12	4027	4027	76	76	False	False	False
+badger	2466017f9695	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			16	4095	4095	80	80	True	False	False
+badger	27f71fd6a1ca	3	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			15	4093	4093	68	68	True	False	True
+badger	287aeb597730	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			13	4088	4088	81	81	False	False	True
+badger	29f1afe5210f	3	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			13	4074	4074	80	80	True	False	False
+badger	2c3e41f86ff0	3	6	6	True	True	True	True	True	True	False	False	0	0	0	0	0	6	0			17	4094	4094	66	66	True	False	True
+badger	30fe6881fa37	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4055	4055	105	105	True	False	False
+badger	320027e7acb7	2	2	2	False	False	False	False	False	False	False	False	0	0	0	0	0	2	0			12	4082	4082	95	95	True	True	True
+badger	35ab5c7d8f35	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			6	4084	4084	116	116	True	False	False
+badger	36a8d8f21f13	3	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			15	4092	4092	67	67	True	True	True
+badger	37ee94436326	1	1	2	False	False	False	False	False	False	False	False	1	1	0	1	0	2	0	min		12	4067	4039	91	93	True	True	True
+badger	3dfcce806c44	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			16	4095	4095	71	71	True	True	True
+driver	06cb8ede1c1c	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			10	4087	4087	87	87	True	True	True
+driver	102a44dd0d22	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			10	4038	4038	72	72	True	True	True
+driver	14076c2d3522	1	1	2	False	False	False	False	False	False	False	False	1	1	0	1	0	2	0	ResultMapper::getCustomQueryAdapter		8	4084	3948	54	60	True	False	False
+driver	1bd3957dbae7	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4095	4095	109	109	True	False	True
+driver	28887c9e505e	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			10	4093	4093	95	95	True	False	False
+driver	2c2e716e9b27	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			13	4087	4087	70	70	False	False	False
+driver	2edba76f4491	3	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			14	4090	4090	52	52	True	False	False
+driver	31eb0659a6c3	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			10	4075	4075	63	63	True	False	False
+driver	3624b3e9de7f	1	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			10	4060	4060	81	81	True	True	True
+driver	38a87079df9a	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			12	4094	4094	77	77	True	False	False
+driver	3a116b228b57	2	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			10	4096	4096	74	74	True	False	False
+driver	3b315d2b968a	2	2	3	False	False	False	False	False	False	False	False	1	1	0	1	0	3	0	getProtocolVersion		7	4032	3791	85	87	True	False	False
+driver	4bd594971295	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			11	4088	4088	79	79	False	False	True
+driver	5385bce6a630	2	4	5	True	True	True	True	True	True	False	False	1	1	0	1	0	5	0	HostConnectionPool::create::iterator		12	4094	3971	77	76	True	True	True
+driver	5992afebe6b6	4	6	6	False	False	False	False	False	False	False	False	0	0	0	0	0	6	0			13	4085	4085	71	71	True	False	True
+driver	5c8707ae624c	2	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			11	4087	4087	87	87	True	True	True
+driver	5e9330054655	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			10	4053	4053	85	85	True	True	True
+driver	5ebbebd907a1	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			14	4083	4083	53	53	False	True	True
+driver	5fa60202a546	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			13	4085	4085	67	67	True	True	True
+driver	658a22e535ca	3	6	6	False	True	True	False	True	True	False	False	0	0	0	0	0	6	0			11	4093	4093	68	68	True	False	True
+driver	6f5d8dd6e2ce	3	5	5	False	False	False	False	False	False	False	False	0	0	0	0	0	5	0			14	4091	4091	65	65	True	False	False
+driver	712e76f079d0	3	6	6	True	True	True	True	True	True	False	False	0	0	0	0	0	6	0			13	4024	4024	82	82	True	False	True
+driver	73c87da0dd6c	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4048	4048	77	77	True	False	False
+driver	79b20d182b20	3	6	6	True	True	True	True	True	True	False	False	0	0	0	0	0	6	0			13	3983	3983	111	111	True	True	True
+librosa	031371f6d6cc	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	3939	3939	183	183	True	False	True
+librosa	0690e0f709f0	1	1	2	False	False	False	False	False	False	False	False	1	1	0	1	0	2	0	test_lag_to_recurrence::__test		6	4048	4057	156	155	True	False	False
+librosa	0bea3d49060c	0	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			9	4089	4089	150	150	True	False	False
+librosa	11c30f9aee49	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			10	4057	4057	225	225	True	False	False
+librosa	15fc4563144f	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			10	4070	4070	226	226	True	False	True
+librosa	1655cfaef877	2	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			11	4076	4076	131	131	True	False	False
+librosa	221c185fd59f	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			9	3810	3810	164	164	True	True	True
+librosa	25a673cecf7b	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4094	4094	123	123	True	False	False
+librosa	2f44bd2495bb	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			8	4086	4086	118	118	False	False	False
+librosa	31879326320e	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			8	4036	4036	226	226	True	False	False
+librosa	31c5c1460d34	2	2	3	False	True	True	False	True	True	False	False	1	1	0	1	0	3	0	samples_to_time		11	4070	4063	153	185	True	False	False
+librosa	34469ac4da54	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			10	4078	4078	187	187	True	False	True
+librosa	3e2e1a883c43	2	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			8	4065	4065	188	188	True	False	False
+librosa	41c64d768041	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			8	4062	4062	201	201	False	False	False
+librosa	4887f9c9c376	0	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			7	4080	4080	243	243	False	False	False
+librosa	4c70d3d83b88	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			12	4094	4094	153	153	True	False	False
+librosa	5181e3580e9b	2	2	4	False	True	True	True	True	True	False	False	2	2	0	2	0	4	0	__envelope,beats		9	4031	3972	217	212	True	False	False
+librosa	518b91462414	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			7	4043	4043	108	108	True	False	False
+librosa	5db696537487	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			12	4068	4068	84	84	True	False	True
+librosa	642841238878	1	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			12	3944	3944	179	179	True	False	False
+librosa	6a0f082e7b1e	2	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			9	4084	4084	225	225	True	False	False
+librosa	6b0659f648ed	1	2	2	False	True	True	False	True	True	False	False	0	0	0	0	0	2	0			9	3944	3944	138	138	True	True	True
+librosa	6b11baa7838c	2	2	3	True	True	True	True	True	True	False	False	1	1	0	1	0	3	0	samples_to_time		8	4067	3921	125	155	True	False	False
+librosa	76cb28296259	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4079	4079	163	163	True	False	True
+pannellum	36c87a0546ec	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4011	4011	74	74	True	False	True
+pannellum	3a281c43bdf2	0	4	4	False	True	True	False	True	True	False	False	0	0	0	0	0	4	0			10	4088	4088	54	54	True	False	False
+pannellum	4137a5dbf270	1	4	4	False	True	True	False	True	True	False	False	0	0	0	0	0	4	0			11	4070	4070	66	66	True	False	False
+pannellum	451f646147c9	1	2	3	False	True	True	False	True	True	False	False	1	1	0	1	0	3	0	Viewer::clearKeys		12	4014	4086	73	77	True	False	False
+pannellum	47a1430bf1c7	0	4	4	False	True	True	False	True	True	False	False	0	0	0	0	0	4	0			7	4091	4091	71	71	True	False	False
+pannellum	5854518465c1	1	2	2	False	True	True	False	True	True	False	False	0	0	0	0	0	2	0			15	4092	4092	45	45	True	False	False
+pannellum	5f72929482cd	1	2	2	False	True	True	False	True	True	False	False	0	0	0	0	0	2	0			9	4087	4087	83	83	True	False	False
+pannellum	6d64cf82f7f0	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			11	4088	4088	57	57	True	False	False
+pannellum	6dc05dba9f37	0	2	2	False	False	False	False	False	False	False	False	0	0	0	0	0	2	0			13	4015	4015	77	77	True	False	False
+pannellum	71da7c1417ec	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			11	3920	3920	68	68	True	False	False
+pannellum	76949373a41f	0	1	1	False	False	False	False	False	False	False	False	0	0	0	0	0	1	0			7	4081	4081	66	66	True	False	False
+pannellum	81046293fcff	1	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			9	3963	3963	75	75	True	False	False
+pannellum	8eb5d600c84f	2	5	5	False	True	True	False	True	True	False	False	0	0	0	0	0	5	0			10	3953	3953	73	73	True	False	False
+pannellum	9389ec6f16cc	1	4	4	False	True	True	False	True	True	False	False	0	0	0	0	0	4	0			10	3890	3890	67	67	True	False	False
+pannellum	a946d0c3a162	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			14	4073	4073	53	53	True	False	False
+pannellum	aa5d622765e0	0	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			10	4085	4085	72	72	True	False	False
+pannellum	af2459ce1000	2	4	4	False	True	True	False	True	True	False	False	0	0	0	0	0	4	0			13	3869	3869	85	85	True	False	False
+pannellum	cccce9d4903b	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			13	4087	4087	76	76	True	False	False
+pannellum	d897de8ff8df	1	2	2	False	False	False	False	False	False	False	False	0	0	0	0	0	2	0			15	4074	4074	73	73	True	False	False
+pannellum	e5bb00896d58	2	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			11	4066	4066	75	75	True	False	False
+pannellum	f2d00f48ff9b	0	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			10	4082	4082	73	73	True	False	False
+pannellum	f34bbcd0bcba	1	2	2	False	True	True	False	True	True	False	False	0	0	0	0	0	2	0			13	4085	4085	69	69	True	False	True
+pannellum	f656a332c39b	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	4072	4072	54	54	True	False	False
+pannellum	f9867cfaef7b	0	4	4	False	True	True	False	True	True	False	False	0	0	0	0	0	4	0			14	4032	4032	64	64	True	False	False
+qiskit	0260ec78fd9c	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4030	4030	75	75	True	False	False
+qiskit	058d29b54434	2	3	4	True	True	True	True	True	True	False	False	1	1	0	1	0	4	0	_parse_pass_manager		9	4092	4023	65	61	True	False	False
+qiskit	061e25fa5ccb	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			8	4081	4081	84	84	True	True	True
+qiskit	06eeb5f0fea6	1	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			9	4025	4025	108	108	True	False	False
+qiskit	06efa4efda6c	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4095	4095	58	58	True	False	False
+qiskit	073c29587e09	2	5	5	False	False	False	False	False	False	False	False	0	0	0	0	0	5	0			10	4068	4068	100	100	True	False	False
+qiskit	07ab657133e5	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			8	4091	4091	72	72	True	False	False
+qiskit	07d06e6be437	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			11	4071	4071	89	89	True	False	False
+qiskit	08c45044ea4f	3	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			11	4070	4070	79	79	True	False	False
+qiskit	08ec5532325b	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			11	4086	4086	103	103	True	False	True
+qiskit	09470c75c209	1	2	2	False	True	True	False	True	True	False	False	0	0	0	0	0	2	0			10	4072	4072	92	92	False	True	True
+qiskit	0951abe6dd31	2	3	3	False	False	False	False	False	False	False	False	0	0	0	0	0	3	0			9	4090	4090	137	137	True	False	False
+qiskit	095472c79012	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			9	4088	4088	75	75	True	False	True
+qiskit	0aa81f849a9a	1	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			11	4086	4086	78	78	True	False	True
+qiskit	0b79be6f7159	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			10	4095	4095	79	79	False	True	True
+qiskit	0bf4d055087b	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			12	4075	4075	83	83	False	False	False
+qiskit	0c289616c9d2	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			16	4094	4094	45	45	True	True	True
+qiskit	0d3d0a935733	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			11	4038	4038	70	70	True	False	False
+qiskit	0db3a780d898	0	2	2	False	True	True	False	True	True	False	False	0	0	0	0	0	2	0			9	4083	4083	80	80	True	False	False
+qiskit	0de646a37159	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			10	4093	4093	61	61	True	False	False
+qiskit	0ff92355d3ac	2	4	4	False	False	False	False	False	False	False	False	0	0	0	0	0	4	0			12	4074	4074	60	60	True	False	False
+qiskit	1196571ca66a	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			11	4086	4086	117	117	True	False	True
+qiskit	11fe7b2ae770	1	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			9	3897	3897	77	77	False	True	True
+qiskit	12b606ff5ae4	1	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			10	3951	3951	71	71	False	True	True
+raft	003fff85bdc9	2	6	6	False	True	True	False	True	True	False	False	0	0	0	0	0	6	0			9	4088	4088	107	107	True	False	False
+raft	00f32414e079	1	1	1	True	True	True	True	True	True	False	False	0	0	0	0	0	1	0			11	4085	4085	92	92	True	False	False
+raft	0642c4791310	1	2	2	False	False	False	False	False	False	False	False	0	0	0	0	0	2	0			13	4082	4082	73	73	True	False	False
+raft	07635c94264a	2	4	4	False	True	True	False	True	True	False	False	0	0	0	0	0	4	0			12	4089	4089	96	96	True	True	True
+raft	08178dfdeb47	2	1	3	False	False	False	False	False	False	False	False	2	2	0	2	0	3	0	NetworkTransport::genericRPC,appendEntriesVerifier::PreRPC		5	4074	3932	95	111	True	False	True
+raft	08af19df391c	0	0	0	False	False	False	False	False	False	False	False	0	0	0	0	0	0	0			1	4093	4093	5	5	True	False	False
+raft	0d20b3639c96	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			11	4076	4076	87	87	True	False	False
+raft	0d51a9adfa0e	2	6	6	True	True	True	True	True	True	False	False	0	0	0	0	0	6	0			12	4088	4088	89	89	True	False	False
+raft	10c7cc5f8acb	2	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			12	4081	4081	81	81	False	False	True
+raft	152c54242e50	1	2	2	False	False	False	False	False	False	False	False	0	0	0	0	0	2	0			10	4044	4044	64	64	False	False	False
+raft	1739c2b60a82	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			11	4072	4072	88	88	True	False	True
+raft	1ed2184ff93e	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			11	4076	4076	94	94	True	False	False
+raft	2129b528da31	1	3	3	False	True	True	False	True	True	False	False	0	0	0	0	0	3	0			11	4072	4072	117	117	True	True	True
+raft	216a48f8147f	2	3	3	True	True	True	True	True	True	False	False	0	0	0	0	0	3	0			13	4067	4067	112	112	True	False	False
+raft	218f185611b3	1	2	2	False	False	False	False	False	False	False	False	0	0	0	0	0	2	0			13	4095	4095	74	74	True	False	False
+raft	277ccf92c39a	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			10	4083	4083	88	88	True	False	False
+raft	28afc8447c8a	2	3	4	True	True	True	True	True	True	False	False	1	1	0	1	0	4	0	followerReplication::LastContact		11	4094	3939	90	90	True	False	True
+raft	299e6fe10993	1	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			8	3950	3950	88	88	True	False	True
+raft	2e30e79fe56b	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			12	4081	4081	80	80	True	False	False
+raft	3509fab66e6e	2	5	5	True	True	True	True	True	True	False	False	0	0	0	0	0	5	0			9	4093	4093	104	104	False	False	True
+raft	3765dc6de388	4	6	6	True	True	True	True	True	True	False	False	0	0	0	0	0	6	0			11	4077	4077	79	79	False	True	True
+raft	3b3de99b4c6c	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			13	4094	4094	50	50	True	False	False
+raft	3db26dd1a5e6	2	4	4	True	True	True	True	True	True	False	False	0	0	0	0	0	4	0			11	4042	4042	88	88	False	True	True
+raft	40d303665e04	1	2	2	True	True	True	True	True	True	False	False	0	0	0	0	0	2	0			12	4084	4084	73	73	True	True	True
