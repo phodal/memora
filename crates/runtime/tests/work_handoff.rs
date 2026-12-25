@@ -481,7 +481,7 @@ fn complete_keeps_evidence_refs() -> Result<()> {
                 locator: serde_json::json!({"memory_id": 1}),
                 source_digest: None,
                 provenance: "approved".into(),
-                freshness: "current".into(),
+                freshness: memora_handoff::EvidenceFreshness::Current,
                 relation: Some("supports".into()),
             }],
             ..Default::default()

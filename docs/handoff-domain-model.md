@@ -270,6 +270,8 @@ ContextPack 是交接时按任务组装的只读快照，必须同时满足可�
 
 #### EvidenceRef
 
+`EvidenceRef.freshness` 描述该引用所指来源的可用状态，取值为 `current`、`stale`、`partial` 或 `unavailable`。它不代表 Memory 已获批准，也不代表 Memory 的代码锚点适用于当前工作树。Memory 项分别通过 `review_state`、`confirmation_state` 和 `applicability` 表达审核、确认程度与代码适用性。
+
 建议使用有类型的联合引用：
 
 | kind | Stable locator | Example |

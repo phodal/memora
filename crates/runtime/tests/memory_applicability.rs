@@ -416,13 +416,21 @@ fn workbench_knowledge_pack_withholds_stale_code_bound_memory() -> Result<()> {
         include_candidates: false,
     };
     let current = workbench.dispatch(pack_cmd(), None, 12)?;
-    let current_ids: Vec<_> = current["memory_context"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let mut current_memories = current["memory_context"].as_array().into_iter().flatten();
+    let current_ids: Vec<_> = current_memories
+        .clone()
         .filter_map(|memory| memory["id"].as_i64())
         .collect();
     assert!(current_ids.contains(&id), "{current:?}");
+    let memory = current_memories
+        .find(|memory| memory["id"] == id)
+        .expect("selected memory anchor");
+    assert_eq!(memory["review_state"], "active", "{memory}");
+    assert_eq!(memory["confirmation_state"], "unverified", "{memory}");
+    assert_eq!(
+        memory["applicability"]["applicability"], "current",
+        "{memory}"
+    );
     fs::write(dir.path().join("retry.rs"), "fn retry() {\n    8;\n}\n")?;
     let stale = workbench.dispatch(pack_cmd(), None, 13)?;
     let stale_ids: Vec<_> = stale["memory_context"]

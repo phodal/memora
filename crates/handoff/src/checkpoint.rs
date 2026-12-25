@@ -110,6 +110,50 @@ pub struct CheckpointValidation {
     pub evidence_ref: Option<String>,
 }
 
+/// Portable validation evidence projected from a work checkpoint.
+///
+/// Checkpoint validation records predate input binding. The projection keeps
+/// the original result while making that missing binding explicit, so callers
+/// cannot treat a historical `passed` result as proof for the current tree.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidationEvidence {
+    pub kind: String,
+    pub command_summary: Option<String>,
+    pub check_identity: Option<String>,
+    pub status: String,
+    pub target_paths: Vec<String>,
+    pub recorded_at: Option<i64>,
+    pub report_ref: Option<String>,
+    pub input_digest: Option<String>,
+    pub input_binding: ValidationInputBinding,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValidationInputBinding {
+    Bound,
+    #[default]
+    Unbound,
+}
+
+impl CheckpointValidation {
+    /// Project the legacy checkpoint row into the shared evidence contract.
+    /// Existing rows have no input digest, so they are always unbound.
+    pub fn to_evidence(&self) -> ValidationEvidence {
+        ValidationEvidence {
+            kind: self.kind.clone(),
+            command_summary: self.command.clone(),
+            check_identity: self.check_identity.clone(),
+            status: self.status.clone(),
+            target_paths: self.target_paths.clone(),
+            recorded_at: self.recorded_at,
+            report_ref: self.evidence_ref.clone(),
+            input_digest: None,
+            input_binding: ValidationInputBinding::Unbound,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CheckpointCommit {
     pub commit_sha: String,
@@ -405,6 +449,16 @@ impl<'a> CheckpointStore<'a> {
             audit: self.load_audit(&canonical)?,
             checkpoint,
         })
+    }
+
+    /// Read checkpoint validations through the shared evidence contract.
+    pub fn validation_evidence(&self, id: &str) -> Result<Vec<ValidationEvidence>> {
+        Ok(self
+            .show(id)?
+            .validations
+            .iter()
+            .map(CheckpointValidation::to_evidence)
+            .collect())
     }
 
     pub fn review(&self, id: &str, approve: bool, actor: &str, now: i64) -> Result<CheckpointView> {
@@ -2384,6 +2438,11 @@ mod tests {
         );
         assert_eq!(store.for_pr(12)?.len(), 1);
         assert_eq!(store.for_symbol("retry_payment")?.len(), 1);
+        let evidence = store.validation_evidence(&view.checkpoint.id)?;
+        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence[0].status, "passed");
+        assert_eq!(evidence[0].input_binding, ValidationInputBinding::Unbound);
+        assert!(evidence[0].input_digest.is_none());
         let confirmed = store.review(&view.checkpoint.id, true, "local", 40)?;
         assert_eq!(confirmed.checkpoint.review_status, "confirmed");
         assert_eq!(confirmed.commits[0].review_status, "confirmed");

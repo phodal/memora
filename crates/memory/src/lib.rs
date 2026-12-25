@@ -9,7 +9,7 @@ pub mod passage;
 pub mod store;
 mod strength;
 mod vitality;
-pub use applicability::{Applicability, CheckedLocus, MemoryApplicability};
+pub use applicability::{Applicability, CheckedLocus, ConfirmationState, MemoryApplicability};
 pub use collect::{Inventory, Scan, Source, extract_evidence_text};
 pub use domain::*;
 pub use knowledge_read::KnowledgeMemory;

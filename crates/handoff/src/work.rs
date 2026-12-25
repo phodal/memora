@@ -888,7 +888,7 @@ impl<'a> WorkStore<'a> {
                     serde_json::to_string(&item.locator)?,
                     item.source_digest,
                     item.provenance,
-                    item.freshness
+                    item.freshness.as_str()
                 ],
             )?;
         }
@@ -1443,7 +1443,7 @@ fn pack_diff(
         stale: next
             .evidence
             .iter()
-            .filter(|item| item.freshness == "stale")
+            .filter(|item| item.freshness == crate::EvidenceFreshness::Stale)
             .map(|item| item.kind.clone())
             .collect(),
         omitted_by_budget: next.coverage.omitted_by_budget.clone(),

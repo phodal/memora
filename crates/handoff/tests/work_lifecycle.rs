@@ -475,7 +475,7 @@ fn budget_counts_the_sealed_digest_and_drops_paired_knowledge_evidence() -> Resu
         locator: json!({"domain_id":"rule"}),
         source_digest: None,
         provenance: "approved".into(),
-        freshness: "current".into(),
+        freshness: memora_handoff::EvidenceFreshness::Current,
         relation: None,
     });
     let (sealed, _, used, truncated) = memora_handoff::seal_pack(content.clone(), 9999)?;

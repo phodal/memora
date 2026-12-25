@@ -28,9 +28,9 @@ pub use checkpoint::{
     CheckpointAudit, CheckpointChange, CheckpointCommit, CheckpointDraft, CheckpointPr,
     CheckpointSlice, CheckpointStore, CheckpointValidation, CheckpointView, Confidence,
     CorrelateReport, CorrelationHit, EntireImportReport, ReviewStatus, SessionCandidate,
-    WorkCheckpoint, commit_files, correlate_commits, extract_paths, import_entire,
-    import_entire_remote, list_commits, parse_event_time, redact_mcp, scan_trailers,
-    score_correlation, timestamps_overlap, trailer_line,
+    ValidationEvidence, ValidationInputBinding, WorkCheckpoint, commit_files, correlate_commits,
+    extract_paths, import_entire, import_entire_remote, list_commits, parse_event_time, redact_mcp,
+    scan_trailers, score_correlation, timestamps_overlap, trailer_line,
 };
 pub use checkpoint_export::{
     IntentCorrelationPacket, PACKET_SCHEMA, PacketAudit, PacketCheckpoint, PacketCommit,
@@ -50,10 +50,10 @@ pub use checkpoint_sync::{
 pub use domain::{
     CONTEXT_SCHEMA, CaptureSource, CaptureStatus, ContextPack, ContextPackContent,
     ContextPackSummary, ContextPage, ContextRequestInput, DEFAULT_BUDGET_BYTES, DEFAULT_LEASE_SECS,
-    DecisionInput, EvidenceRef, ExternalRef, HandoffEvent, HandoffReason, HandoffResult,
-    IdentityConfidence, MAX_BUDGET_BYTES, PackBudget, PackCoverage, PackFreshness, PackRevision,
-    PackSafety, PrepareRequest, PrepareResult, ProgressInput, RefreshDiff, SessionRef,
-    SessionRefInput, TargetInput, VerificationItem, WorkHandoff, WorkHandoffStatus,
+    DecisionInput, EvidenceFreshness, EvidenceRef, ExternalRef, HandoffEvent, HandoffReason,
+    HandoffResult, IdentityConfidence, MAX_BUDGET_BYTES, PackBudget, PackCoverage, PackFreshness,
+    PackRevision, PackSafety, PrepareRequest, PrepareResult, ProgressInput, RefreshDiff,
+    SessionRef, SessionRefInput, TargetInput, VerificationItem, WorkHandoff, WorkHandoffStatus,
     WorkHandoffView, WorkItem, WorkItemInput, WorkItemStatus, WorkSessionLink, WorkspaceInput,
     bound_budget, canonical_digest, pack_summary, request_digest, validate_prepare,
     validate_session_input,

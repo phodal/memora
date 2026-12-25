@@ -471,10 +471,23 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             request.mode = mode;
             request.budget = budget;
             request.include_candidates = include_candidates;
-            let pack =
+            let mut pack =
                 ContextEngine::for_store(store).context_pack_with_filter(&request, now, |ids| {
-                    crate::applicability::stale_ids_at(store.connection(), store.project(), ids)
+                    crate::applicability::stale_ids_at(
+                        store.connection(),
+                        store.project(),
+                        ids,
+                        now,
+                    )
                 })?;
+            for memory in &mut pack.memory_context {
+                memory.applicability = crate::applicability::evaluate_at(
+                    store.connection(),
+                    store.project(),
+                    memory.id,
+                    now,
+                )?;
+            }
             json!(pack)
         }
         Command::KnowledgeReview { id, action } => json!({
@@ -496,7 +509,7 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             crate::lifecycle::refresh(store, now)?;
             let engine = ContextEngine::for_store(store);
             let inspection = engine.simulate_with_filter(&request, &trial, now, |ids| {
-                crate::applicability::stale_ids_at(store.connection(), store.project(), ids)
+                crate::applicability::stale_ids_at(store.connection(), store.project(), ids, now)
             })?;
             use memora_context::RetrievalMode;
             let metric = match inspection.actual.mode {

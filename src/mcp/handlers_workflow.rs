@@ -342,7 +342,11 @@ impl Server {
                             locator: item.locator,
                             source_digest: item.source_digest,
                             provenance: item.provenance.unwrap_or_else(|| "unknown".into()),
-                            freshness: item.freshness.unwrap_or_else(|| "unavailable".into()),
+                            freshness: item
+                                .freshness
+                                .as_deref()
+                                .map(memora_handoff::EvidenceFreshness::parse)
+                                .unwrap_or_default(),
                             relation: item.relation,
                         })
                         .collect(),

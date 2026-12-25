@@ -1,6 +1,30 @@
 //! Working-tree applicability for a memory, independent of review state.
 use serde::{Deserialize, Serialize};
 
+/// How a memory's claim was confirmed. This is independent from review state
+/// and from whether its code anchors still match the current worktree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfirmationState {
+    /// The claim has not been checked beyond ordinary proposal review.
+    #[default]
+    Unverified,
+    /// The claim was observed in a source, session, or execution artifact.
+    Observed,
+    /// A user explicitly confirmed the claim.
+    UserConfirmed,
+}
+
+impl ConfirmationState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unverified => "unverified",
+            Self::Observed => "observed",
+            Self::UserConfirmed => "user_confirmed",
+        }
+    }
+}
+
 /// Whether a memory still applies to the current working tree.
 ///
 /// Review state (`active`, `pending`, …) answers whether a human accepted the
@@ -55,6 +79,12 @@ pub struct MemoryApplicability {
     pub unchecked: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale: Vec<String>,
+}
+
+impl Default for MemoryApplicability {
+    fn default() -> Self {
+        Self::unchecked(0, "unknown")
+    }
 }
 
 impl MemoryApplicability {

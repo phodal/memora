@@ -468,18 +468,75 @@ pub struct EvidenceRef {
     pub source_digest: Option<String>,
     #[serde(default = "unknown_provenance")]
     pub provenance: String,
-    #[serde(default = "unavailable_freshness")]
-    pub freshness: String,
+    #[serde(default)]
+    pub freshness: EvidenceFreshness,
     #[serde(default)]
     pub relation: Option<String>,
+}
+
+/// Freshness of the referenced source itself. Memory approval and code
+/// applicability are reported separately and must not be inferred from this.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceFreshness {
+    Current,
+    Stale,
+    Partial,
+    #[default]
+    #[serde(other)]
+    Unavailable,
+}
+
+impl EvidenceFreshness {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "current" => Self::Current,
+            "stale" => Self::Stale,
+            "partial" => Self::Partial,
+            _ => Self::Unavailable,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Stale => "stale",
+            Self::Partial => "partial",
+            Self::Unavailable => "unavailable",
+        }
+    }
 }
 
 fn unknown_provenance() -> String {
     "unknown".into()
 }
 
-fn unavailable_freshness() -> String {
-    "unavailable".into()
+#[cfg(test)]
+mod evidence_freshness_tests {
+    use super::{EvidenceFreshness, EvidenceRef};
+    use serde_json::json;
+
+    #[test]
+    fn evidence_freshness_defaults_and_unknown_values_are_unavailable() {
+        let missing: EvidenceRef = serde_json::from_value(json!({
+            "kind": "memory",
+            "locator": {"id": 7}
+        }))
+        .unwrap();
+        assert_eq!(missing.freshness, EvidenceFreshness::Unavailable);
+
+        let future: EvidenceRef = serde_json::from_value(json!({
+            "kind": "memory",
+            "locator": {"id": 7},
+            "freshness": "future_state"
+        }))
+        .unwrap();
+        assert_eq!(future.freshness, EvidenceFreshness::Unavailable);
+        assert_eq!(
+            EvidenceFreshness::parse("future_state"),
+            EvidenceFreshness::Unavailable
+        );
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

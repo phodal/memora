@@ -75,11 +75,25 @@ fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyh
     request.files = files.clone();
     request.symbols = symbols.clone();
     let context = service.deliver(&request, now)?;
+    let selected_ids = context.selected.clone();
+    let drift_by_id: std::collections::HashMap<_, _> = memory_hints(service, &selected_ids)?
+        .into_iter()
+        .map(|item| (item.memory_id, item))
+        .collect();
+    let applicability_by_id: std::collections::HashMap<_, _> = context
+        .applicability
+        .iter()
+        .map(|item| (item.id, item))
+        .collect();
     let mut lines = Vec::new();
     let mut used = 0usize;
-    for id in context.selected {
+    for id in selected_ids {
         let memory = service.explain(id, now)?.memory;
         if memory.state != State::Active {
+            continue;
+        }
+        let applicability = applicability_by_id.get(&id).map(|item| item.applicability);
+        if applicability.is_some_and(memora_memory::Applicability::withheld_from_default_recall) {
             continue;
         }
         if matches!(mode, Mode::PostFailure) && !failure_kind(memory.kind, &memory.content) {
@@ -88,9 +102,8 @@ fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyh
         if !relevant(&memory.content, &files, &symbols, &task) {
             continue;
         }
-        let drift = memory_hints(service, &[id])?;
         let mut line = format!("[#{}] {}", memory.id, memory.content);
-        if let Some(item) = drift.first() {
+        if let Some(item) = drift_by_id.get(&id) {
             let kinds: Vec<_> = item
                 .hints
                 .iter()
@@ -100,6 +113,11 @@ fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyh
             if !kinds.is_empty() {
                 line.push_str(&format!(" (drift: {})", kinds.join(",")));
             }
+        }
+        if matches!(applicability, Some(memora_memory::Applicability::Unchecked)) {
+            line.push_str(" (code applicability unchecked)");
+        } else if matches!(applicability, Some(memora_memory::Applicability::Uncertain)) {
+            line.push_str(" (code applicability uncertain)");
         }
         let tokens = token_count(&line);
         if used + tokens > DEFAULT_TOKEN_BUDGET {

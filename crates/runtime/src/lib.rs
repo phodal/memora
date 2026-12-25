@@ -171,14 +171,15 @@ impl MemoraService {
     }
 
     pub fn explain(&self, id: i64, now: i64) -> Result<memora_memory::Explanation> {
-        lifecycle::refresh(&self.store, now)?;
+        // Recompute this record's lifecycle without refreshing every active
+        // memory. Context-pack explanations often request several anchors.
+        lifecycle::refresh_one(&self.store, id, now)?;
         let mut explained = self.store.explain(id, now)?;
         explained.applicability = Some(applicability::evaluate(self, id, now)?);
         Ok(explained)
     }
 
     pub fn context(&self, request: &ContextRequest, now: i64) -> Result<Context> {
-        lifecycle::refresh(&self.store, now)?;
         let mut context = self.deliver(request, now)?;
         self.attach_recall_metadata(&mut context, request, "memory.recall", now)?;
         Ok(context)
@@ -431,6 +432,7 @@ impl MemoraService {
 
     fn attach_pack_drift(&self, pack: &mut ContextPack, now: i64) -> Result<()> {
         for memory in &mut pack.memory_context {
+            memory.applicability = applicability::evaluate(self, memory.id, now)?;
             let hints = drift::memory_hints(self, &[memory.id])?;
             if let Some(item) = hints.into_iter().next() {
                 memory.drift = item

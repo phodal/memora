@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS evidence(
  role TEXT NOT NULL, event_time TEXT, hash TEXT NOT NULL, live INTEGER NOT NULL DEFAULT 1,
  PRIMARY KEY(memory_id,agent,path,position));
 CREATE INDEX IF NOT EXISTS by_path ON evidence(path,agent,live);
+CREATE INDEX IF NOT EXISTS evidence_memory_live ON evidence(memory_id,live);
 CREATE TABLE IF NOT EXISTS checkpoint(
  project TEXT NOT NULL, agent TEXT NOT NULL, path TEXT NOT NULL,
  digest TEXT NOT NULL, offset INTEGER NOT NULL, workspace TEXT,

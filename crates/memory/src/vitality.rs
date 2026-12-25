@@ -4,6 +4,10 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
+/// Repeated hook/recall delivery of the same task is counted once per minute.
+/// This bounds write amplification while preserving useful serving recency.
+const DEDUPE_WINDOW_SECS: i64 = 60;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct VitalityReceipt {
     pub id: i64,
@@ -29,12 +33,54 @@ pub fn record(
 ) -> Result<()> {
     ensure!(!surface.trim().is_empty(), "surface is required");
     let digest = task_sha256(task);
+    let since = now.saturating_sub(DEDUPE_WINDOW_SECS);
+    let duplicate: bool = db.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM memory_vitality
+            WHERE memory_id=?1 AND surface=?2 AND head_commit IS ?3
+              AND task_sha256=?4 AND served_at>=?5
+         )",
+        params![memory_id, surface, head_commit, digest, since],
+        |row| row.get(0),
+    )?;
+    if duplicate {
+        return Ok(());
+    }
     db.execute(
         "INSERT INTO memory_vitality(memory_id,surface,head_commit,task_sha256,served_at)
          VALUES(?1,?2,?3,?4,?5)",
         params![memory_id, surface, head_commit, digest, now],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Kind, MemoryStore, Proposal};
+
+    #[test]
+    fn repeated_serves_are_deduplicated_inside_the_window() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = MemoryStore::open(":memory:", dir.path())?;
+        let id = store.propose(
+            "test",
+            Proposal {
+                kind: Kind::Semantic,
+                content: "repeatable receipt".into(),
+                topic: None,
+                valid_until: None,
+                replaces: None,
+            },
+            1,
+        )?;
+        store.record_vitality(id, "hook.pre-edit", Some("abc"), "same task", 100)?;
+        store.record_vitality(id, "hook.pre-edit", Some("abc"), "same task", 130)?;
+        assert_eq!(store.vitality(id)?.len(), 1);
+        store.record_vitality(id, "hook.pre-edit", Some("abc"), "same task", 161)?;
+        assert_eq!(store.vitality(id)?.len(), 2);
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize)]

@@ -49,7 +49,7 @@ impl Library {
                 let engine = memora_context::ContextEngine::new(&self.db, &path);
                 let context = engine
                     .inspect_with_filter(&query, now, |ids| {
-                        crate::applicability::stale_ids_at(&self.db, &path, ids)
+                        crate::applicability::stale_ids_at(&self.db, &path, ids, now)
                     })?
                     .context;
                 a.ids = context.selected;

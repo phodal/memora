@@ -38,6 +38,39 @@ pub fn refresh(store: &MemoryStore, now: i64) -> Result<Vec<LifecycleSnapshot>> 
     Ok(out)
 }
 
+/// Refresh one memory for explain paths without sweeping every active record.
+pub fn refresh_one(
+    store: &MemoryStore,
+    memory_id: i64,
+    now: i64,
+) -> Result<Option<LifecycleSnapshot>> {
+    let row: Option<i64> = store
+        .connection()
+        .query_row(
+            &format!("{SCOPED} SELECT coalesce(valid_from, observed_at) FROM scoped WHERE id=?3 AND status='active'"),
+            params![store.project(), now, memory_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(confirmed_at) = row else {
+        return Ok(None);
+    };
+    let loci = store.loci(memory_id)?;
+    let drift = worst_drift(store, &loci)?;
+    let conflict_ids = conflict_ids(store, memory_id, now)?;
+    let input = HealthInput {
+        memory_id,
+        confirmed_at,
+        drift,
+        conflict: !conflict_ids.is_empty(),
+        conflict_ids,
+        loci: loci.iter().map(locus_label).collect(),
+    };
+    let snapshot = lifecycle::evaluate(store.connection(), &input, now)?;
+    lifecycle::store_snapshot(store.connection(), &snapshot)?;
+    Ok(Some(snapshot))
+}
+
 pub fn status(store: &MemoryStore, id: Option<i64>, now: i64) -> Result<LifecycleStatus> {
     let snapshots = refresh(store, now)?;
     for snapshot in &snapshots {

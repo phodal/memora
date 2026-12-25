@@ -77,26 +77,103 @@ pub fn evaluate(service: &MemoraService, id: i64, now: i64) -> Result<MemoryAppl
 }
 
 #[cfg(feature = "workbench")]
-pub fn stale_ids_at(db: &rusqlite::Connection, project: &str, ids: &[i64]) -> Result<Vec<i64>> {
+pub fn stale_ids_at(
+    db: &rusqlite::Connection,
+    project: &str,
+    ids: &[i64],
+    now: i64,
+) -> Result<Vec<i64>> {
     let mut stale = Vec::new();
     for id in ids {
-        let loci = load_loci(db, *id)?;
-        if loci.is_empty() {
-            continue;
-        }
-        let mut saw_stale = false;
-        for locus in loci {
-            let hint = crate::drift::detect_locus_at(db, project, &locus)?;
-            if !matches!(hint.kind.as_str(), "current" | "unverifiable") {
-                saw_stale = true;
-                break;
-            }
-        }
-        if saw_stale {
+        if evaluate_at(db, project, *id, now)?
+            .applicability
+            .withheld_from_default_recall()
+        {
             stale.push(*id);
         }
     }
     Ok(stale)
+}
+
+#[cfg(feature = "workbench")]
+pub fn evaluate_at(
+    db: &rusqlite::Connection,
+    project: &str,
+    id: i64,
+    now: i64,
+) -> Result<MemoryApplicability> {
+    use memora_memory::store::SCOPED;
+    let review_state: String = db.query_row(
+        &format!("{SCOPED} SELECT status FROM scoped WHERE id=?3"),
+        rusqlite::params![project, now, id],
+        |row| row.get(0),
+    )?;
+    let loci = load_loci(db, id)?;
+    if loci.is_empty() {
+        return Ok(MemoryApplicability::unchecked(id, review_state));
+    }
+    let mut checked = Vec::new();
+    let mut unchecked = Vec::new();
+    let mut stale = Vec::new();
+    let mut saw_stale = false;
+    let mut saw_uncertain = false;
+    let mut saw_current = false;
+    for locus in loci {
+        let hint = crate::drift::detect_locus_at(db, project, &locus)?;
+        checked.push(CheckedLocus {
+            path: hint.path.clone(),
+            stable_id: hint.stable_id.clone(),
+            symbol_name: hint.symbol_name.clone(),
+            kind: hint.kind.clone(),
+        });
+        match hint.kind.as_str() {
+            "current" => saw_current = true,
+            "unverifiable" => {
+                saw_uncertain = true;
+                unchecked.push(format!(
+                    "{} could not be verified against the current working tree",
+                    locus_label(&locus.path, &locus.symbol_name)
+                ));
+            }
+            other => {
+                saw_stale = true;
+                stale.push(format!(
+                    "{} is {other}",
+                    locus_label(&locus.path, &locus.symbol_name)
+                ));
+            }
+        }
+    }
+    let (applicability, reason) = if saw_stale {
+        (
+            Applicability::Stale,
+            "anchored code evidence no longer matches the current working tree".into(),
+        )
+    } else if saw_uncertain {
+        (
+            Applicability::Uncertain,
+            "one or more code anchors could not be fully checked".into(),
+        )
+    } else if saw_current {
+        (
+            Applicability::Current,
+            "checked code anchors match the current working tree".into(),
+        )
+    } else {
+        (
+            Applicability::Uncertain,
+            "code anchors were present but none could be confirmed current".into(),
+        )
+    };
+    Ok(MemoryApplicability {
+        id,
+        review_state,
+        applicability,
+        reason,
+        checked,
+        unchecked,
+        stale,
+    })
 }
 
 pub fn stale_ids(service: &MemoraService, ids: &[i64], now: i64) -> Result<Vec<i64>> {

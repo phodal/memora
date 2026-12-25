@@ -6,9 +6,10 @@ use crate::retrieval::providers::{
 use anyhow::Result;
 use memora_context::ContextRequest;
 use memora_handoff::{
-    CaptureSource, ContextPackContent, ContextRequestInput, DecisionInput, EvidenceRef,
-    FreshnessStatus, PackCoverage, PackRevision, PrepareRequest, ProgressInput, WorkspaceInput,
-    detect_branch, detect_head, empty_content, freshness_from_sources, inspect_workspace,
+    CaptureSource, ContextPackContent, ContextRequestInput, DecisionInput, EvidenceFreshness,
+    EvidenceRef, FreshnessStatus, PackCoverage, PackRevision, PrepareRequest, ProgressInput,
+    WorkspaceInput, detect_branch, detect_head, empty_content, freshness_from_sources,
+    inspect_workspace,
 };
 use memora_memory::{Kind, State};
 use rusqlite::OptionalExtension;
@@ -173,7 +174,7 @@ impl MemoraService {
                 locator: json!({"path": path}),
                 source_digest: file_digest(self.store.project(), path),
                 provenance: "declared".into(),
-                freshness: self.file_freshness_now(path),
+                freshness: parse_evidence_freshness(&self.file_freshness_now(path)),
                 relation: Some("explains".into()),
             });
         }
@@ -255,8 +256,10 @@ impl MemoraService {
                 "memory_id": id,
                 "kind": explained.memory.kind,
                 "summary": content,
-                "state": "approved",
+                "review_state": explained.memory.state,
                 "provenance": "approved",
+                "confirmation_state": memora_memory::ConfirmationState::Unverified,
+                "applicability": explained.applicability,
                 "evidence_provenance": provenance,
             });
             let passages = context.passages_for(id);
@@ -277,7 +280,7 @@ impl MemoraService {
                 }),
                 source_digest: Some(digest),
                 provenance: "approved".into(),
-                freshness: "current".into(),
+                freshness: EvidenceFreshness::Unavailable,
                 relation: Some("supports".into()),
             });
         }
@@ -320,7 +323,7 @@ impl MemoraService {
                     }),
                     source_digest: Some(digest),
                     provenance: "observed".into(),
-                    freshness: "current".into(),
+                    freshness: EvidenceFreshness::Current,
                     relation: Some("implements".into()),
                 });
             }
@@ -374,7 +377,7 @@ impl MemoraService {
                     locator: json!({"domain_id":node.id}),
                     source_digest: Some(node.source_digest),
                     provenance: node.provenance.modality.as_str().into(),
-                    freshness: "current".into(),
+                    freshness: EvidenceFreshness::Current,
                     relation: Some("explains".into()),
                 });
             }
@@ -387,6 +390,13 @@ impl MemoraService {
         let mut items = Vec::new();
         let mut evidence = Vec::new();
         for memory in memories {
+            let explained = self.explain(memory.id, now)?;
+            let applicability = explained.applicability.unwrap_or_else(|| {
+                memora_memory::MemoryApplicability::unchecked(memory.id, "active")
+            });
+            if applicability.applicability.withheld_from_default_recall() {
+                continue;
+            }
             let node_kind = match memory.kind {
                 Kind::Decision => "Decision",
                 Kind::Constraint => "Rule",
@@ -398,8 +408,10 @@ impl MemoraService {
                 "kind": node_kind,
                 "name": memory.topic.clone().unwrap_or_else(|| format!("memory-{}", memory.id)),
                 "summary": memory.content,
-                "review_state": "approved",
+                "review_state": memory.state,
                 "provenance": "approved",
+                "confirmation_state": memora_memory::ConfirmationState::Unverified,
+                "applicability": applicability,
                 "source": {"kind": "memory", "memory_id": memory.id},
             }));
             evidence.push(EvidenceRef {
@@ -410,7 +422,7 @@ impl MemoraService {
                     blake3::hash(memory.content.as_bytes()).to_hex()
                 )),
                 provenance: "approved".into(),
-                freshness: "current".into(),
+                freshness: EvidenceFreshness::Unavailable,
                 relation: Some("enforces".into()),
             });
         }
@@ -457,7 +469,7 @@ impl MemoraService {
                 }),
                 source_digest: Some(content_digest(&hit.content)),
                 provenance: "observed".into(),
-                freshness: "current".into(),
+                freshness: EvidenceFreshness::Current,
                 relation: Some("explains".into()),
             });
         }
@@ -624,6 +636,15 @@ fn file_freshness_against(project: &str, path: &str, recorded: Option<&str>) -> 
         };
     }
     "current".into()
+}
+
+fn parse_evidence_freshness(value: &str) -> EvidenceFreshness {
+    match value {
+        "current" => EvidenceFreshness::Current,
+        "stale" => EvidenceFreshness::Stale,
+        "partial" => EvidenceFreshness::Partial,
+        _ => EvidenceFreshness::Unavailable,
+    }
 }
 
 fn digest_matches(expected: &str, live: &str) -> bool {

@@ -115,12 +115,23 @@ pub struct MemoryAnchor {
     pub id: i64,
     pub kind: String,
     pub content: String,
+    /// Review approval is independent from claim confirmation and code applicability.
+    #[serde(default = "active_review_state")]
+    pub review_state: memora_memory::State,
+    #[serde(default)]
+    pub confirmation_state: memora_memory::ConfirmationState,
+    #[serde(default)]
+    pub applicability: memora_memory::MemoryApplicability,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passages: Vec<memora_memory::passage::Passage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub provenance: Vec<MemoryProvenance>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drift: Vec<serde_json::Value>,
+}
+
+fn active_review_state() -> memora_memory::State {
+    memora_memory::State::Active
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -701,11 +712,39 @@ fn active_memory(engine: &ContextEngine<'_>, id: i64, now: i64) -> Result<Option
             id,
             kind,
             content,
+            review_state: memora_memory::State::Active,
+            confirmation_state: memora_memory::ConfirmationState::Unverified,
+            applicability: memora_memory::MemoryApplicability::unchecked(id, "active"),
             passages: Vec::new(),
             provenance: memory_provenance(engine, id)?,
             drift: Vec::new(),
         })),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(err) => Err(err.into()),
+    }
+}
+
+#[cfg(test)]
+mod memory_anchor_serde_tests {
+    use super::MemoryAnchor;
+
+    #[test]
+    fn old_memory_anchor_json_gets_safe_metadata_defaults() {
+        let anchor: MemoryAnchor = serde_json::from_value(serde_json::json!({
+            "id": 12,
+            "kind": "decision",
+            "content": "Keep the cache local"
+        }))
+        .unwrap();
+        assert_eq!(anchor.review_state, memora_memory::State::Active);
+        assert_eq!(
+            anchor.confirmation_state,
+            memora_memory::ConfirmationState::Unverified
+        );
+        assert_eq!(anchor.applicability.id, 0);
+        assert_eq!(
+            anchor.applicability.applicability,
+            memora_memory::Applicability::Unchecked
+        );
     }
 }
