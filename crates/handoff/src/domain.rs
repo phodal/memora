@@ -511,34 +511,6 @@ fn unknown_provenance() -> String {
     "unknown".into()
 }
 
-#[cfg(test)]
-mod evidence_freshness_tests {
-    use super::{EvidenceFreshness, EvidenceRef};
-    use serde_json::json;
-
-    #[test]
-    fn evidence_freshness_defaults_and_unknown_values_are_unavailable() {
-        let missing: EvidenceRef = serde_json::from_value(json!({
-            "kind": "memory",
-            "locator": {"id": 7}
-        }))
-        .unwrap();
-        assert_eq!(missing.freshness, EvidenceFreshness::Unavailable);
-
-        let future: EvidenceRef = serde_json::from_value(json!({
-            "kind": "memory",
-            "locator": {"id": 7},
-            "freshness": "future_state"
-        }))
-        .unwrap();
-        assert_eq!(future.freshness, EvidenceFreshness::Unavailable);
-        assert_eq!(
-            EvidenceFreshness::parse("future_state"),
-            EvidenceFreshness::Unavailable
-        );
-    }
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PackRevision {
     pub base_commit: Option<String>,
@@ -931,5 +903,33 @@ pub fn pack_summary(pack: &ContextPack) -> ContextPackSummary {
             "coverage".into(),
         ],
         freshness: pack.freshness,
+    }
+}
+
+#[cfg(test)]
+mod evidence_freshness_tests {
+    use super::{EvidenceFreshness, EvidenceRef};
+    use serde_json::json;
+
+    #[test]
+    fn evidence_freshness_defaults_and_unknown_values_are_unavailable() {
+        let missing: EvidenceRef = serde_json::from_value(json!({
+            "kind": "memory",
+            "locator": {"id": 7}
+        }))
+        .unwrap();
+        assert_eq!(missing.freshness, EvidenceFreshness::Unavailable);
+
+        let future: EvidenceRef = serde_json::from_value(json!({
+            "kind": "memory",
+            "locator": {"id": 7},
+            "freshness": "future_state"
+        }))
+        .unwrap();
+        assert_eq!(future.freshness, EvidenceFreshness::Unavailable);
+        assert_eq!(
+            EvidenceFreshness::parse("future_state"),
+            EvidenceFreshness::Unavailable
+        );
     }
 }
