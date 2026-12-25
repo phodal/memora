@@ -10,6 +10,19 @@ mod rank;
 
 const COMMITS: usize = 32;
 const FILES: usize = 16;
+// Bump when historical source admission changes. Cached summaries contain
+// data selected through this policy, so a path-only key is insufficient.
+const LINEAGE_ADMISSION_POLICY: &str = "lineage-admission-v2";
+
+fn policy_key(paths: &[&String]) -> Result<String> {
+    Ok(blake3::hash(&serde_json::to_vec(&(
+        "numstat-v2",
+        LINEAGE_ADMISSION_POLICY,
+        paths,
+    ))?)
+    .to_hex()
+    .to_string())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChangeSummary {
@@ -133,9 +146,7 @@ impl CodeIndex<'_> {
         let commits = repo.history(head, COMMITS)?;
         let mut paths = visible.iter().collect::<Vec<_>>();
         paths.sort_unstable();
-        let policy = blake3::hash(&serde_json::to_vec(&("numstat-v2", &paths))?)
-            .to_hex()
-            .to_string();
+        let policy = policy_key(&paths)?;
         self.db.execute_batch(
             "CREATE TABLE IF NOT EXISTS code_lineage(
             project TEXT NOT NULL,oid TEXT NOT NULL,policy TEXT NOT NULL,summary TEXT NOT NULL,
@@ -307,6 +318,8 @@ impl CodeIndex<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::Connection;
+    use std::{fs, process::Command};
 
     #[test]
     fn summaries_truncate_in_source_order() -> Result<()> {
@@ -324,6 +337,68 @@ mod tests {
                 .map(|i| format!("signature_changed item_{i}"))
                 .collect::<Vec<_>>()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn admission_policy_change_does_not_reuse_an_old_lineage_summary() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let run = |args: &[&str]| -> Result<()> {
+            ensure!(
+                Command::new("git")
+                    .current_dir(root.path())
+                    .args(args)
+                    .status()?
+                    .success(),
+                "git command failed"
+            );
+            Ok(())
+        };
+        run(&["init", "-q"])?;
+        run(&["config", "user.name", "Test"])?;
+        run(&["config", "user.email", "test@example.invalid"])?;
+        fs::write(root.path().join("lib.rs"), "fn initial() {}\n")?;
+        run(&["add", "lib.rs"])?;
+        run(&["commit", "-qm", "initial"])?;
+        fs::write(root.path().join("lib.rs"), "fn changed() {}\n")?;
+        run(&["commit", "-qam", "actual change"])?;
+
+        let project = root.path().canonicalize()?;
+        let project = project.to_str().unwrap();
+        let db = Connection::open_in_memory()?;
+        let index = CodeIndex::new(&db, project);
+        let repo = GitRepo::open(project)?;
+        let head = repo.resolve("HEAD")?;
+        let visible = navigation::visible(project)?;
+        let first = index.visible_lineage(&repo, &head, &visible)?;
+        let mut paths = visible.iter().collect::<Vec<_>>();
+        paths.sort_unstable();
+        let old_policy = blake3::hash(&serde_json::to_vec(&("numstat-v2", &paths))?)
+            .to_hex()
+            .to_string();
+        let cached = Lineage {
+            commit: head.clone(),
+            parent: None,
+            timestamp: 0,
+            subject: "stale cached subject".into(),
+            rationale: String::new(),
+            files: vec![],
+            partial: false,
+            similarity: None,
+        };
+        ensure!(!first.is_empty(), "fixture should produce lineage");
+        db.execute(
+            "UPDATE code_lineage SET policy=? WHERE project=? AND oid=?",
+            params![old_policy, project, head],
+        )?;
+        db.execute(
+            "UPDATE code_lineage SET summary=? WHERE project=? AND oid=?",
+            params![serde_json::to_string(&cached)?, project, head],
+        )?;
+
+        let refreshed = index.visible_lineage(&repo, &head, &visible)?;
+        let current = refreshed.iter().find(|entry| entry.commit == head).unwrap();
+        assert_ne!(current.subject, "stale cached subject");
         Ok(())
     }
 }
