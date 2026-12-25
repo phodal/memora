@@ -92,6 +92,17 @@ fn one_sensitive_line_is_redacted_without_hiding_its_function() -> Result<()> {
     let page = session.read(&index(), &entry.handle, 0, 4096)?;
     assert!(page.text.contains("[redacted]"));
     assert!(!page.text.contains("fixture-sentinel"));
+
+    let context = index().context("connect_remote")?;
+    let excerpt = context
+        .targets
+        .iter()
+        .find(|excerpt| excerpt.path == "lib.rs")
+        .expect("context should retain the surrounding implementation");
+    assert!(excerpt.snippet.contains("fn connect_remote()"));
+    assert!(excerpt.snippet.contains("socket.connect()"));
+    assert!(excerpt.snippet.contains("[redacted]"));
+    assert!(!excerpt.snippet.contains("fixture-sentinel"));
     Ok(())
 }
 

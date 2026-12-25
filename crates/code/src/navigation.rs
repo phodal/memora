@@ -200,11 +200,14 @@ pub(crate) fn safe_mapping(path: &str, src: &str) -> bool {
 
 pub(crate) fn admissible(path: &str, src: &str) -> bool {
     !memora_storage::sensitive(path)
-        // Python has an additional syntax-aware credential gate. Other code
-        // may retain safe surrounding lines and redact only detected secrets
-        // when the selected source is rendered.
-        && (!path.ends_with(".py") || credentials::safe_python(src))
-        && (!supplement::text_path(Path::new(path)) || supplement::safe_text(src))
+        && if supplement::text_path(Path::new(path)) {
+            !memora_storage::sensitive(src) && supplement::safe_text(src)
+        } else {
+            // Python has an additional syntax-aware credential gate. Other
+            // source files may retain surrounding lines and redact detected
+            // secrets when selected source is rendered.
+            !path.ends_with(".py") || credentials::safe_python(src)
+        }
 }
 
 pub(crate) use supplement::test_file;
@@ -647,7 +650,7 @@ impl CodeIndex<'_> {
 
 #[cfg(test)]
 mod admission_tests {
-    use super::admissible;
+    use super::{admissible, redact_source};
 
     #[test]
     fn mapping_gate_does_not_reject_unrelated_bindings_or_schema_types() {
@@ -739,7 +742,11 @@ flag: bool = True"#,
         ] {
             assert!(!admissible("settings.py", src), "{src}");
         }
-        assert!(!admissible("notes.md", "connect(password=value)"));
+        assert!(admissible("notes.md", "connect(password=value)"));
+        assert_eq!(
+            redact_source("fn f() {\npassword=value\n}"),
+            "fn f() {\n[redacted]\n}"
+        );
         assert!(!admissible("password=value.py", "pass"));
     }
 }

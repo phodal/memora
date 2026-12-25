@@ -151,7 +151,10 @@ def main():
         return original_inspect(text, project, case, budget)
 
     replay.inspect_response = capture
-    task_details, _ = replay.evaluate(root, args.binary.resolve())
+    task_details, task_summary = replay.evaluate(root, args.binary.resolve())
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    replay.write_tsv(args.output_dir / "production-lexical-details.tsv", task_details)
+    replay.write_tsv(args.output_dir / "production-lexical-summary.tsv", task_summary)
     task_metrics = {
         (row["dataset"], row["key"], row["budget"]): row
         for row in task_details
