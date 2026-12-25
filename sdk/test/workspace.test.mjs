@@ -72,7 +72,12 @@ test("joint assembly, metering, version checks, read boundaries and invalidation
     code: "STALE_VERSION",
   })
   const hits = (await ctx.search(query)).hits
-  assert.ok(hits.every((h) => ["note/1", "fee.ts"].includes(h.ref.recordId)))
+  assert.ok(hits.every((h) => ["note/1", "fee.ts", "private.ts"].includes(h.ref.recordId)))
+  const privateHit = hits.find((h) => h.ref.recordId === "private.ts")
+  assert.ok(privateHit)
+  assert.ok(!privateHit.excerpt.includes("password=hidden"))
+  const privateText = (await ctx.read(privateHit)).text
+  assert.ok(!privateText.includes("password=hidden"))
   assert.ok(
     (await ctx.search({ query, sources: ["local"] })).hits.every((e) => e.sourceAlias === "local"),
   )
@@ -399,7 +404,10 @@ test("persistent index rechecks visibility and dirty files, never restores handl
   assert.match((await next.read(updated)).text, /18/)
   write(".gitignore", "fee.ts\n")
   assert.equal((await next.prepare()).coverage.removed, 1)
-  assert.equal((await next.search(query)).hits.length, 0)
+  const remainingHits = (await next.search(query)).hits
+  assert.ok(remainingHits.every((hit) => hit.ref.recordId === "private.ts"))
+  assert.ok(remainingHits.length > 0)
+  assert.ok(remainingHits.every((hit) => !hit.excerpt.includes("password=hidden")))
   await assert.rejects(next.read(updated))
   write(".gitignore", "")
   assert.equal((await next.prepare()).coverage.updated, 1)
