@@ -182,12 +182,26 @@ fn section(src: &str, start: usize, end: usize) -> String {
 struct ExpressionState {
     closers: Vec<u8>,
     quote: Option<(u8, bool, bool)>,
+    raw_hashes: Option<usize>,
 }
 
 fn scan_expression(text: &str, mut state: ExpressionState) -> ExpressionState {
     let bytes = text.as_bytes();
     let mut at = 0;
     while at < bytes.len() {
+        if let Some(hashes) = state.raw_hashes {
+            if bytes[at] == b'"'
+                && bytes
+                    .get(at + 1..at + 1 + hashes)
+                    .is_some_and(|part| part.iter().all(|byte| *byte == b'#'))
+            {
+                state.raw_hashes = None;
+                at += 1 + hashes;
+            } else {
+                at += 1;
+            }
+            continue;
+        }
         if let Some((quote, triple, escaped)) = state.quote {
             if escaped {
                 state.quote = Some((quote, triple, false));
@@ -205,6 +219,18 @@ fn scan_expression(text: &str, mut state: ExpressionState) -> ExpressionState {
                 at += 1;
             }
             continue;
+        }
+
+        if bytes[at] == b'r' {
+            let mut cursor = at + 1;
+            while bytes.get(cursor) == Some(&b'#') {
+                cursor += 1;
+            }
+            if bytes.get(cursor) == Some(&b'"') {
+                state.raw_hashes = Some(cursor - at - 1);
+                at = cursor + 1;
+                continue;
+            }
         }
 
         match bytes[at] {
@@ -257,7 +283,11 @@ fn assignment_value(line: &str) -> Option<&str> {
                 Some(b'=') => return Some(&line[at + 1..]),
                 Some(b':') => {
                     let after_colon = &line[at + 1..];
-                    if let Some(equal) = after_colon.find('=') {
+                    let field = after_colon
+                        .split([',', ')', '}', ';'])
+                        .next()
+                        .unwrap_or(after_colon);
+                    if let Some(equal) = field.find('=') {
                         return Some(&after_colon[equal + 1..]);
                     }
                     let value = after_colon.trim_start();
@@ -314,7 +344,11 @@ pub(crate) fn redact_source(src: &str) -> String {
 
         let next = if let Some(state) = continuation.take() {
             let state = scan_expression(line, state);
-            (state.quote.is_some() || !state.closers.is_empty()).then_some(state)
+            if let Some(value) = assignment_value(line) {
+                awaiting_value = value.trim().is_empty();
+            }
+            (state.quote.is_some() || state.raw_hashes.is_some() || !state.closers.is_empty())
+                .then_some(state)
         } else if awaiting_value {
             awaiting_value = false;
             let value = line.trim();
@@ -323,7 +357,8 @@ pub(crate) fn redact_source(src: &str) -> String {
                 None
             } else {
                 let state = scan_expression(value, ExpressionState::default());
-                (state.quote.is_some() || !state.closers.is_empty()).then_some(state)
+                (state.quote.is_some() || state.raw_hashes.is_some() || !state.closers.is_empty())
+                    .then_some(state)
             }
         } else if let Some(value) = assignment_value(line) {
             let value = value.trim();
@@ -332,7 +367,8 @@ pub(crate) fn redact_source(src: &str) -> String {
                 None
             } else {
                 let state = scan_expression(value, ExpressionState::default());
-                (state.quote.is_some() || !state.closers.is_empty()).then_some(state)
+                (state.quote.is_some() || state.raw_hashes.is_some() || !state.closers.is_empty())
+                    .then_some(state)
             }
         } else if lower.trim_end().ends_with("authorization: bearer") {
             awaiting_value = true;
@@ -915,6 +951,10 @@ flag: bool = True"#,
             redact_source("fn connect_remote(password: String) {}"),
             "fn connect_remote(password: String) {}"
         );
+        assert_eq!(
+            redact_source("fn connect_remote(password: String, retries = 2) {}"),
+            "fn connect_remote(password: String, retries = 2) {}"
+        );
         let source = concat!(
             "fn connect() {\n",
             "    let password = (\n",
@@ -942,6 +982,26 @@ flag: bool = True"#,
                 "[redacted]\n",
                 "[redacted]\n",
                 "fn after() {}",
+            )
+        );
+
+        let nested = concat!(
+            "password = (\n",
+            "    api_key = r#\"\n",
+            "        nested-secret\n",
+            "    \"#\n",
+            ")\n",
+            "safe_call()\n",
+        );
+        assert_eq!(
+            redact_source(nested),
+            concat!(
+                "[redacted]\n",
+                "[redacted]\n",
+                "[redacted]\n",
+                "[redacted]\n",
+                "[redacted]\n",
+                "safe_call()",
             )
         );
     }
