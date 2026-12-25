@@ -54,35 +54,6 @@ pub fn record(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Kind, MemoryStore, Proposal};
-
-    #[test]
-    fn repeated_serves_are_deduplicated_inside_the_window() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let mut store = MemoryStore::open(":memory:", dir.path())?;
-        let id = store.propose(
-            "test",
-            Proposal {
-                kind: Kind::Semantic,
-                content: "repeatable receipt".into(),
-                topic: None,
-                valid_until: None,
-                replaces: None,
-            },
-            1,
-        )?;
-        store.record_vitality(id, "hook.pre-edit", Some("abc"), "same task", 100)?;
-        store.record_vitality(id, "hook.pre-edit", Some("abc"), "same task", 130)?;
-        assert_eq!(store.vitality(id)?.len(), 1);
-        store.record_vitality(id, "hook.pre-edit", Some("abc"), "same task", 161)?;
-        assert_eq!(store.vitality(id)?.len(), 2);
-        Ok(())
-    }
-}
-
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct VitalityStats {
     pub serve_count: i64,
@@ -144,4 +115,33 @@ pub fn contains_raw_task(db: &Connection, task: &str) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Kind, MemoryStore, Proposal};
+
+    #[test]
+    fn repeated_serves_are_deduplicated_inside_the_window() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = MemoryStore::open(":memory:", dir.path())?;
+        let id = store.propose(
+            "test",
+            Proposal {
+                kind: Kind::Semantic,
+                content: "repeatable receipt".into(),
+                topic: None,
+                valid_until: None,
+                replaces: None,
+            },
+            1,
+        )?;
+        store.record_vitality(id, "hook.pre-edit", Some("abc"), "same task", 100)?;
+        store.record_vitality(id, "hook.pre-edit", Some("abc"), "same task", 130)?;
+        assert_eq!(store.vitality(id)?.len(), 1);
+        store.record_vitality(id, "hook.pre-edit", Some("abc"), "same task", 161)?;
+        assert_eq!(store.vitality(id)?.len(), 2);
+        Ok(())
+    }
 }
