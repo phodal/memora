@@ -1,9 +1,11 @@
-//! Human-only navigation across projects already present in this database.
+//! Human-only navigation and explicit session discovery.
+mod sessions;
 use anyhow::{Context, Result, ensure};
 use memora_memory::{query, store::LIBRARY_GLOBAL};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub(crate) use sessions::SessionBatch;
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
@@ -113,13 +115,13 @@ impl Library {
                 "s.status='pending' AND (b.rank IS NOT NULL OR s.id IN (SELECT id FROM source_document) OR (b.id IS NULL AND s.id IN (SELECT summary FROM memory_support)))"
             }
             Filter::Active => "s.status='active'",
-            Filter::Records => "1",
+            Filter::Records => "s.state!='source' OR s.sources>0",
         };
         let group_pairs = term.is_none() && matches!(filter, Filter::Highlights | Filter::Pending);
         let mut stmt=self.db.prepare(&format!("{LIBRARY_GLOBAL}
             SELECT w.id,s.id,b.title,CASE WHEN ?5 AND s.status='pending' AND b.peer IS NOT NULL THEN b.reason ELSE substr(s.content,1,280) END,s.status,b.peer,s.sources
             FROM scoped s JOIN workspace w ON w.path=s.project LEFT JOIN brief_item b ON b.id=s.id
-            WHERE {condition} AND (NOT ?5 OR b.peer IS NULL OR s.id<b.peer OR NOT EXISTS(SELECT 1 FROM memory other WHERE other.id=b.peer AND other.state='pending')) AND (?1 IS NULL OR s.id IN (SELECT rowid FROM terms WHERE terms MATCH ?1 UNION SELECT rowid FROM source_terms WHERE source_terms MATCH ?1)
+            WHERE ({condition}) AND (NOT ?5 OR b.peer IS NULL OR s.id<b.peer OR NOT EXISTS(SELECT 1 FROM memory other WHERE other.id=b.peer AND other.state='pending')) AND (?1 IS NULL OR s.id IN (SELECT rowid FROM terms WHERE terms MATCH ?1 UNION SELECT rowid FROM source_terms WHERE source_terms MATCH ?1)
             OR instr(lower(b.title),lower(?3))>0)
             ORDER BY s.observed_at DESC, w.id,b.rank IS NULL,b.rank,s.id DESC LIMIT 31 OFFSET ?4"))?;
         let mut items=stmt.query_map(params![term,now,search.trim(),offset,group_pairs],|r|Ok(json!({

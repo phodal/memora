@@ -361,7 +361,7 @@ header .tools #home {
   flex-wrap: wrap;
 }
 .startActions { margin: 26px auto; }
-.startActions button, #recentList button, .modelReady button {
+.startActions button, .modelReady button {
   padding: 11px 16px;
   gap: 8px;
   border-radius: 14px;
@@ -373,23 +373,5 @@ header .tools #home {
 .startCard details { font-size: 13px; margin-top: 8px; }
 .startCard summary { cursor: pointer; color: var(--strong); }
 #startProgress:not(:empty) { margin: 12px auto; color: var(--strong); }
-#recentList:not(:empty) { margin-bottom: 18px; }
-#recentList button {
-  width: 100%;
-  text-align: left;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-#recentList button:hover { background: var(--hover); }
-#recentList button span:nth-child(2) { flex: 1; min-width: 0; }
-#recentList b, #recentList small {
-  display: block;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-#recentList b { color: var(--ink); font-size: 15px; }
 .startCard details summary { justify-content: center; }
 .startCard p { text-wrap: pretty; }

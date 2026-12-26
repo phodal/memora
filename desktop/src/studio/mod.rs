@@ -101,8 +101,7 @@ pub struct Studio {
     page_offset: u32,
     feed: Vec<Value>,
     feed_more: bool,
-    recent: Vec<Value>,
-    recent_note: String,
+    discovery: library::Discovery,
     shelf: &'static str,
     brief: Value,
     events: Vec<Value>,
@@ -294,8 +293,7 @@ impl Studio {
             page_offset: 0,
             feed: Vec::new(),
             feed_more: false,
-            recent: Vec::new(),
-            recent_note: String::new(),
+            discovery: Default::default(),
             shelf: "today",
             brief: Value::Null,
             events: Vec::new(),
@@ -432,6 +430,7 @@ impl Studio {
             return;
         }
         self.reset_project_views(cx);
+        self.discovery.close();
         self.project = 0;
         self.code_seq += 1;
         self.code_status.clear();

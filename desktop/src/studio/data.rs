@@ -1031,30 +1031,6 @@ impl Studio {
         );
     }
 
-    pub(crate) fn load_recent(&mut self, cx: &mut Context<Self>) {
-        self.recent_note = "正在查找最近使用的项目…".into();
-        cx.notify();
-        self.call(
-            json!({"op": "recent_projects"}),
-            cx,
-            |this, result, cx| match result {
-                Ok(data) => {
-                    this.recent = data["folders"].as_array().cloned().unwrap_or_default();
-                    this.recent_note = if this.recent.is_empty() {
-                        "没有找到可打开的最近项目。可以直接选择项目文件夹。".into()
-                    } else {
-                        String::new()
-                    };
-                    cx.notify();
-                }
-                Err(error) => {
-                    this.recent_note = error;
-                    cx.notify();
-                }
-            },
-        );
-    }
-
     pub(crate) fn propose(&mut self, value: Value, window: &mut Window, cx: &mut Context<Self>) {
         let citations = value["citations"].as_array().cloned().unwrap_or_default();
         let answer = value["answer"].as_str().unwrap_or("").to_string();

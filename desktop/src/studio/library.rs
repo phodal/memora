@@ -1,7 +1,9 @@
 //! The all-projects library. Copy follows `web/library.js`.
+mod discovery;
 use super::Studio;
 use super::format;
 use super::theme::{self, Btn, Palette};
+pub(super) use discovery::Discovery;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -20,7 +22,7 @@ const VIEWS: &[(&str, &str)] = &[
 impl Studio {
     pub(crate) fn library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette();
-        let welcome = self.projects.is_empty();
+        let welcome = self.projects.is_empty() || self.discovery.open;
         let term = self.folder_filter.read(cx).value().to_lowercase();
         let mut sidebar = theme::v(10.).w_full().flex_1().min_h(px(0.));
         if !welcome {
@@ -36,7 +38,11 @@ impl Studio {
                                 .child(self.projects.len().to_string()),
                         ),
                 )
-                .child(theme::search_box(&self.folder_filter, "search", p));
+                .child(theme::search_box(&self.folder_filter, "search", p))
+                .child(
+                    theme::icon_button("discover-sessions", "clock", "发现会话", Btn::Secondary, p)
+                        .on_click(cx.listener(|this, _, _, cx| this.discover_sessions(cx))),
+                );
             let mut folders = theme::v(4.);
             for project in self.projects.clone() {
                 let path = project["path"].as_str().unwrap_or("").to_string();
@@ -139,89 +145,61 @@ impl Studio {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
-        let mut recent = theme::v(6.).w_full();
-        if !self.recent_note.is_empty() && self.recent.is_empty() {
-            recent = recent.child(
-                theme::muted(self.recent_note.clone(), p)
-                    .w_full()
-                    .text_center(),
-            );
-        }
-        for (index, folder) in self.recent.clone().into_iter().enumerate() {
-            let path = folder["path"].as_str().unwrap_or("").to_string();
-            let name = folder["name"].as_str().unwrap_or("").to_string();
-            let agent = folder["agent"].as_str().unwrap_or("local").to_string();
-            let open = path.clone();
-            recent = recent.child(
-                div()
-                    .id(format!("recent-{index}"))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(theme::Radius::ROW))
-                    .bg(p.glass())
-                    .border_1()
-                    .border_color(p.edge())
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(p.hover()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_path(open.clone(), cx)))
-                    .child(theme::agent_mark(&agent, 28.))
-                    .child(
-                        theme::v(2.)
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(theme::heading(name, 14., p))
-                            .child(theme::muted(path, p)),
-                    )
-                    .child(theme::muted(format::agent(&agent), p))
-                    .child(theme::icon("right", p.soft_hex(), 14.)),
-            );
+        if self.discovery.open {
+            return self.session_picker(p, cx);
         }
         theme::pane(false, p)
-            .flex_1()
+            .size_full()
             .items_center()
             .justify_center()
             .p(px(36.))
-            .child(img(self.logo.clone()).size(px(72.)))
+            .child(
+                theme::h(14.)
+                    .child(theme::agent_mark("cursor", 24.))
+                    .child(theme::agent_mark("codex", 32.))
+                    .child(img(self.logo.clone()).size(px(72.)))
+                    .child(theme::agent_mark("claude", 32.))
+                    .child(theme::agent_mark("qoder", 24.)),
+            )
             .child(
                 div()
                     .mt(px(16.))
-                    .child(theme::heading("从一个项目开始", 28., p)),
+                    .child(theme::heading("从编程会话开始", 28., p)),
             )
             .child(div().mt(px(8.)).child(theme::muted(
-                "把编程会话里的决定，整理成可复用的项目记忆。",
+                "找回散落在 Codex、Claude Code 等工具里的对话，按项目整理。",
                 p,
             )))
             .child(
-                theme::h(10.)
-                    .mt(px(18.))
-                    .child(
-                        theme::icon_button("welcome-open", "folder", "打开文件夹", Btn::Primary, p)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.pick_folder(window, cx)),
-                            ),
-                    )
+                theme::h(12.)
+                    .mt(px(20.))
                     .child(
                         theme::icon_button(
                             "welcome-recent",
-                            "clock",
-                            "查找最近项目",
+                            "search",
+                            "发现本机会话",
+                            Btn::Primary,
+                            p,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.discover_sessions(cx))),
+                    )
+                    .child(
+                        theme::icon_button(
+                            "welcome-open",
+                            "folder",
+                            "打开文件夹",
                             Btn::Secondary,
                             p,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.load_recent(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.pick_folder(window, cx))),
                     ),
             )
-            .child(div().mt(px(16.)).w_full().max_w(px(520.)).child(recent))
             .child(
                 theme::h(6.)
                     .mt(px(16.))
                     .child(theme::icon("lock", p.soft_hex(), 14.))
                     .child(theme::muted(
-                        "查找仅读取本机会话首行。打开 Git 项目会索引已跟踪源码，会话需另行导入。",
+                        "发现时只保存本机索引，选中目录后才导入对话正文。",
                         p,
                     )),
             )

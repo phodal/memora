@@ -14,7 +14,7 @@ use walkdir::WalkDir;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-enum Format {
+pub(crate) enum Format {
     Session,
     Rules,
     Notebook,
@@ -152,7 +152,7 @@ fn extract_opencode(path: &Path, position: &str) -> Result<Option<String>> {
         .flatten())
 }
 impl Inventory {
-    fn add(&mut self, agent: &str, path: PathBuf, format: Format) {
+    pub(crate) fn add(&mut self, agent: &str, path: PathBuf, format: Format) {
         if path.is_file() && !path.is_symlink() {
             self.sources.push(Source {
                 agent: agent.into(),
@@ -218,6 +218,31 @@ impl Inventory {
         }
     }
 }
+pub(crate) fn opencode_paths(home: &Path) -> Vec<PathBuf> {
+    let opencode = home.join(".local/share/opencode/opencode.db");
+    let mut paths = vec![opencode.clone()];
+    if std::env::home_dir().as_deref() == Some(home) {
+        #[cfg(not(windows))]
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+        {
+            let path = xdg.join("opencode").join("opencode.db");
+            if path != opencode {
+                paths.push(path);
+            }
+        }
+        #[cfg(windows)]
+        if let Some(local) = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+        {
+            paths.push(PathBuf::from(local).join("opencode").join("opencode.db"));
+        }
+    }
+    paths
+}
+
 pub fn discover(project: &str, home: &Path, archives: bool) -> Inventory {
     let slug = memora_storage::project_slug(project);
     let mut out = Inventory::default();
@@ -260,30 +285,8 @@ pub fn discover(project: &str, home: &Path, archives: bool) -> Inventory {
         home.join(".codex/memories/MEMORY.md"),
         Format::CodexIndex,
     );
-    let opencode = home.join(".local/share/opencode/opencode.db");
-    out.add("opencode", opencode.clone(), Format::OpenCode);
-    if std::env::home_dir().as_deref() == Some(home) {
-        #[cfg(not(windows))]
-        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-        {
-            let path = xdg.join("opencode").join("opencode.db");
-            if path != opencode {
-                out.add("opencode", path, Format::OpenCode);
-            }
-        }
-        #[cfg(windows)]
-        if let Some(local) = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-        {
-            out.add(
-                "opencode",
-                local.join("opencode").join("opencode.db"),
-                Format::OpenCode,
-            );
-        }
+    for path in opencode_paths(home) {
+        out.add("opencode", path, Format::OpenCode);
     }
     for agent in ["claude", "qoder"] {
         out.tree(
@@ -314,8 +317,32 @@ pub fn discover(project: &str, home: &Path, archives: bool) -> Inventory {
     }
     out
 }
+enum ScanScope<'a> {
+    Project { home: &'a Path, archives: bool },
+    Sessions(&'a crate::catalog::Folder),
+}
+
 impl SourceStore<'_> {
     pub fn scan(&mut self, home: &Path, archives: bool, now: i64) -> Result<Scan> {
+        self.sync_inventory(
+            discover(self.project, home, archives),
+            ScanScope::Project { home, archives },
+            now,
+        )
+    }
+
+    // A partial inventory must never withdraw project rules, notebooks or archives.
+    pub fn sync_sessions(&mut self, folder: &crate::catalog::Folder, now: i64) -> Result<Scan> {
+        anyhow::ensure!(self.project == folder.path, "session directory changed");
+        self.sync_inventory(folder.inventory()?, ScanScope::Sessions(folder), now)
+    }
+
+    fn sync_inventory(
+        &mut self,
+        inventory: Inventory,
+        scope: ScanScope<'_>,
+        now: i64,
+    ) -> Result<Scan> {
         let previous = self
             .db
             .prepare("SELECT path,agent,generation FROM source_binding WHERE project=?")?
@@ -326,7 +353,7 @@ impl SourceStore<'_> {
                 ))
             })?
             .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
-        let inventory = discover(self.project, home, archives);
+
         let mut report = Scan {
             discovered: inventory.sources.len(),
             errors: inventory.errors,
@@ -354,13 +381,25 @@ impl SourceStore<'_> {
             if live.contains(path) {
                 continue;
             }
-            if path.try_exists()?
-                && (!report.errors.is_empty()
-                    || (!archives
-                        && (path.extension().is_some_and(|s| s == "zst")
-                            || path.starts_with(home.join(".codex/archived_sessions")))))
-            {
-                continue;
+            match scope {
+                // Never withdraw on a failed discovery or because archives were excluded.
+                ScanScope::Project { home, archives }
+                    if path.try_exists()?
+                        && (!report.errors.is_empty()
+                            || (!archives
+                                && (path.extension().is_some_and(|s| s == "zst")
+                                    || path
+                                        .starts_with(home.join(".codex/archived_sessions"))))) =>
+                {
+                    continue;
+                }
+                ScanScope::Sessions(folder)
+                    if !crate::catalog::managed(&agent, path)
+                        || (!folder.reassigned.contains(path) && path.try_exists()?) =>
+                {
+                    continue;
+                }
+                _ => {}
             }
             let tx = self.db.transaction()?;
             if tx.execute("UPDATE source_binding SET generation=generation+1 WHERE project=?1 AND agent=?2 AND path=?3 AND generation=?4
@@ -386,47 +425,41 @@ impl SourceStore<'_> {
                 cwd:r.get(2)?
             })
         ).optional()?;
-        let mut bytes = vec![];
         let mut records = vec![];
-        let hash = if src.format == Format::OpenCode {
-            records = opencode(&src.path, self.project)?;
-            let mut h = blake3::Hasher::new();
-            for r in &records {
-                h.update(&serde_json::to_vec(&(
-                    &r.position,
-                    &r.text,
-                    &r.role,
-                    &r.time,
-                ))?);
-            }
-            h.finalize()
-        } else {
-            reader(&src.path)?.read_to_end(&mut bytes)?;
-            if src.format == Format::Session && !bytes.is_empty() && !bytes.ends_with(b"\n") {
-                report.unfinished += 1;
-                bytes.truncate(bytes.iter().rposition(|&x| x == b'\n').map_or(0, |i| i + 1));
-            }
-            blake3::hash(&bytes)
-        }
-        .to_hex()
-        .to_string();
-        if prior.as_ref().is_some_and(|p| p.hash == hash) {
-            report.unchanged += 1;
-            return Ok(());
-        }
-        let resume = prior.filter(|p| {
-            src.format == Format::Session
-                && p.offset > 0
-                && p.offset < bytes.len()
-                && blake3::hash(&bytes[..p.offset]).to_hex().as_str() == p.hash
-        });
-        let mut cwd = resume.as_ref().and_then(|p| p.cwd.clone());
-        let mut offset = resume.as_ref().map_or(0, |p| p.offset);
-        match src.format {
+        let mut cwd = None;
+        let mut offset = 0;
+        let mut appended = false;
+        let hash = match src.format {
             Format::Session => {
-                for line in bytes[offset..].split_inclusive(|&b| b == b'\n') {
+                // Rollouts can be hundreds of MiB. Verify the old prefix even
+                // when length and mtime match, without buffering the transcript.
+                let mut input = reader(&src.path)?;
+                let mut h = blake3::Hasher::new();
+                if let Some(old) = prior.as_ref().filter(|p| p.offset > 0) {
+                    h.update_reader((&mut input).take(old.offset as u64))?;
+                    if h.count() == old.offset as u64 && h.finalize().to_hex().as_str() == old.hash
+                    {
+                        appended = true;
+                        offset = old.offset;
+                        cwd = old.cwd.clone();
+                    } else {
+                        input = reader(&src.path)?;
+                        h.reset();
+                    }
+                }
+                let mut line = Vec::new();
+                loop {
+                    line.clear();
+                    if input.read_until(b'\n', &mut line)? == 0 {
+                        break;
+                    }
+                    if !line.ends_with(b"\n") {
+                        report.unfinished += 1;
+                        break;
+                    }
+                    h.update(&line);
                     if !line.iter().all(u8::is_ascii_whitespace) {
-                        let row: Value = serde_json::from_slice(line)
+                        let row: Value = serde_json::from_slice(&line)
                             .with_context(|| format!("bad JSON at byte {offset}"))?;
                         if let Some(r) = message(&src.agent, &row, &mut cwd, self.project, offset) {
                             records.push(r)
@@ -434,15 +467,45 @@ impl SourceStore<'_> {
                     }
                     offset += line.len();
                 }
+                h.finalize()
             }
-            Format::OpenCode => {}
-            _ => records = markdown(std::str::from_utf8(&bytes)?, src.format, self.project),
+            Format::OpenCode => {
+                records = opencode(&src.path, self.project)?;
+                let mut h = blake3::Hasher::new();
+                for r in &records {
+                    h.update(&serde_json::to_vec(&(
+                        &r.position,
+                        &r.text,
+                        &r.role,
+                        &r.time,
+                    ))?);
+                }
+                h.finalize()
+            }
+            _ => {
+                let mut bytes = vec![];
+                reader(&src.path)?.read_to_end(&mut bytes)?;
+                let hash = blake3::hash(&bytes);
+                if !prior
+                    .as_ref()
+                    .is_some_and(|p| p.hash == hash.to_hex().as_str())
+                {
+                    records = markdown(std::str::from_utf8(&bytes)?, src.format, self.project);
+                }
+                hash
+            }
+        }
+        .to_hex()
+        .to_string();
+        if prior.as_ref().is_some_and(|p| p.hash == hash) {
+            report.unchanged += 1;
+            return Ok(());
         }
         let tx = self.db.transaction()?;
         let changed=tx.execute("INSERT INTO source_binding(project,agent,path,generation) VALUES(?,?,?,1)
             ON CONFLICT(project,agent,path) DO UPDATE SET generation=generation+1 WHERE generation=?",params![self.project,src.agent,file,generation])?;
         anyhow::ensure!(changed == 1, "source changed in another scan, retry");
-        if resume.is_none() {
+        if !appended {
             withdraw(&tx, self.project, &src.agent, file)?;
         }
         let total = records.len();
@@ -457,7 +520,7 @@ impl SourceStore<'_> {
             params![self.project, src.agent, file, hash, offset as i64, cwd],
         )?;
         tx.commit()?;
-        if resume.is_some() {
+        if appended {
             report.appended += 1
         } else {
             report.snapshots += 1
@@ -468,7 +531,7 @@ impl SourceStore<'_> {
     }
 }
 
-fn withdraw(db: &Connection, project: &str, agent: &str, path: &str) -> Result<()> {
+pub(crate) fn withdraw(db: &Connection, project: &str, agent: &str, path: &str) -> Result<()> {
     db.execute(
         "UPDATE source_record SET live=0 WHERE agent=? AND path=? AND live AND project=?",
         params![agent, path, project],
