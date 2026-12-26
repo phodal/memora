@@ -59,7 +59,12 @@ impl Studio {
                 let minutes = project["sync_minutes"].as_i64().unwrap_or(0);
                 let label = format::project_label(&self.projects, id);
                 let meta = if available {
-                    format!("{} 条记录", format::comma(records))
+                    let active = project["active"].as_i64().unwrap_or_default();
+                    format!(
+                        "{} 条原始资料 · {} 条已采纳",
+                        format::comma(records),
+                        format::comma(active)
+                    )
                 } else {
                     "目录离线".into()
                 };

@@ -25,6 +25,7 @@ struct Project {
     name: String,
     path: String,
     records: i64,
+    active: i64,
     sync_minutes: Option<i64>,
     available: bool,
 }
@@ -67,7 +68,7 @@ impl Library {
             .query_row("SELECT path FROM workspace WHERE id=?", [id], |r| r.get(0))
             .context("项目不存在，请从全部项目重新打开")
     }
-    pub fn projects(&self) -> Result<Value> {
+    pub fn projects(&self, now: i64) -> Result<Value> {
         // Existing CLI databases predate folder navigation. Include later CLI imports as well.
         // INSERT OR IGNORE still takes the writer lock, even on an empty result.
         if self.db.query_row(
@@ -81,13 +82,19 @@ impl Library {
                 [],
             )?;
         }
-        let mut stmt=self.db.prepare("SELECT id,path,(SELECT count(*) FROM library_memory m WHERE m.project=w.path AND EXISTS(SELECT 1 FROM library_evidence e WHERE e.memory_id=m.id AND e.live AND e.path!='proposal')),s.minutes FROM workspace w LEFT JOIN project_sync s ON s.workspace_id=w.id
+        let mut stmt=self.db.prepare("SELECT id,path,
+            (SELECT count(*) FROM library_memory m WHERE m.project=w.path AND EXISTS(
+                SELECT 1 FROM library_evidence e WHERE e.memory_id=m.id AND e.live AND e.path!='proposal')),
+            s.minutes,
+            (SELECT count(*) FROM supported_memory_v2 m WHERE m.project=w.path AND m.state='active'
+             AND m.sources>0 AND NOT m.missing_support AND (m.valid_until IS NULL OR m.valid_until>?1))
+            FROM workspace w LEFT JOIN project_sync s ON s.workspace_id=w.id
             WHERE w.opened>0 OR s.workspace_id IS NOT NULL
             OR EXISTS(SELECT 1 FROM library_memory m WHERE m.project=w.path)
             OR EXISTS(SELECT 1 FROM source_cursor c WHERE c.project=w.path)
             ORDER BY opened DESC,path")?;
         let projects = stmt
-            .query_map([], |r| {
+            .query_map([now], |r| {
                 let path: String = r.get(1)?;
                 let dir = Path::new(&path);
                 let name = dir
@@ -102,6 +109,7 @@ impl Library {
                     path,
                     records: r.get(2)?,
                     sync_minutes: r.get(3)?,
+                    active: r.get(4)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

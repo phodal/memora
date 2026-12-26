@@ -222,6 +222,7 @@ impl Studio {
         let home = d.catalog["home"].as_str().unwrap_or("");
         let display_path = |path: &str| {
             path.strip_prefix(home)
+                .filter(|_| !home.is_empty())
                 .filter(|p| p.starts_with('/') || p.starts_with('\\'))
                 .map(|s| format!("~{s}"))
                 .unwrap_or_else(|| path.into())

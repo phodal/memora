@@ -275,7 +275,7 @@ async function showCatalog(notice = '', previous = [], expanded = new Set(), ter
 
 async function reviewSession(picker,path) {
   const panel=document.createElement('section');
-  panel.className='sessionPicker';
+  panel.className='sessionPicker sessionReview';
   panel.innerHTML=`<div class="pickerHeading line"><h1>从原话提炼项目记忆</h1><button>返回导入结果</button></div>
     <p>仅此目录 · ${esc(path)}</p><div class="catalogList scroll"></div><div role="status"></div>`;
   picker.replaceWith(panel);
@@ -288,16 +288,18 @@ async function reviewSession(picker,path) {
       list.innerHTML=items.map((r,i)=>`<details class="patternCard"><summary>${esc(r.agent)} · ${esc(r.quote.slice(0,80))}</summary>
         <p>${esc(r.quote)}${r.truncated?'…':''}</p>
         <select aria-label="记忆类型"><option value="decision">技术决策</option><option value="constraint">项目约束</option><option value="preference">用户偏好</option><option value="procedural">操作方法</option></select>
-        <textarea aria-label="项目记忆" placeholder="写下下次要记得的事">${esc(drafts.get(r.occurrence)||'')}</textarea>
+        <textarea aria-label="项目记忆" placeholder="写下下次要记得的事">${esc(drafts.get(r.occurrence)?.text||'')}</textarea>
         <button class="primary" data-save="${i}">采纳为项目记忆</button></details>`).join('') || '没有可用的用户原话。';
       for(const b of list.querySelectorAll('[data-save]')) {
         const r=items[+b.dataset.save], input=b.previousElementSibling;
-        input.oninput=()=>drafts.set(r.occurrence,input.value);
+        const kind=input.previousElementSibling;
+        kind.value=drafts.get(r.occurrence)?.kind || 'decision';
+        kind.onchange=input.oninput=()=>drafts.set(r.occurrence,{text:input.value,kind:kind.value});
         b.onclick=async()=>{
           if (!input.value.trim()) { input.focus(); return; }
           b.disabled=true;
           try {
-            const {id}=await api('save_project_memory',{source:[r.document,r.occurrence],content:input.value,kind:input.previousElementSibling.value},r.workspace);
+            const {id}=await api('save_project_memory',{source:[r.document,r.occurrence],content:input.value,kind:kind.value},r.workspace);
             goToProject(r.workspace,{id,state:'active',summary:true});
           } catch(e) { status.textContent=e.message; b.disabled=false; }
         };

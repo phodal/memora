@@ -173,12 +173,19 @@ impl Studio {
             return row.child(theme::muted("需先关闭定时同步才能撤回", p));
         }
         let confirm = d.confirm.as_ref() == Some(&key);
+        let impact =
+            "撤回此目录所有批次的非归档会话证据，相关记忆可能失去依据。保留原文件和审核记录。";
         let button = theme::button(
             format!("detach-{index}"),
             if confirm { "确认撤回" } else { "撤回" },
             if confirm { Btn::Danger } else { Btn::Ghost },
             p,
         )
+        .aria_label(if confirm {
+            format!("确认撤回 {}。{impact}", d.short(&key))
+        } else {
+            format!("撤回 {}", d.short(&key))
+        })
         .on_click(cx.listener(move |this, _, _, cx| this.detach_directory(key.clone(), cx)));
         if !confirm {
             return row.child(button);
@@ -191,8 +198,14 @@ impl Studio {
                 }),
             ),
         );
-        theme::v(4.).child(row).child(theme::h(10.).p(px(10.)).bg(p.warn_bg()).rounded(px(12.))
-            .child(theme::muted("撤回此目录所有批次的非归档会话证据，相关记忆可能失去依据。保留原文件和审核记录。",p).flex_1()).child(button))
+        theme::v(4.).child(row).child(
+            theme::h(10.)
+                .p(px(10.))
+                .bg(p.warn_bg())
+                .rounded(px(12.))
+                .child(theme::muted(impact, p).flex_1())
+                .child(button),
+        )
     }
 
     pub(in crate::studio::library) fn session_picker(

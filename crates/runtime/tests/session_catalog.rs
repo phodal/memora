@@ -631,6 +631,15 @@ fn first_memory_checks_preview_live_occurrence_and_project() -> Result<()> {
     assert!(host.dispatch_json(&save, pa).is_err());
     save["source"] = Value::Null;
     assert!(host.dispatch_json(&save, pb)?["id"].is_number());
+    let projects = host.dispatch_json(&json!({"op":"projects"}), None)?;
+    let project = projects["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == json!(b))
+        .unwrap();
+    assert_eq!(project["active"], 1);
+    assert_eq!(project["records"], 1);
     Ok(())
 }
 

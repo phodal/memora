@@ -875,7 +875,7 @@ impl Workbench {
                 return Ok(memora_memory::models::status(&settings));
             }
             Command::Projects => {
-                let mut catalog = self.library.projects()?;
+                let mut catalog = self.library.projects(now)?;
                 catalog["initial"] = json!(self.library.initial);
                 return Ok(catalog);
             }
