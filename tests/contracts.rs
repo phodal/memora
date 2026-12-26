@@ -87,3 +87,59 @@ fn explicit_peers_match_only_current_contracts() -> anyhow::Result<()> {
     assert!(!run(&p, &args).status.success());
     Ok(())
 }
+
+#[test]
+fn messaging_calls_on_http_named_receivers_keep_their_impact() -> anyhow::Result<()> {
+    let d = tempfile::tempdir()?;
+    let p = repo(d.path())?;
+    let peer = d.path().join("other");
+    fs::create_dir(&peer)?;
+    git(&peer, &["init", "-q"]);
+    fs::write(
+        p.join("events.ts"),
+        r#"
+        client.publish("checkout.complete", data);
+        server.emit("receipt.sent", data);
+        server.post("/payment", handler);
+    "#,
+    )?;
+    commit(&p);
+    fs::write(
+        peer.join("handler.ts"),
+        r#"
+        client.subscribe("checkout.complete", onCheckout);
+        client.on("receipt.sent", onReceipt);
+        client.post("/payment", payload);
+    "#,
+    )?;
+    commit(&peer);
+    let all = read(&p, &["graph", "contracts", "--peer", "../other"]);
+    assert_eq!(all["links"].as_array().unwrap().len(), 3, "{all}");
+    assert_eq!(all["links"][0]["contract"], "http POST /payment");
+    fs::write(
+        p.join("events.ts"),
+        r#"
+        server.emit("receipt.sent", next);
+        server.post("/payment", handler);
+    "#,
+    )?;
+    commit(&p);
+    let changes = read(
+        &p,
+        &[
+            "graph",
+            "contracts",
+            "--peer",
+            "../other",
+            "--base",
+            "HEAD~1",
+        ],
+    );
+    let links = &changes["links"];
+    assert_eq!(links.as_array().unwrap().len(), 2, "{changes}");
+    assert_eq!(links[0]["contract"], "message checkout.complete");
+    assert_eq!(links[0]["change"], "removed");
+    assert_eq!(links[1]["contract"], "message receipt.sent");
+    assert_eq!(links[1]["change"], "changed");
+    Ok(())
+}

@@ -350,8 +350,6 @@ fn contract<'a>(n: Node, src: &'a str) -> Option<(bool, String, Option<&'a str>)
             }
             (false, method)
         }
-        ("app" | "router" | "server", _) => (true, verb),
-        ("axios" | "requests" | "http" | "client", _) => (false, verb),
         (_, "emit" | "publish" | "Publish" | "on" | "subscribe" | "Subscribe" | "listen")
             if !object.is_empty() && !path.starts_with('/') =>
         {
@@ -361,6 +359,8 @@ fn contract<'a>(n: Node, src: &'a str) -> Option<(bool, String, Option<&'a str>)
                 handler,
             ));
         }
+        ("app" | "router" | "server", _) => (true, verb),
+        ("axios" | "requests" | "http" | "client", _) => (false, verb),
         _ => return None,
     };
     let method = method.to_ascii_uppercase();
