@@ -9,12 +9,11 @@ function welcome() {
       ${['codex','claude','cursor','qoder','pi','opencode'].map(agentIcon).join('')}
     </div>
     <h1>从编程会话开始</h1>
-    <p>找回散落在 Codex、Claude Code 等工具里的对话，<br>按项目整理，下次工作时接着用。</p>
     <div class="startActions">
       <button class="primary" id="recentFolders">${icon('search')}发现本机会话</button>
       <button class="secondary" id="chooseFirst">${icon('folder')}打开文件夹</button>
     </div>
-    <small>${icon('lock')} 发现时只保存本机索引，选中目录后才导入对话正文。</small>
+    <small>${icon('lock')} 仅导入所选会话</small>
   </section>`;
   $('chooseFirst').onclick = pickFolder;
   $('recentFolders').onclick = () => showCatalog();
@@ -42,7 +41,6 @@ async function showCatalog(notice = '') {
       groups.get(f.repository).push(i);
     });
     const total = folders.reduce((n, f) => n + f.sessions, 0);
-    const multi = folders.filter(f => Object.keys(f.agents).length > 1).length;
     const selected = new Set(), expanded = new Set();
     const names = Object.keys(totals).sort((a,b) => Object.keys(agents).indexOf(a) - Object.keys(agents).indexOf(b));
     feed.innerHTML = `<section class="sessionPicker">
@@ -50,7 +48,7 @@ async function showCatalog(notice = '') {
         <div class="pickerActions"><button id="savedPatterns">跨项目记忆</button><button id="rescanSessions">${icon('refresh')}重新扫描</button>
           <button id="leaveCatalog" aria-label="关闭会话目录">${icon('x')}</button></div>
       </div>
-      <p class="catalogSummary"><b>${groups.size}</b> 个项目 · <b>${fmt(total)}</b> 个会话 · ${multi} 个多工具目录 · <span title="每个会话按最后更新时间计分，权重每 7 天减半">按活跃度排序</span></p>
+      <p class="catalogSummary"><b>${groups.size}</b> 个项目 · <b>${fmt(total)}</b> 个会话 · <span title="每个会话按最后更新时间计分，权重每 7 天减半">按活跃度排序</span></p>
       <div class="providers">${names.map(a => `<div>${agentIcon(a)}<span>${actor(a)}<b>${fmt(totals[a])}</b></span></div>`).join('')}</div>
       <div class="pickerTools line"><label class="search">${icon('search')}<input type="search" id="findSessionFolder" placeholder="搜索项目或工具" aria-label="搜索项目或工具"></label>
         <span id="matchCount"></span><button id="pickManually">${icon('folder')}打开文件夹</button></div>
@@ -62,7 +60,7 @@ async function showCatalog(notice = '') {
       </div></section>`;
     const note = $('catalogNote'), submit = $('importSelected'), list = $('catalogList');
     note.textContent = notice || (errors ? `${errors} 个来源读取失败。` : '') +
-      (skipped ? `${fmt(skipped)} 条来源未定位到可用目录。 ` : '') + '仅导入本机，不自动采纳。';
+      (skipped ? `${fmt(skipped)} 条来源未定位到可用目录。 ` : '');
     const picker = feed.querySelector('.sessionPicker');
     const extract = $('findPatterns');
     const selectedFolders = () => [...selected].map(i => folders[i]);
@@ -77,7 +75,7 @@ async function showCatalog(notice = '') {
     $('pickManually').onclick = pickFolder;
     function updateCount() {
       const count = [...selected].reduce((n,i) => n + folders[i].sessions, 0);
-      $('selectionCount').textContent = selected.size ? `已选 ${selected.size} 个目录 · ${fmt(count)} 个会话` : '选择要导入或更新的工作目录';
+      $('selectionCount').textContent = selected.size ? `已选 ${selected.size} 个目录 · ${fmt(count)} 个会话` : '未选择目录';
       submit.disabled = !selected.size;
       allowExtraction();
     }
@@ -150,8 +148,8 @@ async function showCatalog(notice = '') {
       while (progress.running) {
         $('selectionCount').textContent = `正在导入 · ${progress.results.length} / ${progress.total} 个目录`;
         note.textContent = progress.files
-          ? `当前目录 · ${fmt(progress.processed)} / ${fmt(progress.files)} 个来源 · 新增 ${fmt(progress.messages)} 条消息 · 可在后台继续`
-          : '可关闭此面板，导入会在工作台后台继续。';
+          ? `当前目录 · ${fmt(progress.processed)} / ${fmt(progress.files)} 个来源 · 新增 ${fmt(progress.messages)} 条消息`
+          : '';
         await new Promise(resolve => setTimeout(resolve, progress.processed ? 250 : 100));
         if (seq !== feedSeq) return;
         progress = await api('session_progress');
@@ -162,7 +160,7 @@ async function showCatalog(notice = '') {
       const failed = rows.filter(r => r.error || r.errors);
       const warning = failed.length ? ` · ${failed.length} 个目录有错误` : '';
       $('selectionCount').textContent = `写入 ${fmt(sum('messages'))} 条消息 · ${fmt(sum('unchanged'))} 个来源无变化${warning}`;
-      note.textContent = failed.length ? failed.map(r => r.error || `${r.errors} 个来源读取失败`).join('，') : '可在全局记忆中搜索，或进入项目查看会话原文。';
+      note.textContent = failed.length ? failed.map(r => r.error || `${r.errors} 个来源读取失败`).join('，') : '';
       for (const f of folders) {
         if (rows.some(r => r.path === f.path && !r.error && !r.errors)) f.imported = true;
       }
@@ -208,8 +206,7 @@ async function showPatterns(picker, seq, paths) {
   panel.className = 'sessionPicker patterns';
   panel.innerHTML = `<div class="pickerHeading line">
     <h1>${saved ? '跨项目记忆' : '共同经验'}</h1><button id="backToPicker">返回会话目录</button>
-    </div><p class="catalogSummary">${saved ? '仅展示来源仍然有效的已采纳记忆。' :
-      `已选 ${paths.length} 个目录。仅在本机比对不同项目中的用户发言。`} 默认仅在本机查看。授权后，指定项目的 Agent 可在任务匹配时收到脱敏摘要。</p>
+    </div>
     <div class="catalogList scroll" id="patternList"></div>
     <div class="pickerFoot" id="patternNote" role="status"></div>`;
   picker.replaceWith(panel);
@@ -226,43 +223,45 @@ async function showPatterns(picker, seq, paths) {
         if (!saved) return '';
         const targets = projects.filter(p => !item.group || item.group.members.includes(p));
         const active = grants.filter(g => g.key === item.key);
-        return `<details class="patternGrant"><summary>Agent 召回授权 · ${active.length}</summary>
+        return `<div class="patternGrant">
           ${active.map(g => `<div><b>${esc(g.channel.toUpperCase())} · ${esc(g.target)}</b>
-            <div>${esc(g.condition)} → ${esc(g.summary)} · 已送达 ${g.deliveries} 次</div>
+            <div>${g.semantic ? '关键词 + 本机语义' : '仅关键词'} · ${esc(g.condition)} → ${esc(g.summary)} · 送达 ${g.deliveries} 次</div>
+            <small>决策主题 · ${esc(g.topic)}${g.overridden ? ' · 项目组优先，已暂停' : ''}</small>
+            ${g.conflict ? `<aside>已暂停 · 与“${esc(g.conflicting_summary)}”冲突</aside>` : ''}
             <button data-ungrant="${esc(g.reference)}">撤销授权</button></div>`).join('')}
-          <small>任务包含关键词且无项目记忆命中时，才会发送关键词与摘要。请去掉项目名、路径和敏感信息。</small>
+          <details><summary>授权给 Agent</summary>
           <label>目标项目<select name="target"><option value="">选择项目</option>${targets.map(t=>`<option>${esc(t)}</option>`).join('')}</select></label>
           <label>渠道<select name="channel"><option value="mcp">MCP · Codex / Claude Code</option><option value="cli">CLI</option><option value="hook">Hook</option></select></label>
           <label>任务关键词<input name="condition" maxlength="64" placeholder="例如，交付验收"></label>
-          <label>脱敏摘要<input name="summary" maxlength="160" placeholder="用自己的话改写这条经验"></label>
-          <button data-grant="${i}">授权召回</button></details>`;
+          <label>匹配方式<select name="semantic"><option value="false">仅关键词</option><option value="true">关键词 + 本机语义</option></select></label>
+          <label>决策主题<input name="topic" maxlength="64" placeholder="可选"></label>
+          <label>脱敏摘要<input name="summary" maxlength="160"></label>
+          <button data-grant="${i}">授权召回</button>
+          </details></div>`;
       }
       function scope(item, i) {
-        if (!saved) return '';
-        if (!item.group) return '<small>适用范围 · 个人</small>';
+        if (!item.group) return '';
         const members = item.group.members;
         const options = [...new Set([...members,...projects])];
-        return `<details class="patternGroup"><summary>适用范围 · 项目组（${members.length}）</summary>
-          <small>调整范围不会授予 Agent 访问权限。</small>
+        return `<details class="patternGroup"><summary>项目组（${members.length}）</summary>
           ${options.map((path,j) => `<button data-pattern="${i}" data-member="${j}" title="${esc(path)}">
             ${members.includes(path) ? '移出' : '加入'} · ${esc(filename(path))}</button>`).join('')}</details>`;
       }
       if (seq !== feedSeq || !panel.isConnected) return;
       list.innerHTML = items.map((item, i) => `<article class="patternCard">
-        <div class="line"><small>${kinds[item.kind]} · ${item.evidence.length} 个项目</small>
-          <small>${item.state === 'active' ? '已采纳' : item.state === 'lead' ? '待项目确认' : '待审核'}</small></div>
+        <div class="line"><small>${kinds[item.kind]}${saved ? (item.group ? '' : ' · 个人') : ` · ${item.evidence.length} 个项目`}</small>
+          ${saved ? scope(item,i) : `<small>${item.state === 'active' ? '已采纳' : item.state === 'lead' ? '待项目采纳' : '待审核'}</small>`}</div>
         <h2>${esc(item.content)}</h2>
         ${item.evidence.map((e,j) => `<div class="patternSource">
-          ${agentIcon(e.agent)}<span><b title="${esc(e.project)}">${esc(filename(e.project))}</b> · ${actor(e.agent)}
+          ${agentIcon(e.agent)}<span><b title="${esc(e.project)}">${esc(filename(e.project))}</b> · ${actor(e.agent)}${e.memory ? ` · #${e.memory}` : ''}
           <button class="link" data-pattern="${i}" data-context="${j}" title="${esc(e.path)} · ${esc(e.position)}">查看上下文</button>
-          <q>${esc(e.quote)}</q>
-          ${e.memory ? `<small>已采纳为项目记忆 #${e.memory}</small>` : `<button class="link" data-pattern="${i}" data-local="${j}">采纳为项目记忆</button>`}</span></div>`).join('')}
-        ${scope(item,i)}${sharing(item,i)}<div class="patternActions">${saved ? `<button data-revoke="${i}">撤销采纳</button>` :
+          ${saved && e.quote === item.content ? '' : `<q>${esc(e.quote)}</q>`}
+          ${e.memory ? '' : `<button class="link" data-pattern="${i}" data-local="${j}">采纳为项目记忆</button>`}</span></div>`).join('')}
+        ${sharing(item,i)}<div class="patternActions">${saved ? `<button data-revoke="${i}">撤销采纳</button>` :
           item.state === 'active' ? '' : `<button data-decline="${i}">忽略</button>${item.state === 'lead' ? '' : `<button data-accept="${i}" data-group>采纳到来源项目组</button><button class="primary" data-accept="${i}">采纳为个人记忆</button>`}`}</div>
       </article>`).join('') || empty('inbox',saved ? '暂无已采纳的跨项目记忆' : '没有可审核的共同经验',
-        saved ? '选择两个已导入的项目，提炼共同经验。' : '只保留至少两个项目中重复出现的明确要求。');
-      note.textContent = saved ? `共 ${items.length} 条跨项目记忆` :
-        `${items.filter(i => i.state === 'lead').length} 条线索 · 至少两个项目采纳后才能跨项目审核`;
+        '');
+      note.textContent = '';
       list.onclick = e => {
         const b = e.target.closest('button');
         if (!b || list.inert) return;
@@ -271,6 +270,7 @@ async function showPatterns(picker, seq, paths) {
         if (b.dataset.grant != null) {
           const grant = {key:items[b.dataset.grant].key};
           for (const field of b.closest('details').querySelectorAll('[name]')) grant[field.name] = field.value.trim();
+          grant.semantic = grant.semantic === 'true';
           if (!grant.target || !grant.condition || !grant.summary) {
             note.textContent = '请选择目标项目，填写关键词和脱敏摘要。';
             return;

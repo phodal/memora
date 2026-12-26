@@ -375,7 +375,7 @@ impl Workbench {
             items.remove(index).record(&tx, "revoked", now)?;
         }
         tx.execute_batch(crate::shared::SCHEMA)?;
-        let grants = grant::list(&tx)?;
+        let grants = grant::list(&tx, &items)?;
         let projects = scope::projects(&tx)?;
         tx.commit()?;
         Ok(json!({"items":items,"projects":projects,"grants":grants}))

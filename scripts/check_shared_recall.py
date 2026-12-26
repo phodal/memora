@@ -1,0 +1,135 @@
+"""Reproduce shared recall on synthetic sessions. No user home or remote model needed."""
+import argparse
+import csv
+import json
+import sqlite3
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from check_handoff_rules import BIN, ROOT, client
+
+# Each entry contains an original turn, its extracted claim, and a reviewed grant.
+RULES = {
+    "A": ("请使用真实环境验证改动", "使用真实数据或实际环境验证结果", "交付验收", "交付前请用真实数据或实际环境验证结果"),
+    "B": ("请补充回归测试", "用回归测试检查改动", "回归测试", "修复问题时补上防止同类缺陷复发的自动化用例"),
+    "C": ("统一使用 pnpm 安装依赖", "统一使用 pnpm 安装依赖", "安装依赖", "只允许用 pnpm 安装包"),
+    "D": ("必须使用 npm 安装依赖", "必须使用 npm 安装依赖", "安装工具", "只允许用 npm 安装包"),
+}
+
+
+@contextmanager
+def workbench(binary, home, db):
+    cmd = [binary, "--home", home, "--db", db, "web", "--port", "0"]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as proc:
+        try:
+            url, key = proc.stdout.readline().strip().split("#")
+            origin = url.rstrip("/")
+            headers = {"Origin": origin, "X-Memora": key.split("@")[0], "Content-Type": "application/json"}
+
+            def call(op, **fields):
+                body = json.dumps(dict(op=op, **fields)).encode()
+                with urlopen(Request(origin + "/api", body, headers), timeout=15) as reply:
+                    return json.load(reply)
+
+            yield call
+        finally:
+            proc.terminate()
+
+
+def approve(home, target, api):
+    paths = [str(home / name) for name in ("alpha", "beta")]
+    for path in paths:
+        Path(path).mkdir()
+    turns = [values[0] for values in RULES.values()]
+    codex = [{"type": "session_meta", "payload": {"cwd": paths[0], "id": "first"}}]
+    codex.extend({"type": "response_item", "payload": {"type": "message", "role": "user", "content": t}}
+                 for t in turns)
+    claude = [{"type": "user", "cwd": paths[1], "sessionId": "second",
+               "message": {"role": "user", "content": t}} for t in turns]
+    for folder, records in [(".codex/sessions", codex), (".claude/projects/beta", claude)]:
+        path = home / folder / "test.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    api("open_folder", path=str(target))
+    job = api("import_sessions", paths=paths)
+    deadline = time.monotonic() + 20
+    while job["running"]:
+        if time.monotonic() > deadline:
+            raise TimeoutError("session import")
+        time.sleep(0.05)
+        job = api("session_progress")
+    keys = {}
+    for label, (_, content, _, _) in RULES.items():
+        for _ in range(2):
+            items = api("session_patterns", paths=paths)["items"]
+            item = next(i for i in items if i["content"] == content)
+            evidence = next(e for e in item["evidence"] if e["memory"] is None)
+            report = api("confirm_pattern_source", paths=paths, key=item["key"], occurrence=evidence["occurrence"])
+        key = next(i["key"] for i in report["items"] if i["content"] == content)
+        api("review_pattern", paths=paths, key=key, approve=True)
+        keys[label] = key
+    return keys
+
+
+def run(home, binary, port):
+    target, db = home / "consumer", home / "test.db"
+    target.mkdir()
+    with workbench(binary, home, db) as api:
+        keys = approve(home, target, api)
+
+        def grant(label, topic="", semantic=False):
+            _, _, trigger, summary = RULES[label]
+            return api("grant_shared", grant=dict(key=keys[label], target=str(target), channel="mcp",
+                        condition=trigger, summary=summary, semantic=semantic, topic=topic))
+
+        def recalled(task):
+            result = call("memory.recall", task=task)
+            text = result["text"]
+            assert not result["selected"] and str(home) not in text
+            hits = "".join(k for k, v in RULES.items() if v[3] in text)
+            assert len(hits) == len(result.get("shared_context", [])) == len(text.splitlines())
+            return hits or "-"
+
+        with client(target, db, "codex", binary=binary) as call:
+            for mode in ["keywords"] + (["semantic"] if port else []):
+                if mode == "semantic":
+                    with sqlite3.connect(db) as conn:
+                        settings = dict(chat=18884, embedding=port, rerank=18887, model="")
+                        conn.execute("INSERT OR REPLACE INTO local_models VALUES(1,?)", (json.dumps(settings),))
+                for label in "AB":
+                    grant(label, semantic=mode == "semantic")
+                with (ROOT / "eval/memory-recall/shared.tsv").open(encoding="utf-8") as rows:
+                    cases = list(csv.DictReader(rows, delimiter="\t"))
+                hits = [recalled(c["query"]) for c in cases]
+                exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))
+                changes = [(c["query"], c[mode], hit) for c, hit in zip(cases, hits) if hit != c[mode]]
+                print(mode, exact, "/", len(cases), "changed results", changes)
+                assert not changes
+                for row in api("saved_patterns")["grants"]:
+                    api("ungrant_shared", reference=row["reference"])
+
+            grant("A")
+            grant("C", "包管理器")
+            grants = grant("D", "包管理器")["grants"]
+            conflicts = {g["summary"]: g["conflicting_summary"] for g in grants if g["conflict"]}
+            c, d = RULES["C"][3], RULES["D"][3]
+            assert conflicts == {c: d, d: c}
+            assert recalled("交付验收、安装依赖和安装工具") == "A"
+            assert recalled("安装依赖") == recalled("安装工具") == "-"
+            api("ungrant_shared", reference=next(g["reference"] for g in grants if g["key"] == keys["D"]))
+            assert recalled("交付验收、安装依赖和安装工具") == "AC"
+            print("Independent topic, split queries and revocation passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=BIN)
+    parser.add_argument("--embedding-port", type=int, help="Optional loopback Qwen3 embedding server")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        run(Path(tmp).resolve(), args.binary.resolve(), args.embedding_port)

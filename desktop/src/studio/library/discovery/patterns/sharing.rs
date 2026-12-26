@@ -19,32 +19,51 @@ impl Studio {
             .flatten()
             .filter(|g| g["key"] == key)
             .collect::<Vec<_>>();
-        let title = format!("Agent 召回授权 · {}", grants.len());
+        let title = if open { "取消" } else { "授权给 Agent" };
         let mut card = theme::v(8.).child(theme::h(6.).child(
             theme::button(format!("grant-{i}"), title, Btn::Secondary, p).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.discovery.confirm = (!open).then(|| panel.clone());
                     this.discovery.target = None;
                     this.discovery.channel = None;
-                    for field in [&this.grant_trigger, &this.grant_summary] {
+                    this.discovery.semantic = false;
+                    for field in [&this.grant_trigger, &this.grant_topic, &this.grant_summary] {
                         field.update(cx, |input, cx| input.set_value("", window, cx));
                     }
                     cx.notify()
                 },
             )),
         ));
-        if !open {
-            return card;
-        }
         for (j, g) in grants.iter().enumerate() {
             let req = json!({"op":"ungrant_shared","reference":g["reference"]});
             let info = format!(
-                "{} · {} · 已送达 {} 次",
+                "{} · {} · 送达 {} 次",
                 g["channel"].as_str().unwrap_or_default().to_uppercase(),
                 g["target"].as_str().unwrap_or_default(),
                 g["deliveries"]
             );
+            let mode = if g["semantic"] == true {
+                "关键词 + 本机语义"
+            } else {
+                "仅关键词"
+            };
+            let warning = if let Some(other) = g["conflicting_summary"].as_str() {
+                format!(" · 已暂停 · 与“{other}”冲突")
+            } else if g["overridden"] == true {
+                " · 项目组优先，已暂停".into()
+            } else {
+                String::new()
+            };
             card = card
+                .child(theme::muted(
+                    format!(
+                        "{} · {}{}",
+                        mode,
+                        g["topic"].as_str().unwrap_or_default(),
+                        warning
+                    ),
+                    p,
+                ))
                 .child(theme::h(8.).child(theme::muted(info, p).flex_1()).child(
                     theme::button(format!("ungrant-{i}-{j}"), "撤销授权", Btn::Danger, p).on_click(
                         cx.listener(move |this, _, _, cx| {
@@ -61,7 +80,9 @@ impl Studio {
                     p,
                 ));
         }
-        card=card.child(theme::muted("选择目标项目。任务包含关键词且无项目记忆命中时，才会发送关键词和摘要。请移除项目名、路径和敏感信息。",p));
+        if !open {
+            return card;
+        }
         for (j, t) in data["projects"]
             .as_array()
             .into_iter()
@@ -114,13 +135,30 @@ impl Studio {
                 })),
             );
         }
+        let semantic = d.semantic;
+        let toggle = theme::button(
+            format!("semantic-{i}"),
+            if semantic {
+                "关键词 + 本机语义 ✓"
+            } else {
+                "仅关键词"
+            },
+            Btn::Secondary,
+            p,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.discovery.semantic = !semantic;
+            cx.notify()
+        }));
         card = card
-            .child(row)
+            .child(row.child(toggle))
             .child(theme::search_box(&self.grant_trigger, "filter", p))
+            .child(theme::search_box(&self.grant_topic, "book", p))
             .child(theme::search_box(&self.grant_summary, "book", p));
         if let Some(target) = d.target.clone() {
             card=card.child(theme::h(6.).child(theme::button(format!("allow-{i}"),"授权召回",Btn::Primary,p).on_click(cx.listener(move|this,_,_,cx|{
                 let req=json!({"op":"grant_shared","grant":{"target":target,"key":key,"channel":channel,
+                    "semantic":semantic,"topic":this.grant_topic.read(cx).value().to_string(),
                     "condition":this.grant_trigger.read(cx).value().to_string(),"summary":this.grant_summary.read(cx).value().to_string()}});
                 this.request_patterns(req,true,cx)
             }))));

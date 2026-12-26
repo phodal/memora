@@ -151,11 +151,20 @@ fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyh
         && context.selected.is_empty()
         && context.withheld.is_empty()
         && context.over_budget.is_empty()
-        && let Some(rule) = service.shared_candidate(crate::Channel::Hook, &task, now)
-        && token_count(&rule.line()) <= DEFAULT_TOKEN_BUDGET
-        && service.confirm_shared(&rule, crate::Channel::Hook, "hook", &task, now)
+        && let Some(plan) = service.shared_selection(crate::Channel::Hook, &task, now, true)
     {
-        lines.push(rule.line().trim_end().to_owned());
+        let mut ids = vec![];
+        for rule in &plan.chosen {
+            let line = rule.line();
+            if used + token_count(&line) <= DEFAULT_TOKEN_BUDGET {
+                used += token_count(&line);
+                ids.push(rule.reference.clone());
+                lines.push(line.trim_end().to_owned());
+            }
+        }
+        if !service.confirm_shared(&plan, &ids, "hook", now) {
+            lines.clear()
+        }
     }
     Ok(lines.join("\n"))
 }

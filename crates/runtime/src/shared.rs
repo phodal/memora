@@ -1,7 +1,10 @@
 //! Shared delivery is opt-in per approved revision, exact target and host
 //! channel. Nothing in the task or MCP arguments selects a wider scope.
 use crate::MemoraService;
+mod matching;
 use anyhow::Result;
+#[cfg(feature = "workbench")]
+pub(crate) use matching::Decision;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +32,9 @@ CREATE TABLE IF NOT EXISTS shared_grant(
  id INTEGER PRIMARY KEY, review INTEGER NOT NULL REFERENCES pattern_review(id),
  target TEXT NOT NULL, channel TEXT NOT NULL, trigger_text TEXT NOT NULL, summary TEXT NOT NULL,
  reference TEXT NOT NULL UNIQUE, member INTEGER, created INTEGER NOT NULL, revoked INTEGER);
+CREATE TABLE IF NOT EXISTS shared_policy(
+ grant_id INTEGER PRIMARY KEY REFERENCES shared_grant, semantic INTEGER NOT NULL DEFAULT 0,
+ topic TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS shared_target ON shared_grant(target,channel) WHERE revoked IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS shared_once ON shared_grant(review,target,channel) WHERE revoked IS NULL;
 CREATE TABLE IF NOT EXISTS shared_support(
@@ -65,6 +71,12 @@ CREATE TRIGGER IF NOT EXISTS shared_withdrawn AFTER INSERT ON pattern_review WHE
 pub(crate) struct Rule {
     #[serde(skip)]
     id: i64,
+    #[serde(skip)]
+    topic: String,
+    #[serde(skip)]
+    group: bool,
+    #[serde(skip)]
+    semantic: bool,
     pub reference: String,
     pub condition: String,
     pub content: String,
@@ -80,26 +92,24 @@ impl Rule {
 
 // Restrict before matching. No source content, source paths or other projects'
 // memory IDs enter the response. Conflicting matches are withheld together.
-fn find(
-    db: &Connection,
-    target: &str,
-    channel: Channel,
-    task: &str,
-    now: i64,
-) -> Result<Option<Rule>> {
+fn eligible(db: &Connection, target: &str, channel: Channel, now: i64) -> Result<Vec<Rule>> {
     // A workbench on another connection can create the grant tables after
     // this service opened. Step a statement to refresh SQLite's schema cache.
-    if task.trim().is_empty()
-        || !db
-            .prepare_cached(
-                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='shared_grant'",
-            )?
-            .exists([])?
-    {
-        return Ok(None);
+    let mut tables =
+        db.prepare_cached("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")?;
+    if !tables.exists(["shared_grant"])? {
+        return Ok(vec![]);
     }
-    let mut q = db.prepare_cached("SELECT g.id,g.reference,g.trigger_text,g.summary
+    // An older database may be opened by a CLI without starting Workbench.
+    let policy = if tables.exists(["shared_policy"])? {
+        "shared_policy"
+    } else {
+        "(SELECT NULL AS grant_id,0 AS semantic,'' AS topic)"
+    };
+    let mut q=db.prepare_cached(&format!("SELECT g.id,g.reference,g.trigger_text,g.summary,
+            g.member IS NOT NULL,coalesce(opt.semantic,0),coalesce(opt.topic,'')
         FROM shared_grant g JOIN pattern_review p ON p.id=g.review
+        LEFT JOIN {policy} opt ON opt.grant_id=g.id
         WHERE g.target=?1 AND g.channel=?2 AND g.revoked IS NULL AND p.state='active'
         AND p.id=(SELECT max(id) FROM pattern_review WHERE fingerprint=p.fingerprint)
         AND (g.member IS NULL OR g.member=(SELECT revision FROM pattern_member
@@ -118,21 +128,11 @@ fn find(
             AND (raw.valid_until IS NULL OR raw.valid_until>?3)
             AND m.id=s.memory_id AND m.project=r.project AND ref.occurrence=s.occurrence
             AND r.live AND r.role='user' AND m.state='active' AND m.valid_from=s.approved AND m.valid_from<=?3 AND m.sources>0
-            AND NOT m.missing_support AND (m.valid_until IS NULL OR m.valid_until>?3)))")?;
+            AND NOT m.missing_support AND (m.valid_until IS NULL OR m.valid_until>?3)))
+        ORDER BY g.id"))?;
     let mut rows = q.query(params![target, channel.name(), now])?;
-    let task = task.to_lowercase();
-    let mut hit = None;
+    let mut rules = vec![];
     while let Some(row) = rows.next()? {
-        let condition: String = row.get(2)?;
-        let term = condition.to_lowercase();
-        if !task.match_indices(&term).any(|(start, _)| {
-            let boundary = |c: char| c.is_ascii_alphanumeric();
-            !term.is_ascii()
-                || (!task[..start].ends_with(boundary)
-                    && !task[start + term.len()..].starts_with(boundary))
-        }) {
-            continue;
-        }
         let mut pinned = db.prepare_cached(
             "SELECT r.project,s.repository FROM shared_support s
              JOIN source_record r ON r.occurrence=s.occurrence WHERE s.grant_id=?",
@@ -153,50 +153,84 @@ fn find(
         if !valid {
             continue;
         }
-        if hit.is_some() {
-            return Ok(None);
-        }
-        hit = Some(Rule {
+        rules.push(Rule {
             id: row.get(0)?,
             reference: row.get(1)?,
-            condition,
+            condition: row.get(2)?,
             content: row.get(3)?,
+            group: row.get(4)?,
+            semantic: row.get(5)?,
+            topic: row.get(6)?,
         });
     }
-    Ok(hit)
+    Ok(rules)
+}
+
+// A short-lived plan belongs to one request. Keep the full eligibility set
+// so concurrent grants, revocations and newly introduced conflicts invalidate it.
+pub(crate) struct Selection {
+    channel: Channel,
+    candidates: Vec<Rule>,
+    pub chosen: Vec<Rule>,
 }
 
 impl MemoraService {
-    pub(crate) fn shared_candidate(&self, channel: Channel, task: &str, now: i64) -> Option<Rule> {
-        find(self.connection(), self.project(), channel, task, now)
-            .ok()
-            .flatten()
-    }
-
-    // Re-check under the same write lock as the receipt. A stale decision or
-    // busy database simply leaves the local response intact.
-    pub(crate) fn confirm_shared(
+    pub(crate) fn shared_selection(
         &self,
-        rule: &Rule,
         channel: Channel,
-        surface: &str,
         task: &str,
         now: i64,
+        semantic: bool,
+    ) -> Option<Selection> {
+        if task.trim().is_empty() {
+            return None;
+        }
+        let candidates = eligible(self.connection(), self.project(), channel, now).ok()?;
+        if candidates.is_empty() {
+            return None;
+        }
+        let chosen = matching::choose(self.connection(), &candidates, task, semantic);
+        (!chosen.is_empty()).then_some(Selection {
+            channel,
+            candidates,
+            chosen,
+        })
+    }
+
+    // No model call under a SQLite transaction. Revalidate the entire set and
+    // record only the items which survived the caller's final wire budget.
+    pub(crate) fn confirm_shared(
+        &self,
+        plan: &Selection,
+        ids: &[String],
+        surface: &str,
+        now: i64,
     ) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
         let attempt = || -> Result<bool> {
             let tx = rusqlite::Transaction::new_unchecked(
                 self.connection(),
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            // The database may have been busy until after a support expired.
             let now = now.max(memora_storage::unix_now());
-            if find(&tx, self.project(), channel, task, now)?.as_ref() != Some(rule) {
+            if eligible(&tx, self.project(), plan.channel, now)? != plan.candidates {
                 return Ok(false);
             }
-            tx.execute(
-                "INSERT INTO shared_receipt VALUES(?,?,?)",
-                params![rule.id, now, surface],
-            )?;
+            let mut count = 0;
+            for rule in &plan.chosen {
+                if ids.contains(&rule.reference) {
+                    tx.execute(
+                        "INSERT INTO shared_receipt VALUES(?,?,?)",
+                        params![rule.id, now, surface],
+                    )?;
+                    count += 1;
+                }
+            }
+            if count != ids.len() {
+                return Ok(false);
+            }
             tx.commit()?;
             Ok(true)
         };
@@ -210,22 +244,34 @@ impl MemoraService {
         now: i64,
     ) -> Result<Value> {
         let mut context = self.context(request, now)?;
-        let mut reference = None;
+        let mut ids = vec![];
         if context.selected.is_empty()
             && context.over_budget.is_empty()
             && context.withheld.is_empty()
             && request.limit != Some(0)
-            && let Some(rule) = self.shared_candidate(channel, &request.task, now)
-            && context.bytes + rule.line().len() <= request.budget
-            && self.confirm_shared(&rule, channel, "memory.recall", &request.task, now)
+            && let Some(plan) = self.shared_selection(channel, &request.task, now, true)
         {
-            context.text.push_str(&rule.line());
-            context.bytes = context.text.len();
-            reference = Some(rule.reference);
+            let mut extra = String::new();
+            for rule in &plan.chosen {
+                let line = rule.line();
+                if context.bytes + extra.len() + line.len() <= request.budget {
+                    extra.push_str(&line);
+                    ids.push(rule.reference.clone());
+                    if Some(ids.len()) == request.limit {
+                        break;
+                    }
+                }
+            }
+            if self.confirm_shared(&plan, &ids, "memory.recall", now) {
+                context.text.push_str(&extra);
+                context.bytes = context.text.len();
+            } else {
+                ids.clear()
+            }
         }
         let mut result = json!(context);
-        if let Some(reference) = reference {
-            result["shared_context"] = json!([reference]);
+        if !ids.is_empty() {
+            result["shared_context"] = json!(ids)
         }
         Ok(result)
     }

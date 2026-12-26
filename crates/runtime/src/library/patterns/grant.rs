@@ -16,21 +16,49 @@ fn safe(s: &str) -> bool {
         .any(|t| lower.contains(t))
 }
 
-pub(super) fn list(db: &Connection) -> Result<Vec<Value>> {
+pub(super) fn list(db: &Connection, items: &[Pattern]) -> Result<Vec<Value>> {
     let mut q = db.prepare(
         "SELECT p.fingerprint,g.target,g.channel,g.trigger_text,g.summary,g.reference,
-          (SELECT count(*) FROM shared_receipt WHERE grant_id=g.id)
-         FROM shared_grant g JOIN pattern_review p ON p.id=g.review WHERE g.revoked IS NULL ORDER BY g.id",
+          (SELECT count(*) FROM shared_receipt WHERE grant_id=g.id), coalesce(opt.semantic,0),
+          coalesce(nullif(opt.topic,''),g.trigger_text), g.member IS NOT NULL
+         FROM shared_grant g JOIN pattern_review p ON p.id=g.review
+         LEFT JOIN shared_policy opt ON opt.grant_id=g.id WHERE g.revoked IS NULL ORDER BY g.id",
     )?;
     let rows = q.query_map([], |r| {
         Ok(json!({
             "key":r.get::<_,String>(0)?, "target":r.get::<_,String>(1)?,
             "channel":r.get::<_,String>(2)?, "condition":r.get::<_,String>(3)?,
             "summary":r.get::<_,String>(4)?, "reference":r.get::<_,String>(5)?,
-            "deliveries":r.get::<_,i64>(6)?
+            "deliveries":r.get::<_,i64>(6)?, "semantic":r.get::<_,bool>(7)?,
+            "topic":r.get::<_,String>(8)?, "grouped":r.get::<_,bool>(9)?
         }))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.retain(|r| items.iter().any(|i| r["key"] == i.key));
+    // Potential conflicts are local-only. Never persist the agent's task.
+    let mut topics = BTreeMap::<_, crate::shared::Decision>::new();
+    let bucket = |r: &Value| {
+        (
+            r["target"].as_str().unwrap().to_owned(),
+            r["channel"].as_str().unwrap().to_owned(),
+            r["topic"].as_str().unwrap_or_default().to_lowercase(),
+        )
+    };
+    for r in &rows {
+        topics
+            .entry(bucket(r))
+            .or_default()
+            .consider(r["grouped"] == true, r["summary"].as_str().unwrap());
+    }
+    for r in &mut rows {
+        let decision = &topics[&bucket(r)];
+        r["overridden"] = json!(decision.overridden(r["grouped"] == true));
+        r["conflict"] = json!(decision.disputed());
+        if decision.disputed() {
+            r["conflicting_summary"] = json!(decision.compare_with(r["summary"].as_str().unwrap()));
+        }
+    }
+    Ok(rows)
 }
 
 #[derive(serde::Deserialize)]
@@ -41,6 +69,10 @@ pub struct Grant {
     channel: Channel,
     condition: String,
     summary: String,
+    #[serde(default)]
+    semantic: bool,
+    #[serde(default)]
+    topic: String,
 }
 impl Workbench {
     pub(crate) fn grant_shared(&mut self, g: Grant, now: i64) -> Result<Value> {
@@ -50,11 +82,13 @@ impl Workbench {
         db.execute_batch(crate::shared::SCHEMA)?;
         let condition = g.condition.trim();
         let summary = g.summary.trim();
+        let topic = g.topic.trim();
         ensure!(
             safe(condition)
                 && (2..=64).contains(&condition.chars().count())
                 && condition.chars().filter(|c| c.is_alphanumeric()).count() >= 2
-                && safe(summary),
+                && safe(summary)
+                && (topic.is_empty() || (topic.chars().count() <= 64 && safe(topic))),
             "请填写明确的任务关键词和脱敏摘要，不含路径、凭据或账号"
         );
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -107,6 +141,10 @@ impl Workbench {
             SELECT max(id),?2,?3,?4,?5,lower(hex(randomblob(12))),?6,?7 FROM pattern_review WHERE fingerprint=?1",
             params![g.key,g.target,g.channel.name(),condition,summary,member,now])?;
         let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO shared_policy(grant_id,semantic,topic) VALUES(?,?,?)",
+            params![id, g.semantic, topic],
+        )?;
         for e in &item.evidence {
             tx.execute(
                 "INSERT INTO shared_support VALUES(?,?,?,?,?,?)",

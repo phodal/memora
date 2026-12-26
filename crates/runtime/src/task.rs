@@ -501,18 +501,23 @@ impl MemoraService {
         let (mut page, delivery) = self.prepare_task_context(request, nav, now, limit_tokens)?;
         if request.workspace == "default"
             && !delivery.has_local_candidate
-            && let Some(rule) = self.shared_candidate(channel, request.query, now)
+            && let Some(plan) = self.shared_selection(channel, request.query, now, request.semantic)
         {
             let old = page.coverage.clone();
-            page.shared_context.push(rule.reference.clone());
-            page.evidence
-                .push(json!({"source":"shared_memory","rule":rule}));
+            let start = page.evidence.len();
             page.coverage = "evidence".into();
-            if !page.fits()?
-                || !self.confirm_shared(&rule, channel, "code.task", request.query, now)
-            {
+            for rule in &plan.chosen {
+                page.shared_context.push(rule.reference.clone());
+                page.evidence
+                    .push(json!({"source":"shared_memory","rule":rule}));
+                if !page.fits()? {
+                    page.shared_context.pop();
+                    page.evidence.pop();
+                }
+            }
+            if !self.confirm_shared(&plan, &page.shared_context, "code.task", now) {
                 page.shared_context.clear();
-                page.evidence.pop();
+                page.evidence.truncate(start);
                 page.coverage = old;
             }
             page.measure()?;

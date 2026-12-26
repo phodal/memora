@@ -166,10 +166,6 @@ impl Studio {
                     .mt(px(16.))
                     .child(theme::heading("从编程会话开始", 28., p)),
             )
-            .child(div().mt(px(8.)).child(theme::muted(
-                "找回散落在 Codex、Claude Code 等工具里的对话，按项目整理。",
-                p,
-            )))
             .child(
                 theme::h(12.)
                     .mt(px(20.))
@@ -198,10 +194,7 @@ impl Studio {
                 theme::h(6.)
                     .mt(px(16.))
                     .child(theme::icon("lock", p.soft_hex(), 14.))
-                    .child(theme::muted(
-                        "发现时只保存本机索引，选中目录后才导入对话正文。",
-                        p,
-                    )),
+                    .child(theme::muted("仅导入所选会话", p)),
             )
     }
 

@@ -14,6 +14,7 @@ pub(in crate::studio) struct Discovery {
     selected: BTreeSet<String>,
     expanded: BTreeSet<String>,
     confirm: Option<String>,
+    semantic: bool,
     channel: Option<&'static str>,
     target: Option<String>,
     busy: bool,
@@ -50,10 +51,14 @@ impl Studio {
                 match result {
                     Ok(data) => {
                         let batch = data["batch"].clone();
-                        this.discovery.note = format!(
-                            "{} 条来源未定位到可用目录，{} 个读取错误。",
-                            data["skipped"], data["errors"]
-                        );
+                        let mut issues = vec![];
+                        if data["skipped"] != 0 {
+                            issues.push(format!("{} 个来源无可用目录", data["skipped"]));
+                        }
+                        if data["errors"] != 0 {
+                            issues.push(format!("{} 个读取错误", data["errors"]));
+                        }
+                        this.discovery.note = issues.join(" · ");
                         this.discovery.catalog = data;
                         if batch["running"] == true {
                             this.track_sessions(Ok(batch), cx)
@@ -132,10 +137,10 @@ impl Studio {
                         .iter()
                         .filter(|r| r["error"].is_string() || r["errors"].as_u64().unwrap_or(0) > 0)
                         .count();
-                    d.note = format!(
-                        "写入 {} 条消息，{failed} 个目录有错误。返回全局记忆可查看记录。",
-                        format::comma(messages)
-                    );
+                    d.note = format!("写入 {} 条消息", format::comma(messages));
+                    if failed > 0 {
+                        d.note.push_str(&format!(" · {failed} 个目录失败"));
+                    }
                     if let Some(folders) = d.catalog["folders"].as_array_mut() {
                         for f in folders {
                             if rows
@@ -384,7 +389,7 @@ impl Studio {
                             .on_click(cx.listener(|this, _, _, cx| this.go_home(cx))),
                     ),
             )
-            .child(marks.child(theme::muted("按近期活跃度排序", p)).flex_wrap())
+            .child(marks.child(theme::muted("按活跃度排序", p)).flex_wrap())
             .child(
                 div()
                     .id("session-list")

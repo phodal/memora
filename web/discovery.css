@@ -1,7 +1,6 @@
 #discoverSessions { justify-content: start; color: var(--strong); margin-bottom: 8px; }
 .intro { text-align: center; margin: auto; max-width: 100%; }
 .intro h1 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -.04em; }
-.intro p { margin-top: 14px; font-size: 16px; color: var(--muted); line-height: 1.85; }
 .intro small { color: var(--muted); }
 .intro small svg { width: 14px; }
 .intro .startActions :is(button,#chooseFirst) { margin: 0; padding: 12px 18px; }
@@ -85,7 +84,6 @@
   .pickerFoot .primary { padding: 10px; font-size: 13px; }
   .pickerHeading h1 { font-size: 20px; }
   #matchCount { display: none; }
-  .intro p { font-size: 14px; }
   .intro .startActions :is(button,#chooseFirst) { padding: 10px 12px; }
   .intro .startActions { flex-direction: column; }
 }
@@ -93,9 +91,9 @@
 .pickerFoot > div { flex: 1; }
 .patterns .catalogList { margin-top: 22px; border: none; }
 .patternCard { padding: 20px; border: 1px solid var(--edge); border-radius: 16px; background: var(--surface); margin-bottom: 14px; overflow-wrap: anywhere; }
-.patternCard h2 { font-size: 18px; margin: 7px 0 18px; }
+.patternCard h2 { font-size: 18px; margin: 7px 0 12px; }
 .patternCard small { font-size: 12px; color: var(--muted); }
-.patternSource { display: flex; gap: 10px; margin: 14px 0; font-size: 13px; color: var(--muted); }
+.patternSource { display: flex; gap: 10px; margin: 8px 0; font-size: 13px; color: var(--muted); }
 .patternSource .agent { flex-shrink: 0; }
 .patternSource q { display: block; margin: 4px 0; color: var(--ink); font-size: 14px; }
 .patternActions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -109,15 +107,19 @@
 .patternSource .link { margin-left: 6px; font-size: 12px; padding: 2px 4px; }
 .patternWindow { max-height: 55vh; overflow: auto; overflow-wrap: anywhere; }
 .patternWindow .bodyText { white-space: pre-wrap; }
-.patternGroup { margin: 12px 0; font-size: 13px; }
-.patternGroup summary { color: var(--strong); cursor: pointer; }
+.patternGroup { font-size: 13px; }
+.patternGroup summary { color: var(--strong); cursor: pointer; padding: 4px 0; }
 .patternGroup small { display: block; margin: 8px 0; }
 .patternActions { flex-wrap: wrap; }
 .repoGroup span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .repoGroup button { color: var(--strong); padding: 3px; font-size: 12px; }
 
-.patternGrant { margin: 12px 0; font-size: 13px; overflow-wrap: anywhere; }
-.patternGrant summary { color: var(--strong); cursor: pointer; }
-.patternGrant small, .patternGrant > div { display: block; margin: 10px 0; line-height: 1.6; }
+.patternGrant { margin: 6px 0; font-size: 13px; overflow-wrap: anywhere; }
+.patternGrant summary { color: var(--strong); cursor: pointer; padding: 8px 0; }
+.patternGrant > div { padding-top: 10px; border-top: 1px solid var(--line); line-height: 1.6; }
+.patternGrant small { display: block; margin: 4px 0; }
 .patternGrant label { display: grid; align-items: center; grid-template-columns: 90px minmax(0,1fr); margin: 8px 0; }
 .patternGrant :is(input,select) { min-width: 0; width: 100%; padding: 7px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+#patternNote:empty, #catalogNote:empty { display: none; }
+.patternGrant aside { padding: 10px 12px; border-radius: 8px; line-height: 1.6; color: var(--warn); background: var(--warn-bg); }
+.patternGrant [data-ungrant] { color: var(--danger); padding-inline: 0; }
