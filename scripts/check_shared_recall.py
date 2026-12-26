@@ -22,6 +22,23 @@ RULES = {
           "Dependency upgrades", "Commit the updated lockfile together with changes to package versions"),
     "F": ("Never use schema changes without rollback plans", "Never use schema changes without rollback plans",
           "Database migrations", "Prepare a rollback script before applying schema changes"),
+    "J": ("Always use independent code review before merging",
+          "Always use independent code review before merging",
+          "Code review", "An independent reviewer must approve changes before merging a pull request"),
+    "K": ("Always use an updated user guide for new command line options",
+          "Always use an updated user guide for new command line options",
+          "User documentation", "Update the user guide whenever command line options change"),
+    "L": ("Always use desktop and mobile screenshots when changing layouts",
+          "Always use desktop and mobile screenshots when changing layouts",
+          "Visual inspection", "Capture desktop and mobile screenshots for layout changes"),
+}
+
+# Reuse the same two approved sources with English wording in a separate grant cycle.
+ENGLISH = {
+    "G": (*RULES["A"][:2], "Delivery acceptance",
+          "Verify the result with real data or in a real environment before delivery"),
+    "H": (*RULES["B"][:2], "Regression testing",
+          "Add an automated regression test with each bug fix to keep the defect from recurring"),
 }
 
 
@@ -85,9 +102,11 @@ def run(home, binary, port):
     target.mkdir()
     with workbench(binary, home, db) as api:
         keys = approve(home, target, api)
+        keys.update(G=keys["A"], H=keys["B"])
+        grants_by_label = dict(RULES, **ENGLISH)
 
         def grant(label, topic="", semantic=False):
-            _, _, trigger, summary = RULES[label]
+            _, _, trigger, summary = grants_by_label[label]
             return api("grant_shared", grant=dict(key=keys[label], target=str(target), channel="mcp",
                         condition=trigger, summary=summary, semantic=semantic, topic=topic))
 
@@ -95,18 +114,19 @@ def run(home, binary, port):
             result = call("memory.recall", task=task)
             text = result["text"]
             assert not result["selected"] and str(home) not in text
-            hits = "".join(k for k, v in RULES.items() if v[3] in text)
+            hits = "".join(k for k, v in grants_by_label.items() if v[3] in text)
             assert len(hits) == len(result.get("shared_context", [])) == len(text.splitlines())
             return hits or "-"
 
-        def check(filename, mode, suite=None):
+        def check(filename, mode, suite=None, group=None):
             with (ROOT / "eval/memory-recall" / filename).open(encoding="utf-8") as rows:
-                cases = [c for c in csv.DictReader(rows, delimiter="\t") if c.get("suite") == suite]
+                field, value = ("group", group) if group else ("suite", suite)
+                cases = [c for c in csv.DictReader(rows, delimiter="\t") if c.get(field) == value]
             assert cases
             hits = [recalled(c["query"]) for c in cases]
             exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))
             changes = [(c["query"], c[mode], hit) for c, hit in zip(cases, hits) if hit != c[mode]]
-            print(suite or mode, exact, "/", len(cases), "changed results", changes)
+            print(group or suite or mode, exact, "/", len(cases), "changed results", changes)
             assert not changes
 
         def revoke_all():
@@ -129,6 +149,8 @@ def run(home, binary, port):
                 for labels, suites in [
                     ("AB", ["holdout", "stress", "english", "en_final"]),
                     ("EF", ["reverse", "chinese", "zh_final"]),
+                    ("GH", []),
+                    ("JKL", []),
                 ]:
                     for label in labels:
                         grant(label, semantic=True)
@@ -136,8 +158,10 @@ def run(home, binary, port):
                         check("shared.tsv", "bilingual")
                         assert recalled("How should we check for regressions? List recorded conventions.") == "B"
                     for suite in suites:
-                        check("bilingual.tsv", "bilingual", suite)
-                    assert cache_size() == 2
+                        check("bilingual.tsv", "multi", suite)
+                    if labels != "AB":
+                        check("intents.tsv", "after", group=labels)
+                    assert cache_size() == len(labels)
                     revoke_all()
                     assert cache_size() == 0
 

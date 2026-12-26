@@ -18,7 +18,20 @@ CREATE TRIGGER IF NOT EXISTS shared_vectors_revoke AFTER UPDATE OF revoked ON sh
  DELETE FROM shared_vectors WHERE grant_id=new.id;
  END;";
 
-pub(super) type Vectors = [Unit; 3];
+pub(super) struct Vectors {
+    pub original: [Unit; 3],
+    pub contextual: Option<Unit>,
+}
+
+impl Vectors {
+    fn take(rows: &mut impl Iterator<Item = Unit>, contextual: bool) -> Self {
+        // Both callers check the exact vector count before decoding.
+        Self {
+            original: std::array::from_fn(|_| rows.next().unwrap()),
+            contextual: contextual.then(|| rows.next().unwrap()),
+        }
+    }
+}
 
 struct Entry {
     probe: Vec<u8>,
@@ -27,7 +40,11 @@ struct Entry {
 
 fn identity(port: u16, rule: &Rule) -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
-    hash.update(b"shared-v1");
+    if rule.english() {
+        hash.update(b"shared-v2-zh-context");
+    } else {
+        hash.update(b"shared-v1");
+    }
     hash.update(&port.to_le_bytes());
     for s in [
         memora_model::MODEL,
@@ -50,7 +67,9 @@ fn read(db: &Connection, port: u16, rule: &Rule) -> Option<Entry> {
             Ok((r.get(0)?, r.get(1)?))
         })
         .ok()?;
-    if raw.len() != 3 * DIM * 4 || probe.len() != DIM * 4 {
+    let contextual = rule.english();
+    let count = if contextual { 4 } else { 3 };
+    if raw.len() != count * DIM * 4 || probe.len() != DIM * 4 {
         return None;
     }
     let vectors = raw
@@ -66,9 +85,8 @@ fn read(db: &Connection, port: u16, rule: &Rule) -> Option<Entry> {
                 .collect();
             Unit::new(values).ok()
         })
-        .collect::<Option<Vec<_>>>()?
-        .try_into()
-        .ok()?;
+        .collect::<Option<Vec<_>>>()?;
+    let vectors = Vectors::take(&mut vectors.into_iter(), contextual);
     Some(Entry { probe, vectors })
 }
 
@@ -82,7 +100,12 @@ fn publish(db: &Connection, port: u16, probe: &Unit, updates: &[(&Rule, &Vectors
     tx.execute_batch(SCHEMA)?;
     let probe = probe.bytes();
     for (rule, vectors) in updates {
-        let bytes = vectors.iter().flat_map(Unit::bytes).collect::<Vec<_>>();
+        let bytes = vectors
+            .original
+            .iter()
+            .chain(&vectors.contextual)
+            .flat_map(Unit::bytes)
+            .collect::<Vec<_>>();
         tx.execute(
             "INSERT OR REPLACE INTO shared_vectors
         SELECT g.id,?1,?2,?3 FROM shared_grant g JOIN shared_policy p ON p.grant_id=g.id
@@ -123,22 +146,30 @@ fn batch(
     mut infer: impl FnMut(&[&str], Duration) -> Result<Vec<Unit>>,
 ) -> Result<(Vec<Unit>, Vec<Vectors>)> {
     let start = Instant::now();
-    let statements = rules
-        .iter()
-        .map(|r| format!("{} — {}", r.condition, r.content))
-        .collect::<Vec<_>>();
     let mut cached = rules.iter().map(|r| read(db, port, r)).collect::<Vec<_>>();
     loop {
+        // Allocate the two formatted strings only on misses, including retries.
+        let statements = rules
+            .iter()
+            .zip(&cached)
+            .filter(|(_, hit)| hit.is_none())
+            .map(|(r, _)| {
+                let statement = format!("{} — {}", r.condition, r.content);
+                let contextual = r
+                    .english()
+                    .then(|| format!("适用条件：{}。工作约定：{}", r.condition, r.content));
+                (r, statement, contextual)
+            })
+            .collect::<Vec<_>>();
         let mut inputs = queries.to_vec();
         inputs.push(PROBE);
-        for ((rule, text), entry) in rules.iter().zip(&statements).zip(&cached) {
-            if entry.is_none() {
-                inputs.extend([
-                    rule.condition.as_str(),
-                    text.as_str(),
-                    rule.content.as_str(),
-                ]);
-            }
+        for (rule, text, contextual) in &statements {
+            inputs.extend([
+                rule.condition.as_str(),
+                text.as_str(),
+                rule.content.as_str(),
+            ]);
+            inputs.extend(contextual.as_deref());
         }
         let remaining = BUDGET.saturating_sub(start.elapsed());
         ensure!(!remaining.is_zero(), "shared embedding deadline");
@@ -165,7 +196,7 @@ fn batch(
                 Some(hit) => hit.vectors,
                 None => {
                     misses.push(i);
-                    std::array::from_fn(|_| fresh.next().unwrap())
+                    Vectors::take(&mut fresh, rules[i].english())
                 }
             });
         }
@@ -221,7 +252,8 @@ mod tests {
                     PROBE,
                     "before merge",
                     "before merge — Run the checks",
-                    "Run the checks"
+                    "Run the checks",
+                    "适用条件：before merge。工作约定：Run the checks"
                 ]
             );
             encoded(texts, 0)
@@ -258,10 +290,13 @@ mod tests {
             counts.push(texts.len());
             encoded(texts, 1)
         })?;
-        assert_eq!(counts, [2, 5]);
-        assert_eq!(vectors[0][2].values()[1], 1.);
-        assert_eq!(read(&db, 123, &rule).unwrap().vectors[0].values()[1], 1.);
-        db.execute("UPDATE shared_vectors SET vectors=zeroblob(12288)", [])?;
+        assert_eq!(counts, [2, 6]);
+        assert_eq!(vectors[0].original[2].values()[1], 1.);
+        assert_eq!(
+            read(&db, 123, &rule).unwrap().vectors.original[0].values()[1],
+            1.
+        );
+        db.execute("UPDATE shared_vectors SET vectors=zeroblob(16384)", [])?;
         assert!(read(&db, 123, &rule).is_none());
         Ok(())
     }
@@ -292,16 +327,48 @@ mod tests {
                     PROBE,
                     "deploy",
                     "deploy — Take a backup",
-                    "Take a backup"
+                    "Take a backup",
+                    "适用条件：deploy。工作约定：Take a backup"
                 ]
             );
             let mut out = encoded(&texts[..2], 0)?;
             out.extend(encoded(&texts[2..], 1)?);
             Ok(out)
         })?;
-        assert_eq!(result[0][2].values()[1], 1.);
-        assert_eq!(result[1][2].values()[0], 1.);
+        assert_eq!(result[0].original[2].values()[1], 1.);
+        assert_eq!(result[1].original[2].values()[0], 1.);
         assert!(read(&db, 123, &second).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_cache_formats_decode_in_grant_order() -> Result<()> {
+        let (db, first) = fixture()?;
+        db.execute_batch(
+            "INSERT INTO shared_grant VALUES(2,'two',NULL,'提交变更','需要评审');
+            INSERT INTO shared_policy VALUES(2,1);",
+        )?;
+        let second = Rule {
+            id: 2,
+            reference: "two".into(),
+            condition: "提交变更".into(),
+            content: "需要评审".into(),
+            ..first.clone()
+        };
+        for n in [9, 2] {
+            let (_, hits) = batch(&db, 123, &["query"], &[&first, &second], |texts, _| {
+                assert_eq!(texts.len(), n);
+                let mut rows = encoded(&texts[..2], 0)?;
+                if n == 9 {
+                    rows.extend(encoded(&texts[2..6], 1)?);
+                    rows.extend(encoded(&texts[6..], 2)?);
+                }
+                Ok(rows)
+            })?;
+            assert_eq!(hits[0].contextual.as_ref().unwrap().values()[1], 1.);
+            assert_eq!(hits[1].original[0].values()[2], 1.);
+            assert!(hits[1].contextual.is_none());
+        }
         Ok(())
     }
 
