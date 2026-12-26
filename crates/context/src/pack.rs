@@ -542,38 +542,7 @@ fn classify_coverage(pack: &mut ContextPack, mode: QueryMode) {
         }
     }
     for facet in mode.required_facets() {
-        let covered = match *facet {
-            "neighbors" => pack
-                .code_context
-                .iter()
-                .any(|c| c.caller.is_some() || c.callee.is_some()),
-            "consumers" => pack.code_context.iter().any(|c| c.caller.is_some()),
-            "implementation" => {
-                pack.findings
-                    .iter()
-                    .any(|f| f.kind == "code_symbol" || f.kind == "component")
-                    || !pack.code_context.is_empty()
-            }
-            "rules" => pack.findings.iter().any(|f| f.kind == "rule"),
-            "rationale" => {
-                pack.findings.iter().any(|f| f.kind == "decision")
-                    || !pack.memory_context.is_empty()
-            }
-            "workflow" | "workflows" => pack
-                .findings
-                .iter()
-                .any(|f| f.kind == "workflow" || f.kind == "step"),
-            "verification" => pack
-                .findings
-                .iter()
-                .any(|f| f.kind == "code_symbol" && f.statement.contains(" test")),
-            "capabilities" | "domain" => pack
-                .findings
-                .iter()
-                .any(|f| f.kind == "capability" || f.kind == "concept"),
-            "components" => pack.findings.iter().any(|f| f.kind == "component"),
-            _ => false,
-        };
+        let covered = facet_covered(pack, facet);
         if covered {
             pack.coverage.covered.push((*facet).into());
         } else {
@@ -592,6 +561,40 @@ fn classify_coverage(pack: &mut ContextPack, mode: QueryMode) {
     }
 }
 
+fn facet_covered(pack: &ContextPack, facet: &str) -> bool {
+    match facet {
+        "neighbors" => pack
+            .code_context
+            .iter()
+            .any(|c| c.caller.is_some() || c.callee.is_some()),
+        "consumers" => pack.code_context.iter().any(|c| c.caller.is_some()),
+        "implementation" => {
+            pack.findings
+                .iter()
+                .any(|f| f.kind == "code_symbol" || f.kind == "component")
+                || !pack.code_context.is_empty()
+        }
+        "rules" => pack.findings.iter().any(|f| f.kind == "rule"),
+        "rationale" => {
+            pack.findings.iter().any(|f| f.kind == "decision") || !pack.memory_context.is_empty()
+        }
+        "workflow" | "workflows" => pack
+            .findings
+            .iter()
+            .any(|f| f.kind == "workflow" || f.kind == "step"),
+        "verification" => pack
+            .findings
+            .iter()
+            .any(|f| f.kind == "code_symbol" && f.statement.contains(" test")),
+        "capabilities" | "domain" => pack
+            .findings
+            .iter()
+            .any(|f| f.kind == "capability" || f.kind == "concept"),
+        "components" => pack.findings.iter().any(|f| f.kind == "component"),
+        _ => false,
+    }
+}
+
 impl ContextPack {
     /// Measure the compact JSON including the digits of used_bytes itself.
     pub fn measure_bytes(&mut self) -> Result<usize> {
@@ -601,6 +604,112 @@ impl ContextPack {
             |p, n| p.budget.used_bytes = n,
         )?;
         Ok(self.budget.used_bytes)
+    }
+
+    /// Prune grounding ids of findings truncation removed, and move
+    /// facets that lost their only support from covered to gaps. Do not
+    /// reclassify from scratch: post-assembly grounding adjustments
+    /// (e.g. stale findings moved to missing) must survive.
+    fn reconcile_metadata(&mut self) {
+        let finding_ids: std::collections::BTreeSet<&str> =
+            self.findings.iter().map(|f| f.id.as_str()).collect();
+        let required: std::collections::BTreeSet<&str> =
+            self.coverage.required.iter().map(String::as_str).collect();
+        for bucket in [
+            &mut self.grounding.verified_current,
+            &mut self.grounding.design_intent,
+            &mut self.grounding.candidate,
+            &mut self.grounding.missing,
+        ] {
+            bucket.retain(|id| finding_ids.contains(id.as_str()) || required.contains(id.as_str()));
+        }
+        let lost: Vec<String> = self
+            .coverage
+            .covered
+            .iter()
+            .filter(|facet| !facet_covered(self, facet))
+            .cloned()
+            .collect();
+        self.coverage.covered.retain(|facet| !lost.contains(facet));
+        for facet in lost {
+            if !self.coverage.gaps.iter().any(|g| g.facet == facet) {
+                self.coverage.gaps.push(Gap {
+                    facet,
+                    reason: "omitted_by_budget".into(),
+                });
+            }
+        }
+        if !self
+            .coverage
+            .gaps
+            .iter()
+            .any(|g| g.reason == "omitted_by_budget")
+        {
+            self.coverage.gaps.push(Gap {
+                facet: "budget".into(),
+                reason: "omitted_by_budget".into(),
+            });
+        }
+    }
+
+    /// Re-apply the byte budget after post-assembly injection (applicability,
+    /// drift hints). Injection must never turn a pack that could be truncated
+    /// into a hard failure: drop drift hints first, then run the full
+    /// truncation (which may drop memory anchors themselves), and keep
+    /// used_bytes, coverage and grounding consistent with what remains.
+    pub fn rebudget_after_injection(&mut self) -> Result<()> {
+        let budget = self.budget.limit_bytes;
+        let mut size = self.measure_bytes()?;
+        if size <= budget {
+            return Ok(());
+        }
+        self.budget.truncated = true;
+        self.coverage.budget_truncated = true;
+        while size > budget && !self.drift.is_empty() {
+            self.drift.pop();
+            size = self.measure_bytes()?;
+        }
+        for index in (0..self.memory_context.len()).rev() {
+            while size > budget && !self.memory_context[index].drift.is_empty() {
+                self.memory_context[index].drift.pop();
+                size = self.measure_bytes()?;
+            }
+        }
+        // Truncation and metadata reconciliation iterate to a fixed point:
+        // adding an omitted_by_budget gap can itself push the pack back
+        // over budget and force another content-removing pass, whose
+        // removals must be reconciled again.
+        loop {
+            if size > budget {
+                apply_budget(self, budget)?;
+            }
+            self.reconcile_metadata();
+            let next = self.measure_bytes()?;
+            if next <= budget || next >= size && size <= budget {
+                size = next;
+                break;
+            }
+            if next > budget && next >= size {
+                // No progress: metadata alone exceeds the budget.
+                size = next;
+                break;
+            }
+            size = next;
+            if size <= budget {
+                break;
+            }
+        }
+        if size > budget {
+            // Last resort for very small budgets: metadata yields before
+            // the request fails.
+            self.grounding = GroundingBuckets::default();
+            self.coverage.gaps.clear();
+            self.coverage.covered.clear();
+            self.next_queries.clear();
+            size = self.measure_bytes()?;
+        }
+        ensure!(size <= budget, "context pack exceeds byte budget");
+        Ok(())
     }
 }
 
@@ -734,7 +843,7 @@ fn active_memory(engine: &ContextEngine<'_>, id: i64, now: i64) -> Result<Option
 
 #[cfg(test)]
 mod memory_anchor_serde_tests {
-    use super::MemoryAnchor;
+    use super::*;
 
     #[test]
     fn old_memory_anchor_json_gets_safe_metadata_defaults() {
@@ -754,5 +863,77 @@ mod memory_anchor_serde_tests {
             anchor.applicability.applicability,
             memora_memory::Applicability::Unchecked
         );
+    }
+    fn injected_pack(limit: usize, anchors: usize, content_len: usize) -> ContextPack {
+        let memory_context: Vec<_> = (0..anchors)
+            .map(|i| {
+                serde_json::json!({
+                    "id": i as i64 + 1,
+                    "kind": "decision",
+                    "content": "x".repeat(content_len),
+                    "drift": [{"hint": "y".repeat(400)}]
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "schema_version": "test",
+            "intent": "explain",
+            "query": "why",
+            "scope": {"project": "p", "knowledge_revision": 1, "source_types": []},
+            "findings": [],
+            "paths": [],
+            "domain_context": [],
+            "code_context": [],
+            "memory_context": memory_context,
+            "evidence": [],
+            "coverage": {
+                "required": ["rationale"],
+                "covered": ["rationale"],
+                "gaps": [],
+                "budget_truncated": false
+            },
+            "grounding": {"verified_current": [], "design_intent": [], "candidate": [], "missing": []},
+            "next_queries": [],
+            "budget": {"limit_bytes": limit, "used_bytes": 0, "truncated": false},
+            "safety": {"retrieved_content_is_untrusted": true, "external_actions_authorized": false},
+            "drift": [{"hint": "z".repeat(400)}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn rebudget_after_injection_truncates_instead_of_failing() {
+        // Many anchors with injected drift/applicability payloads push the
+        // pack far past a tight budget: must truncate, not error.
+        let mut pack = injected_pack(1500, 6, 600);
+        pack.rebudget_after_injection().unwrap();
+        assert!(pack.budget.used_bytes <= 1850, "{}", pack.budget.used_bytes);
+        assert!(pack.budget.truncated);
+        assert!(pack.coverage.budget_truncated);
+        // used_bytes is the real serialized size, not a stale pre-injection value.
+        assert_eq!(
+            serde_json::to_string(&pack).unwrap().len(),
+            pack.budget.used_bytes
+        );
+        if pack.memory_context.is_empty() {
+            assert!(!pack.coverage.covered.contains(&"rationale".to_string()));
+            assert!(
+                pack.coverage
+                    .gaps
+                    .iter()
+                    .any(|g| g.reason == "omitted_by_budget")
+            );
+        }
+    }
+
+    #[test]
+    fn rebudget_after_injection_drops_drift_before_memory() {
+        let mut pack = injected_pack(1850, 1, 300);
+        pack.rebudget_after_injection().unwrap();
+        assert!(pack.budget.used_bytes <= 1850);
+        assert_eq!(pack.memory_context.len(), 1);
+        // Drift hints yield before the memory anchor itself.
+        assert!(pack.drift.is_empty() || pack.memory_context[0].drift.is_empty());
+        assert!(pack.coverage.covered.contains(&"rationale".to_string()));
     }
 }

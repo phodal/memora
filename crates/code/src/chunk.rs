@@ -41,8 +41,11 @@ pub fn split(node: Node, src: &str, docs: &str) -> Vec<Chunk> {
         }
     }
     let first = node.start_position().row + 1;
-    let source = src[node.byte_range()].lines().map(redacted_line);
-    let mut chunks = pack_lines(source, first, &boundaries);
+    // Span-aware redaction, same as navigation: a multi-line credential
+    // continuation must not enter the index just because its own line
+    // does not match the per-line secret detector.
+    let redacted = crate::navigation::redact_source(&src[node.byte_range()]);
+    let mut chunks = pack_lines(redacted.lines(), first, &boundaries);
     // Keep documentation for retrieval but not in the displayed source range.
     if let Some((first, tail)) = chunks.split_first_mut() {
         let signature = first

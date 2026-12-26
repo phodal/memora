@@ -555,6 +555,7 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
                     now,
                 )?;
             }
+            pack.rebudget_after_injection()?;
             json!(pack)
         }
         Command::KnowledgeReview { id, action } => json!({
