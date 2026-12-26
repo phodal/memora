@@ -253,7 +253,7 @@ impl MemoraService {
                     reconcile::guard(self, ids, now, &mut conflicts)
                 })?;
         for notice in &conflicts {
-            if context.text.len() + notice.len() + 1 <= request.budget {
+            if context.text.len() + notice.len() < request.budget {
                 context.text.push_str(notice);
                 context.text.push('\n');
             }

@@ -118,12 +118,56 @@ def run(binary, root, server):
     assert "Preserve the idempotency" not in cli("recall", "payment retries")["text"]
 
 
+def check_owner(binary, root, server):
+    # Separate locally trusted Git roots, shared DB, no access to owner source rows.
+    a, b = root / "owner", root / "linked"
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "-c", "commit.gpgsign=false", *args], cwd=root, check=True)
+
+    def cli(repo, *args, denied=False):
+        proc = subprocess.run([binary, "--db", root / "db.sqlite", "--project", repo,
+                               "--home", root, *map(str, args)], capture_output=True, text=True,
+                              timeout=15)
+        if denied:
+            assert proc.returncode, proc.stdout
+            return
+        assert not proc.returncode, proc.stderr
+        return json.loads(proc.stdout)
+
+    git("init", "-q", "owner")
+    (a / "pay.rs").write_text("fn retry(key: String) -> String { key }")
+    git("-C", "owner", "add", "pay.rs")
+    git("-C", "owner", "commit", "-qm", "pay")
+    git("-C", "owner", "worktree", "add", "-q", "--detach", "../linked", "HEAD")
+    for repo, claim in [(a, "Preserve the idempotency key on payment retries."),
+                        (b, "Generate a new idempotency key on payment retries.")]:
+        key = cli(repo, "store", claim, "--scope", "repository")
+        cli(repo, "review", key, "approve")
+    cli(a, "locus", 1, "--path", "pay.rs")
+    pair, = cli(a, "reconcile")
+    args = ("reconcile", "--inspect", pair["id"], "--chat-port", server.server_port, "--stage-for")
+    server.case = "grounded"
+    before = len(server.inputs)
+    cli(a, *args, 2, denied=True)
+    assert len(server.inputs) == before
+    suggestion = cli(a, *args, 1)["suggestion"]
+    assert cli(b, "reconcile", "--suggestions") == []
+    cli(b, "reconcile", "--approve-suggestion", suggestion, denied=True)
+    replacement = cli(a, "reconcile", "--approve-suggestion", suggestion)["memory"]
+    assert cli(b, "explain", replacement)["evidence"] == []
+    assert "Preserve" not in cli(b, "recall", "payment retries")["text"]
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            run(sys.argv[1] if len(sys.argv) > 1 else "target/debug/memora", Path(tmp), server)
+            binary = sys.argv[1] if len(sys.argv) > 1 else "target/debug/memora"
+            run(binary, Path(tmp), server)
+            with tempfile.TemporaryDirectory() as extra:
+                check_owner(binary, Path(extra), server)
         finally:
             server.shutdown()
             thread.join()

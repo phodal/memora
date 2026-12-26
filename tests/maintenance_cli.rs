@@ -200,3 +200,56 @@ fn bounded_passes_resume_and_a_stopped_plan_stays_stopped() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn resume_recovers_an_enabled_plan_without_replaying_the_first_page() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let _stop = Cleanup(root);
+    fs::write(root.join("AGENTS.md"), "Require owner review.")?;
+    fs::write(root.join("CLAUDE.md"), "Verify deployment.")?;
+    let initial = read(
+        root,
+        &[
+            "init",
+            "--sources",
+            "project,claude",
+            "--scan-limit",
+            "1",
+            "--seconds",
+            "1",
+        ],
+    );
+    assert_eq!(initial["counts"]["live_records"], 1);
+    // A killed worker leaves its enabled flag, stale PID and last committed cursor.
+    let db = rusqlite::Connection::open(root.join("db.sqlite"))?;
+    db.execute("UPDATE maintenance_plan SET enabled=1,worker=123456", [])?;
+    drop(db);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_memora"))
+        .current_dir(root)
+        .args([
+            "--db",
+            "db.sqlite",
+            "--project",
+            ".",
+            "--home",
+            ".",
+            "daemon",
+            "resume",
+        ])
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut recovered = false;
+    while Instant::now() < deadline && child.try_wait()?.is_none() {
+        if read(root, &["status"])["counts"]["live_records"] == 2 {
+            recovered = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    read(root, &["daemon", "stop"]);
+    assert!(child.wait()?.success());
+    assert!(recovered);
+    assert_eq!(read(root, &["daemon", "resume"])["running"], false);
+    Ok(())
+}

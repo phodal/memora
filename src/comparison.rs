@@ -245,9 +245,10 @@ pub(crate) fn inspect(service: &MemoraService, id: i64, port: Option<u16>) -> Re
         .context("missing comparison evidence")?;
     ensure!(
         rows.len() == 2
-            && rows
-                .iter()
-                .all(|r| r["verification"]["state"] == "verified"),
+            && rows.iter().all(|r| matches!(
+                r["verification"]["state"].as_str(),
+                Some("verified" | "repository_approved")
+            )),
         "both sources must be verifiable before model review"
     );
     let mut inputs = Evidence::new();
@@ -342,6 +343,7 @@ fn validate_action(
     target: i64,
     advice: &Value,
     inputs: &Evidence,
+    pair: i64,
 ) -> Result<()> {
     let action: Advice = serde_json::from_value(advice.clone())?;
     validate(&action, inputs)?;
@@ -355,12 +357,18 @@ fn validate_action(
         ensure!(action.revision != e.memory.content, "unchanged revision");
         if e.scope == "repository" {
             // A local reviewer cannot implicitly publish raw project evidence.
+            let report = service.inspect_comparison(pair, crate::now())?;
+            let public: Vec<_> = report["records"]
+                .as_array()
+                .context("missing records")?
+                .iter()
+                .filter(|row| row["scope"] == "repository")
+                .filter_map(|row| row["claim"]["content"].as_str())
+                .collect();
             ensure!(
-                action.revision.lines().all(|l| e
-                    .memory
-                    .content
-                    .lines()
-                    .any(|s| l.trim() == s.trim())),
+                action.revision.lines().all(|l| public
+                    .iter()
+                    .any(|claim| claim.lines().any(|s| l.trim() == s.trim()))),
                 "new shared wording requires an explicit repository proposal"
             );
         }
@@ -382,7 +390,7 @@ pub fn stage(service: &MemoraService, pair: i64, target: i64, port: u16) -> Resu
     let advice = &report["preview"]["advice"];
     let (current, inputs) = snapshot(service, pair, target)?;
     ensure!(current == digest, "sources changed during generation");
-    validate_action(service, target, advice, &inputs)?;
+    validate_action(service, target, advice, &inputs, pair)?;
     db.execute("INSERT OR IGNORE INTO comparison_suggestion(project,pair,target,digest,advice,created_at) VALUES(?,?,?,?,?,?)",params![service.project(),pair,target,digest,advice.to_string(),crate::now()])?;
     let mut result = find()?.context("missing suggestion")?;
     result["advice"] = advice.clone();
@@ -428,7 +436,7 @@ pub fn decide(service: &MemoraService, id: i64, approve: bool) -> Result<Value> 
     let (pair,target,digest,raw):(i64,i64,String,String)=db.query_row("SELECT pair,target,digest,advice FROM comparison_suggestion WHERE id=? AND project=? AND state='pending'",params![id,service.project()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
     let (fresh, inputs) = snapshot(service, pair, target)?;
     ensure!(fresh == digest, "stale suggestion: evidence changed");
-    validate_action(service, target, &serde_json::from_str(&raw)?, &inputs)?;
+    validate_action(service, target, &serde_json::from_str(&raw)?, &inputs, pair)?;
     let result = service.confirm_suggestion(id, &digest, version, crate::now())?;
     Ok(json!({"suggestion":id,"state":"approved","memory":result}))
 }

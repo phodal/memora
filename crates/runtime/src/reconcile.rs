@@ -389,6 +389,23 @@ impl MemoraService {
                 e.memory.state == memora_memory::State::Active,
                 "review state changed"
             );
+            // A repository read grant carries the published statement only.
+            // Do not mislabel a redacted source list as an orphan or consult
+            // underlying private evidence in the receiving worktree.
+            if e.scope == "repository"
+                && !self
+                    .connection()
+                    .prepare_cached("SELECT 1 FROM memory WHERE id=? AND project=?")?
+                    .exists(params![key, self.project()])?
+            {
+                let applicable = !crate::applicability::evaluate(self, key, now)?
+                    .applicability
+                    .withheld_from_default_recall();
+                records.push(serde_json::json!({"claim":e.memory,"scope":e.scope,
+                    "verification":{"state":if applicable{"repository_approved"}else{"stale"}},
+                    "references":[],"observations":[],"commits":[]}));
+                continue;
+            }
             let verdict = crate::verify::verify_memory(self, key, now)?;
             let mut stmt=self.connection().prepare(
                 "SELECT DISTINCT c.commit_sha FROM work_checkpoint_commit c

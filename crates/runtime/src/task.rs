@@ -212,7 +212,7 @@ impl TaskContext {
                 omitted_lines: self.omitted_lines,
                 omitted: self.omitted,
                 shared_context: vec![],
-                conflicts: vec![],
+                conflicts: self.conflicts.clone(),
                 evidence: vec![],
                 coverage: self.coverage.clone(),
             };

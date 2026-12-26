@@ -220,6 +220,7 @@ mod tests {
             omitted,
             coverage: "evidence".into(),
             shared_context: vec![],
+            conflicts: vec![],
             evidence: rows,
         }
     }
