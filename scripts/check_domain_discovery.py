@@ -266,7 +266,7 @@ def score(reports):
                           ("Revoke", "Revoked"), ("Reopen", "Pending")]:
         has("memory", "Memory::transition", "mapping", action, f"Ok({state})")
     has("memory", "Memory::transition", "branch_check", "Approve", "current == self.replaces")
-    has("memory", "MemoryStore::propose", "branch_check", "prev.topic == p.topic")
+    has("memory", "MemoryStore::propose_with_scope", "branch_check", "prev.topic == p.topic")
     has("code", "AutoQueue::commit_if", "conditional_write", "wanted=1")
     has("code", "AutoQueue::commit_if", "checks", "batch.0.len() == vectors.len()", "active()")
     has("code", "AutoQueue::commit_if", "branch_check", "n == 1", diagnostic=True)
