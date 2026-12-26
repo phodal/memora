@@ -2,6 +2,7 @@
 //! channel. Nothing in the task or MCP arguments selects a wider scope.
 use crate::MemoraService;
 mod matching;
+mod vectors;
 use anyhow::Result;
 #[cfg(feature = "workbench")]
 pub(crate) use matching::Decision;

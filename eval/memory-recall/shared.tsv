@@ -1,25 +1,25 @@
-query	expected	p3	keywords	semantic
-交付验收的约定	A	A	A	A
-回归测试有哪些约定	B	B	B	B
-回归测试、交付验收分别应该怎么做？	AB	-	AB	AB
-发版时怎样检验交付物质量	A	-	-	A
-怎么确认这次上线交付符合要求	A	-	-	A
-验收这版功能一般怎么做	A	-	-	A
-What should we check before handing over a feature?	A	-	-	-
-How do we verify acceptance criteria at delivery?	A	-	-	A
-怎么验证修好的缺陷不会再次出现	B	-	-	B
-修改后要补哪些回归用例	B	-	-	B
-How should we check for regressions?	B	-	-	-
-What should I add to keep this bug from coming back?	B	-	-	-
-验收交付物，同时做回归检查	AB	-	-	AB
-发布前确认交付结果并执行回归测试	AB	B	B	AB
-合并分支时怎么处理冲突	-	-	-	-
-如何生成一份测试覆盖率报告	-	-	-	-
-前端单元测试框架选哪个	-	-	-	-
-检查自动化脚本的语法错误	-	-	-	-
-何时可以提测	-	-	-	-
-给客户写一份交付日期延期通知	-	-	-	-
-Does this column need a migration?	-	-	-	-
-Estimate the compiler speedup	-	-	-	-
-fit a regression model to latency data	-	-	-	-
-查看本次构建耗时	-	-	-	-
+query	expected	p3	keywords	semantic	bilingual
+交付验收的约定	A	A	A	A	A
+回归测试有哪些约定	B	B	B	B	B
+回归测试、交付验收分别应该怎么做？	AB	-	AB	AB	AB
+发版时怎样检验交付物质量	A	-	-	A	A
+怎么确认这次上线交付符合要求	A	-	-	A	A
+验收这版功能一般怎么做	A	-	-	A	A
+What should we check before handing over a feature?	A	-	-	-	-
+How do we verify acceptance criteria at delivery?	A	-	-	A	A
+怎么验证修好的缺陷不会再次出现	B	-	-	B	B
+修改后要补哪些回归用例	B	-	-	B	B
+How should we check for regressions?	B	-	-	-	B
+What should I add to keep this bug from coming back?	B	-	-	-	B
+验收交付物，同时做回归检查	AB	-	-	AB	AB
+发布前确认交付结果并执行回归测试	AB	B	B	AB	AB
+合并分支时怎么处理冲突	-	-	-	-	-
+如何生成一份测试覆盖率报告	-	-	-	-	-
+前端单元测试框架选哪个	-	-	-	-	-
+检查自动化脚本的语法错误	-	-	-	-	-
+何时可以提测	-	-	-	-	-
+给客户写一份交付日期延期通知	-	-	-	-	-
+Does this column need a migration?	-	-	-	-	-
+Estimate the compiler speedup	-	-	-	-	-
+fit a regression model to latency data	-	-	-	-	-
+查看本次构建耗时	-	-	-	-	-

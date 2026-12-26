@@ -1,11 +1,8 @@
 //! Only opted-in conditions and their approved wording may be scored on
 //! loopback. The model never decides conflicts or permissions.
-use super::Rule;
+use super::{Rule, vectors};
 use rusqlite::Connection;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SHARED: usize = 3;
 const MAX_CONDITIONS: usize = 24;
@@ -75,7 +72,7 @@ fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
 pub(super) fn choose(db: &Connection, rules: &[Rule], task: &str, semantic: bool) -> Vec<Rule> {
     rank(rules, task, semantic, |pending| {
         let settings = memora_model::Settings::read(db)?;
-        score(settings.embedding, task, pending)
+        score(db, settings.embedding, task, pending)
     })
 }
 
@@ -135,53 +132,97 @@ fn rank(
 
 // A client may include output instructions alongside the actual question.
 // Embed both the whole task and up to three independent sentences in one batch.
-fn score(port: u16, task: &str, pending: &[&Rule]) -> anyhow::Result<Vec<f32>> {
-    let statements = pending
+fn score(db: &Connection, port: u16, task: &str, pending: &[&Rule]) -> anyhow::Result<Vec<f32>> {
+    let inputs = query_inputs(task);
+    let (queries, conditions) = vectors::encode(db, port, &inputs, pending)?;
+    Ok(pending
         .iter()
-        .map(|r| format!("{} — {}", r.condition, r.content))
-        .collect::<Vec<_>>();
-    let mut inputs = vec![task];
-    inputs.extend(
-        task.split(['。', '！', '？', '\n', '?', '!'])
-            .map(str::trim)
-            .filter(|s| s.chars().count() >= 4 && *s != task)
-            .take(3),
-    );
-    let count = inputs.len();
-    for (rule, text) in pending.iter().zip(&statements) {
-        inputs.extend([rule.condition.as_str(), text.as_str()]);
-    }
-    let client = memora_model::client_with_timeout(Duration::from_millis(750));
-    let vectors = memora_model::encode(&client, port, &inputs)?;
-    let (queries, conditions) = vectors.split_at(count);
-    Ok(similarities(queries, conditions))
-}
-
-fn similarities(queries: &[memora_model::Unit], conditions: &[memora_model::Unit]) -> Vec<f32> {
-    conditions
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|[trigger, statement]| {
+        .zip(conditions)
+        .map(|(rule, terms)| {
             queries
                 .iter()
-                .map(|query| {
-                    let similarity = |v: &memora_model::Unit| {
-                        query
-                            .values()
-                            .iter()
-                            .zip(v.values())
-                            .map(|(a, b)| a * b)
-                            .sum::<f32>()
-                    };
-                    let a = similarity(trigger);
-                    let b = similarity(statement);
-                    // A generic term in one input alone is insufficient.
-                    if a.min(b) < 0.5 { 0. } else { (a + b) * 0.5 }
-                })
+                .zip(&inputs)
+                .map(|(q, text)| similarity(q, &terms, across_languages(text, &rule.content)))
                 .fold(0f32, f32::max)
         })
-        .collect()
+        .collect())
+}
+
+fn query_inputs(task: &str) -> Vec<&str> {
+    let mut inputs = vec![task];
+    // Keep all three original sentence slots. With spare capacity also
+    // retain question punctuation when the client appends instructions.
+    let mut question = None;
+    for part in task.split_inclusive(['。', '！', '？', '\n', '?', '!']) {
+        let sentence = part.trim();
+        let stem = sentence
+            .trim_end_matches(['。', '！', '？', '?', '!'])
+            .trim_end();
+        if stem.chars().count() < 4 || inputs.contains(&stem) {
+            continue;
+        }
+        inputs.push(stem);
+        if inputs.len() == 4 {
+            return inputs;
+        }
+        if sentence.ends_with(['?', '？']) && sentence != task {
+            question.get_or_insert(sentence);
+        }
+    }
+    inputs.extend(question);
+    inputs
+}
+
+// Limit the bilingual path to clear Han/Latin pairs. Other scripts, code
+// fragments and same-language tasks keep the original matching threshold.
+fn across_languages(query: &str, summary: &str) -> bool {
+    let script = |s: &str| {
+        let han = s
+            .chars()
+            .filter(|c| matches!(*c, '\u{3400}'..='\u{9fff}'))
+            .count();
+        let latin = s.chars().filter(char::is_ascii_alphabetic).count();
+        if han >= 3 {
+            1
+        } else if han == 0 && latin >= 8 {
+            -1
+        } else {
+            0
+        }
+    };
+    script(query) * script(summary) == -1
+}
+
+fn similarity(
+    query: &memora_model::Unit,
+    [trigger, statement, summary]: &vectors::Vectors,
+    cross: bool,
+) -> f32 {
+    let cosine = |v: &memora_model::Unit| {
+        query
+            .values()
+            .iter()
+            .zip(v.values())
+            .map(|(x, y)| x * y)
+            .sum::<f32>()
+    };
+    let a = cosine(trigger);
+    let b = cosine(statement);
+    let base = if a.min(b) < 0.5 { 0. } else { (a + b) * 0.5 };
+    if !cross || base >= MIN_COSINE {
+        return base;
+    }
+    let c = cosine(summary);
+    // Cross-language paraphrases can describe the approved action without
+    // translating its short trigger. Require corroboration in this sentence.
+    // One of the three views must still meet the full cosine threshold.
+    // A short topic can be relevant while the approved action is unrelated.
+    // Withhold the extra boost if the trigger outpaces that action by > 0.10.
+    if a >= 0.45 && b.min(c) >= 0.50 && (a + b + c) / 3.0 >= 0.55 && a - c <= 0.10 {
+        a.max(b).max(c)
+    } else {
+        base
+    }
 }
 
 #[cfg(test)]
@@ -285,6 +326,51 @@ mod tests {
     }
 
     #[test]
+    fn preserve_questions_with_output_instructions_and_bound_batch_size() {
+        let task = "What should we check? List previously recorded conventions.";
+        assert_eq!(
+            query_inputs(task),
+            [
+                task,
+                "What should we check",
+                "List previously recorded conventions.",
+                "What should we check?"
+            ]
+        );
+        let task = "First? Second! 第三条规则。Last.";
+        assert_eq!(query_inputs(task), [task, "First", "Second", "第三条规则"]);
+    }
+
+    #[test]
+    fn bilingual_matching_needs_a_strong_view_and_corroboration() {
+        let latin = "Check before deploying";
+        let han = "提交前运行测试";
+        assert!(across_languages(latin, han) && across_languages(han, latin));
+        for other in [han, "CI", "回滚", "use npm 安装"] {
+            assert!(!across_languages(han, other));
+        }
+        let unit = |x: f32| {
+            let mut v = vec![0.; memora_model::DIM];
+            v[0] = x;
+            v[1] = (1.0 - x * x).sqrt();
+            memora_model::Unit::new(v).unwrap()
+        };
+        let q = unit(1.);
+        let supported = [unit(0.48), unit(0.55), unit(0.66)];
+        assert!(similarity(&q, &supported, true) >= MIN_COSINE);
+        assert!(similarity(&q, &supported, false) < MIN_COSINE);
+        for weak in [
+            [0.44, 0.56, 0.8],
+            [0.6, 0.58, 0.61],
+            [0.46, 0.51, 0.63],
+            [0.8, 0.49, 0.75],
+            [0.65, 0.58, 0.51],
+        ] {
+            assert!(similarity(&q, &weak.map(unit), true) < MIN_COSINE);
+        }
+    }
+
+    #[test]
     fn semantic_match_requires_both_signals_in_the_same_sentence() {
         let vector = |x: f32, y: f32| {
             let mut v = vec![0.; memora_model::DIM];
@@ -293,16 +379,11 @@ mod tests {
             memora_model::Unit::new(v).unwrap()
         };
         let queries = [vector(0., 1.), vector(1., 0.)];
-        let scores = similarities(
-            &queries,
-            &[
-                vector(1., 0.),
-                vector(1., 1.),
-                vector(1., 0.),
-                vector(0., 1.),
-            ],
-        );
-        assert!(scores[0] > MIN_COSINE);
-        assert_eq!(scores[1], 0.);
+        let aligned = [vector(1., 0.), vector(1., 1.), vector(1., 0.)];
+        let split = [vector(1., 0.), vector(0., 1.), vector(1., 0.)];
+        assert!(similarity(&queries[1], &aligned, false) > MIN_COSINE);
+        for q in &queries {
+            assert_eq!(similarity(q, &split, true), 0.);
+        }
     }
 }

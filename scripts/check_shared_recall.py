@@ -18,6 +18,10 @@ RULES = {
     "B": ("请补充回归测试", "用回归测试检查改动", "回归测试", "修复问题时补上防止同类缺陷复发的自动化用例"),
     "C": ("统一使用 pnpm 安装依赖", "统一使用 pnpm 安装依赖", "安装依赖", "只允许用 pnpm 安装包"),
     "D": ("必须使用 npm 安装依赖", "必须使用 npm 安装依赖", "安装工具", "只允许用 npm 安装包"),
+    "E": ("Always use a lock file with new packages", "Always use a lock file with new packages",
+          "Dependency upgrades", "Commit the updated lockfile together with changes to package versions"),
+    "F": ("Never use schema changes without rollback plans", "Never use schema changes without rollback plans",
+          "Database migrations", "Prepare a rollback script before applying schema changes"),
 }
 
 
@@ -95,23 +99,47 @@ def run(home, binary, port):
             assert len(hits) == len(result.get("shared_context", [])) == len(text.splitlines())
             return hits or "-"
 
+        def check(filename, mode, suite=None):
+            with (ROOT / "eval/memory-recall" / filename).open(encoding="utf-8") as rows:
+                cases = [c for c in csv.DictReader(rows, delimiter="\t") if c.get("suite") == suite]
+            assert cases
+            hits = [recalled(c["query"]) for c in cases]
+            exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))
+            changes = [(c["query"], c[mode], hit) for c, hit in zip(cases, hits) if hit != c[mode]]
+            print(suite or mode, exact, "/", len(cases), "changed results", changes)
+            assert not changes
+
+        def revoke_all():
+            for row in api("saved_patterns")["grants"]:
+                api("ungrant_shared", reference=row["reference"])
+
+        def cache_size():
+            with sqlite3.connect(db) as conn:
+                return conn.execute("SELECT count(*) FROM shared_vectors").fetchone()[0]
+
         with client(target, db, "codex", binary=binary) as call:
-            for mode in ["keywords"] + (["semantic"] if port else []):
-                if mode == "semantic":
-                    with sqlite3.connect(db) as conn:
-                        settings = dict(chat=18884, embedding=port, rerank=18887, model="")
-                        conn.execute("INSERT OR REPLACE INTO local_models VALUES(1,?)", (json.dumps(settings),))
-                for label in "AB":
-                    grant(label, semantic=mode == "semantic")
-                with (ROOT / "eval/memory-recall/shared.tsv").open(encoding="utf-8") as rows:
-                    cases = list(csv.DictReader(rows, delimiter="\t"))
-                hits = [recalled(c["query"]) for c in cases]
-                exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))
-                changes = [(c["query"], c[mode], hit) for c, hit in zip(cases, hits) if hit != c[mode]]
-                print(mode, exact, "/", len(cases), "changed results", changes)
-                assert not changes
-                for row in api("saved_patterns")["grants"]:
-                    api("ungrant_shared", reference=row["reference"])
+            for label in "AB":
+                grant(label)
+            check("shared.tsv", "keywords")
+            revoke_all()
+            if port:
+                with sqlite3.connect(db) as conn:
+                    settings = dict(chat=18884, embedding=port, rerank=18887, model="")
+                    conn.execute("INSERT OR REPLACE INTO local_models VALUES(1,?)", (json.dumps(settings),))
+                for labels, suites in [
+                    ("AB", ["holdout", "stress", "english", "en_final"]),
+                    ("EF", ["reverse", "chinese", "zh_final"]),
+                ]:
+                    for label in labels:
+                        grant(label, semantic=True)
+                    if labels == "AB":
+                        check("shared.tsv", "bilingual")
+                        assert recalled("How should we check for regressions? List recorded conventions.") == "B"
+                    for suite in suites:
+                        check("bilingual.tsv", "bilingual", suite)
+                    assert cache_size() == 2
+                    revoke_all()
+                    assert cache_size() == 0
 
             grant("A")
             grant("C", "包管理器")

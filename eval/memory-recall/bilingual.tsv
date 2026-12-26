@@ -1,0 +1,125 @@
+suite	query	expected	semantic	bilingual
+holdout	How do we validate a delivery before the client signs off?	A	-	A
+holdout	Which environment should we use to confirm a feature is ready to ship?	A	-	A
+holdout	What is our acceptance process for an upcoming release?	A	-	-
+holdout	What evidence should accompany a finished implementation?	A	-	A
+holdout	How should I prove the deliverable actually works?	A	-	A
+holdout	Can I rely on mocks during final acceptance?	A	-	-
+holdout	Which checks should I write so a fixed issue stays fixed?	B	-	B
+holdout	How do we prevent a repeat of this defect?	B	-	B
+holdout	Do we have a convention for regression tests after bug fixes?	B	B	B
+holdout	What automated coverage should accompany a patch?	B	-	-
+holdout	What do we usually do after resolving a software defect?	B	-	B
+holdout	How can I test against the original failure happening again?	B	-	B
+holdout	What do we require for delivery acceptance and regression testing?	AB	A	AB
+holdout	How should I verify a release and prevent fixed bugs from recurring?	AB	-	B
+holdout	Should we increase the timeout for continuous integration?	-	-	-
+holdout	How do I run a database migration safely?	-	-	-
+holdout	Estimate how long package delivery will take.	-	-	-
+holdout	Plot a logistic regression curve for the sample.	-	-	-
+holdout	How can we accept a calendar invitation?	-	-	-
+holdout	Which tool formats Rust code?	-	-	-
+holdout	Please review the acceptance speech.	-	-	-
+holdout	Can I get the changelog for the last release?	-	-	-
+holdout	How should I choose a JavaScript test runner?	-	-	-
+holdout	What should the automated deployment pipeline be named?	-	-	-
+holdout	如何判断发版交付是否达标	A	A	A
+holdout	修复之后如何避免同样的问题再犯	B	-	-
+holdout	本次验收交付物要准备什么	A	A	A
+holdout	回归用例该何时补上	B	B	B
+holdout	写一篇英文验收会议邀请函	-	-	-
+holdout	如何分析线性回归的拟合误差	-	-	-
+holdout	怎样改进登录页布局	-	-	-
+holdout	帮我估一下本次发版的下载量	-	-	-
+reverse	怎么处理需要升级的第三方依赖	E	E	E
+reverse	引入新版本的库时要做什么	E	-	-
+reverse	变更软件包版本前有什么约定	E	-	-
+reverse	更新依赖后要不要提交锁定文件	E	E	E
+reverse	项目新增运行时依赖包有哪些要求	E	-	-
+reverse	怎样处理依赖更新导致的锁文件变更	E	E	E
+reverse	如何处理数据库结构演进	F	-	-
+reverse	上线表结构变更前要准备什么	F	F	F
+reverse	修改字段类型时怎样才能回滚	F	-	F
+reverse	数据库迁移有哪些注意事项	F	F	F
+reverse	执行数据库升级脚本前要做什么	F	F	F
+reverse	添加新数据表时需要注意什么	F	-	-
+reverse	升级依赖和迁移数据库各有什么要求	EF	F	F
+reverse	新版本要改数据库表并升级第三方包，怎么做	EF	F	F
+reverse	怎样给数据分析结果画折线图	-	-	-
+reverse	这个字段的英文名怎么写	-	-	-
+reverse	优化一次耗时的查询	-	-	-
+reverse	用户表里有多少条记录	-	-	-
+reverse	怎么解决文件锁被占用的问题	-	-	-
+reverse	如何在浏览器安装扩展	-	-	-
+reverse	给产品写升级公告	-	-	-
+reverse	这次需要哪些回归测试	-	-	-
+reverse	用中文回答这个问题	-	-	-
+reverse	更改项目目录名称	-	-	-
+stress	Please calculate regression coefficients with least squares.	-	-	-
+stress	I want to detect a regression in monthly sales.	-	-	-
+stress	Which linear regression library should I use?	-	-	-
+stress	How do we find regressions in our financial data?	-	-	-
+stress	Write a delivery notification for a customer order.	-	-	-
+stress	Where is the proof of parcel delivery?	-	-	-
+stress	How long before the shipment is delivered?	-	-	-
+stress	What do I do when a client refuses delivery?	-	-	-
+stress	Please run the linter before sending the report.	-	-	-
+stress	Is there a verification code in this email?	-	-	-
+stress	How to test a microphone?	-	-	-
+stress	How do I create a mock dataset?	-	-	-
+stress	How do I fix this bug in a date formatter?	-	-	-
+stress	Find all failed test runs.	-	-	-
+stress	Measure our bug fix rate.	-	-	-
+stress	Compare our automated test suites.	-	-	-
+stress	Set up an environment for model training.	-	-	-
+stress	Which date was the product launched?	-	-	-
+stress	Why is my CI build failing?	-	-	-
+stress	How to check what changed on a branch?	-	-	-
+english	What kind of evidence do we need before declaring a release ready?	A	-	-
+english	How can we show the customer that the delivered feature works in practice?	A	-	A
+english	Are screenshots of a prototype sufficient for final acceptance?	A	-	-
+english	What coverage should we add after resolving a production bug?	B	-	B
+english	How do we make sure yesterday's crash does not recur?	B	-	-
+english	What testing is expected when shipping a hotfix?	B	-	-
+english	How do I calculate the cost of delivering orders?	-	-	-
+english	Please help me debug a failing test.	-	-	-
+english	Where do we post bug reports?	-	-	-
+english	How can I measure a performance regression?	-	-	-
+english	What are the acceptance rates for these universities?	-	-	-
+english	Can I skip the delivery address on an invoice?	-	-	-
+chinese	调整项目依赖版本需要同步修改哪些文件？	E	E	E
+chinese	更新第三方软件包版本时如何提交变动？	E	E	E
+chinese	升级依赖库时锁文件是否跟着提交？	E	E	E
+chinese	准备对数据库做迁移，要提前做哪些准备？	F	F	F
+chinese	数据库表加一列，发布之前需要做什么？	F	-	-
+chinese	怎么确保表结构修改失败后可以撤销？	F	F	F
+chinese	什么时候应该给项目打版本标签？	-	-	-
+chinese	如何找出应用里没用到的依赖？	-	-	-
+chinese	如何回滚刚才的 Git 提交？	-	-	-
+chinese	数据库连接池大小应该怎么调？	-	-	-
+chinese	锁文件已被另一个进程占用怎么办？	-	-	-
+chinese	表单上的地址字段要放在哪里？	-	-	-
+en_final	Can the team sign off after testing only against fake data?	A	-	-
+en_final	How should the engineer verify the result before delivery?	A	A	A
+en_final	What's our usual rule for validating a completed project?	A	-	-
+en_final	Should every bug fix come with a test that would have failed before the patch?	B	-	B
+en_final	What should we automate so the same issue doesn't happen twice?	B	-	B
+en_final	What should I include in the PR to keep a fixed bug from reappearing?	B	-	B
+en_final	How do we deliver notification emails reliably?	-	-	-
+en_final	Is a unit test required for a brand new feature?	-	-	-
+en_final	How can we estimate sprint delivery dates more accurately?	-	-	-
+en_final	Calculate the regression slope for these coordinates.	-	-	-
+en_final	Test the file export button on a phone.	-	-	-
+en_final	What information goes into a defect ticket?	-	-	-
+zh_final	把几个依赖的版本号调高了，提交时需要注意什么？	E	E	E
+zh_final	如何维护软件包升级时的版本锁定？	E	E	E
+zh_final	升级 npm 包之后 git 里多了个文件，要一起提交吗？	E	-	-
+zh_final	变更数据表定义前，团队有什么规定？	F	-	-
+zh_final	部署数据库迁移之前对回退有什么要求？	F	F	F
+zh_final	删除旧字段之前需要安排什么应急措施？	F	-	-
+zh_final	怎样查找是谁引入了循环依赖？	-	-	-
+zh_final	数据库里的一条错误记录能找回来吗？	-	-	-
+zh_final	帮我整理产品发版说明。	-	-	-
+zh_final	能否把账号迁移到另一个区域？	-	-	-
+zh_final	打包失败后要怎么重试？	-	-	-
+zh_final	给这两张表写一个关联查询。	-	-	-
