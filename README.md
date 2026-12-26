@@ -116,14 +116,17 @@ Your agent may send results to its model provider. [Privacy and storage](docs/gu
 
 ## Architecture
 
-[![The CLI, coding agents and workbench share a runtime, domain engines, SQLite storage and optional local models.](docs/assets/memora-architecture.svg)](docs/assets/memora-architecture.svg)
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/memora-architecture-mobile.svg">
+  <img src="docs/assets/memora-architecture.svg" width="100%" alt="Hosts call MemoraService, which uses domain engines, SQLite and optional local models. ADR-0001 proposes sharing a reviewed rollback rule from projects A and B with project C over MCP. SharedContext references only the authorized items in this TaskContext. The transcripts stay in A and B.">
+</picture>
 
-[Runtime](crates/runtime/src/task.rs) · [Code](crates/code) · [Memory](crates/memory) · [Crate map](docs/guide.md#architecture) · [Architecture notes (中文)](docs/architecture.md)
+[Runtime](crates/runtime/src/task.rs) · [Code](crates/code) · [Memory](crates/memory) · [Crate map](docs/guide.md#architecture) · [Shared context proposal](docs/adr/0001-cross-project-memory.md) · [Architecture notes (中文)](docs/architecture.md)
 
 <details>
-<summary>Domain class diagram and proposed cross-project context</summary>
+<summary>Domain class diagram · How does SharedContext relate to TaskContext?</summary>
 
-[ADR-0001](docs/adr/0001-cross-project-memory.md) proposes a `SharedContext` view of the items in a task that the agent may use across projects.
+In the proposal, `SharedMemory` stores a reviewed rule across tasks. `SharedContext` is a read-only view of the shared items selected for one task. Each item counts once against the budget.
 
 [![Domain classes for sessions, project sources, memories, task context and proposed sharing permissions.](docs/assets/shared-context-classes.en.svg)](docs/assets/shared-context-classes.en.svg)
 

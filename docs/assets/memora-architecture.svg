@@ -1,69 +1,137 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="656" viewBox="0 0 1120 656" role="img" aria-labelledby="title desc">
-  <title id="title">The four layers of Memora</title>
-  <desc id="desc">CLI, MCP, ACP, web and desktop hosts share a project runtime. MemoraService coordinates the domain engines. The harness handles agent sessions. Code and memory remain independent, with context assembling evidence. SQLite underpins local storage. Local model services are optional. Arrows show the direction of dependencies between layers.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="790" viewBox="0 0 960 790" role="img" aria-labelledby="title desc">
+  <title id="title">Memora architecture and proposed cross-project sharing</title>
+  <desc id="desc">Hosts call MemoraService, which assembles task context for one project using domain engines and local storage. ADR-0001 proposes a shared memory supported by approved memories from two independent projects. After human review and a grant for revision 2, Project C and MCP, the release task can include the rollback rule. SharedContext is a read-only view of the authorized items in that task. Source transcripts stay in their projects.</desc>
   <style>
-    text{font:22px Arial,Helvetica,sans-serif;fill:#192e49;text-anchor:middle}
-    .level{font:bold 18px Menlo,Consolas,monospace;fill:#48617d;text-anchor:start}
-    .label{font-weight:bold;text-anchor:start}
-    .name{font-weight:bold}
-    .detail{font-size:19px;fill:#455e79}
-    .light{fill:white;font-weight:bold}
-    .sub{font-size:19px;fill:#cfe3fd}
-    rect,path{stroke-linejoin:round;stroke-linecap:round}
+    :root{--bg:#f4f8fc;--node:#fff;--ink:#152e49;--note:#435d79;--line:#c2d2e4;--edge:#617c99;--teal:#007768;--mint:#e2f6f1;--blue:#2556aa;--ice:#e7f0ff;--purple:#6940b8;--lilac:#f1ebff;--navy:#162f4c;--bright:#91f6dd;--white:#f7fbff;--pale:#ccdeef}
+    @media(prefers-color-scheme:dark){
+      :root{--bg:#101c2a;--node:#1c2c40;--ink:#f0f5fc;--note:#b9cce2;--line:#425b77;--edge:#93aec8;--teal:#53dfc8;--mint:#103e3f;--blue:#95beff;--ice:#1b365b;--purple:#c2acff;--lilac:#32294e;--navy:#203651;--bright:#78ead5;--white:#fff;--pale:#d0e1f5}
+    }
+    text{font:600 20px Arial,Helvetica,sans-serif;fill:var(--ink)}
+    .sub{font-size:17px;font-weight:400;fill:var(--note)}
+    .label{font-size:15px;letter-spacing:1.6px;fill:var(--note)}
+    .mono{font:16px Menlo,Consolas,monospace;fill:var(--note)}
+    .node{fill:var(--node);stroke:var(--line);stroke-width:1.4}
+    .opt{fill:var(--lilac);stroke:var(--purple);stroke-width:1.5;stroke-dasharray:6 5}
+    .edge,.dash,.icon{fill:none;stroke-linecap:round;stroke-linejoin:round}
+    .edge,.dash{stroke:var(--edge);stroke-width:2}
+    .dash{stroke-dasharray:5 5}
+    .teal{color:var(--teal)}.blue{color:var(--blue)}.purple{color:var(--purple)}
+    .icon{stroke:currentColor;stroke-width:2.6}
+    .bg{fill:var(--bg)}.mint{fill:var(--mint)}.ice{fill:var(--ice)}
+    .navy{fill:var(--navy)}.light{fill:var(--white)}.pale{fill:var(--pale)}.bright{fill:var(--bright)}
+    .stat{font-size:25px;fill:var(--bright)}
+
+    .tag{font-size:14px;letter-spacing:.6px;fill:var(--purple)}
+    .small{font-size:17px}
+    .violet{fill:var(--purple)}
+    .flow{stroke:var(--purple);stroke-dasharray:5 5;fill:none;stroke-width:2}
+    .output{fill:none;stroke:var(--teal);stroke-width:2.2}
+    .line{stroke:var(--line);stroke-width:1.3}
+    .title{font-size:23px}
+    .glow{color:var(--bright)}
   </style>
-  <rect width="1120" height="656" rx="22" fill="#f1f6fb"/>
-  <g transform="translate(38 0)">
-    <text x="0" y="68" class="level">L3</text>
-    <text x="0" y="100" class="label">Hosts</text>
-    <text x="0" y="201" class="level">L2</text>
-    <text x="0" y="233" class="label">Runtime</text>
-    <text x="0" y="386" class="level">L1</text>
-    <text x="0" y="418" class="label">Engines</text>
-    <text x="0" y="561" class="level">L0</text>
-    <text x="0" y="593" class="label">Foundation</text>
-  </g>
-  <g stroke="#7292b3" stroke-width="2.5" fill="none">
-    <path d="M328 122V157m-7-7 7 7 7-7M637 122V157m-7-7 7 7 7-7M944 122V139H750V157m-7-7 7 7 7-7"/>
-    <path d="M407 266V301m-7-7 7 7 7-7"/>
-    <path d="M328 486V505H944V486M636 486V505M407 505V521m-7-7 7 7 7-7M865 505V521m-7-7 7 7 7-7"/>
-  </g>
-  <g fill="white" stroke="#c4d8e9" stroke-width="1.5">
-    <rect x="184" y="32" width="288" height="90" rx="13"/>
-    <rect x="492" y="32" width="288" height="90" rx="13"/>
-    <rect x="800" y="32" width="288" height="90" rx="13"/>
-  </g>
-  <text class="name" x="328" y="70">Terminal</text>
-  <text class="detail" x="328" y="99">CLI</text>
-  <text class="name" x="636" y="70">Coding agents</text>
-  <text class="detail" x="636" y="99">MCP · ACP</text>
-  <text class="name" x="944" y="70">Workbench</text>
-  <text class="detail" x="944" y="99">Web · macOS</text>
-  <rect x="184" y="165" width="596" height="101" rx="13" fill="#172d4a"/>
-  <text class="light" x="482" y="206">MemoraService</text>
-  <text class="sub" x="482" y="238">Project scope · task budgets · indexing</text>
-  <path d="M780 216h14m-6-6 6 6-6 6" fill="none" stroke="#7292b3" stroke-width="2"/>
-  <rect x="800" y="165" width="288" height="101" rx="13" fill="#294a74"/>
-  <text class="light" x="944" y="206">Harness</text>
-  <text class="sub" x="944" y="238">ACP · agent sessions</text>
-  <rect x="184" y="310" width="445" height="66" rx="13" fill="#dfebff" stroke="#a8c3f2" stroke-width="1.5"/>
-  <text class="name" x="407" y="351" style="fill:#204c95">Context · combine evidence</text>
-  <rect x="645" y="310" width="443" height="66" rx="13" fill="#dfebff" stroke="#a8c3f2" stroke-width="1.5"/>
-  <text class="name" x="866" y="351" style="fill:#204c95">Decision · retrieval policy</text>
-  <g fill="white" stroke="#c4d8e9" stroke-width="1.5">
-    <rect x="184" y="392" width="288" height="94" rx="13"/>
-    <rect x="492" y="392" width="288" height="94" rx="13"/>
-    <rect x="800" y="392" width="288" height="94" rx="13"/>
-  </g>
-  <text class="name" x="328" y="432" style="fill:#00776e">Code</text>
-  <text class="detail" x="328" y="463">Symbols · relationships</text>
-  <text class="name" x="636" y="432" style="fill:#6743aa">Memory · Knowledge</text>
-  <text class="detail" x="636" y="463">Review · domain facts</text>
-  <text class="name" x="944" y="432">Session · Handoff</text>
-  <text class="detail" x="944" y="463">Transcripts · checkpoints</text>
-  <rect x="184" y="530" width="445" height="94" rx="13" fill="#daf4f0" stroke="#9ccfc3" stroke-width="1.5"/>
-  <rect x="645" y="530" width="443" height="94" rx="13" fill="white" stroke="#809dbd" stroke-width="1.8" stroke-dasharray="7 6"/>
-  <text class="name" x="407" y="569">SQLite storage</text>
-  <text class="detail" x="407" y="600">Source index · evidence · review history</text>
-  <text class="name" x="866" y="569">Local models · optional</text>
-  <text class="detail" x="866" y="600">Embeddings · reranking · chat</text>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--edge)" stroke-width="1.8"/></marker>
+    <marker id="purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--purple)" stroke-width="1.8"/></marker>
+    <marker id="teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--teal)" stroke-width="1.8"/></marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="790" rx="18" class="bg"/>
+  <text x="53" y="38" class="title">Project C</text>
+  <text x="548" y="36" class="label" text-anchor="end">CURRENT ARCHITECTURE</text>
+  <path d="M565 23V597" class="line"/>
+  <text x="582" y="38" class="title">Cross-project</text>
+  <rect x="749" y="13" width="187" height="33" rx="9" class="opt"/>
+  <text x="842" y="35" class="tag" text-anchor="middle">PROPOSED · ADR-0001</text>
+  <text x="53" y="76" class="label">L3   HOSTS</text>
+  <rect x="53" y="89" width="495" height="74" rx="13" class="node"/>
+  <text x="130" y="120" text-anchor="middle">Terminal</text>
+  <text x="130" y="145" class="sub" text-anchor="middle">CLI</text>
+  <text x="293" y="120" text-anchor="middle">Agents</text>
+  <text x="293" y="145" class="sub" text-anchor="middle">MCP · ACP</text>
+  <text x="455" y="120" text-anchor="middle">Workbench</text>
+  <text x="455" y="145" class="sub" text-anchor="middle">Web · macOS</text>
+  <path d="M203 103V149" class="line"/>
+  <path d="M362 103V149" class="line"/>
+  <path d="M205 163V202" class="edge" marker-end="url(#arrow)"/>
+  <text x="53" y="192" class="label">L2   RUNTIME</text>
+  <rect x="53" y="205" width="291" height="76" rx="13" class="mint"/>
+  <g transform="translate(68 228.0) scale(0.8)" class="icon teal"><path d="M1 9L18 1L35 9L18 17ZM1 18L18 26L35 18M1 27L18 35L35 27"/></g>
+  <text x="109" y="238.0">MemoraService</text>
+  <text x="109" y="263.0" class="sub">Project scope + task budget</text>
+  <path d="M344 243H370" class="edge" marker-end="url(#arrow)"/>
+  <rect x="373" y="205" width="175" height="76" rx="13" class="ice"/>
+  <text x="460" y="237" text-anchor="middle">Harness</text>
+  <text x="460" y="263" class="sub" text-anchor="middle">ACP · sessions</text>
+  <path d="M53 243H40Q24 243 24 259V596Q24 610 38 610H129Q143 610 143 624V630" class="output" marker-end="url(#teal)"/>
+  <path d="M205 281V320" class="edge" marker-end="url(#arrow)"/>
+  <text x="53" y="310" class="label">L1   ENGINES</text>
+  <rect x="53" y="323" width="495" height="151" rx="13" class="node"/>
+  <rect x="62" y="332" width="477" height="49" rx="9" class="mint"/>
+  <g transform="translate(75 345) scale(0.64)" class="icon teal"><path d="M0 4H9C21 4 13 18 27 18H37M0 18H27M0 32H9C21 32 13 18 27 18M31 12L37 18L31 24"/></g>
+  <text x="110" y="363">Context</text>
+  <text x="210" y="363" class="sub">Select evidence</text>
+  <path d="M364 356H429" class="edge" marker-end="url(#arrow)"/>
+  <text x="525" y="363" class="small" text-anchor="end">Decision</text>
+  <g transform="translate(74 394) scale(0.58)" class="icon blue"><path d="M9 16L26 6M9 20L26 30"/><circle cx="5" cy="18" r="5"/><circle cx="30" cy="5" r="5"/><circle cx="30" cy="31" r="5"/></g>
+  <text x="148" y="410" class="small" text-anchor="middle">Code</text>
+  <text x="139" y="434" class="sub" text-anchor="middle">Call graph</text>
+  <g transform="translate(236 394) scale(0.58)" class="icon blue"><path d="M18 1L32 6V17Q32 28 18 35Q4 28 4 17V6Z M11 17L16 22L25 12"/></g>
+  <text x="310" y="410" class="small" text-anchor="middle">Memory</text>
+  <text x="301" y="434" class="sub" text-anchor="middle">Review</text>
+  <g transform="translate(397 394) scale(0.58)" class="icon blue"><path d="M6 25H1V1H24V6M10 10H35V35H10ZM16 18H28M16 26H24"/></g>
+  <text x="471" y="410" class="small" text-anchor="middle">Knowledge</text>
+  <text x="462" y="434" class="sub" text-anchor="middle">Domain facts</text>
+  <text x="300" y="461" class="sub" text-anchor="middle">Source   ·   Session   ·   Handoff</text>
+  <text x="53" y="503" class="label">L0   FOUNDATION</text>
+  <path d="M300 474V504Q300 511 293 511H192Q183 511 183 520V524" class="edge" marker-end="url(#arrow)"/>
+  <path d="M300 503Q300 511 310 511H421Q430 511 430 520V524" class="dash" marker-end="url(#arrow)"/>
+  <rect x="53" y="527" width="233" height="70" rx="13" class="ice"/>
+  <g transform="translate(68 547.0) scale(0.8)" class="icon blue"><ellipse cx="18" cy="6" rx="15" ry="5"/><path d="M3 6V30A15 5 0 0 0 33 30V6M3 18A15 5 0 0 0 33 18"/></g>
+  <text x="109" y="557.0">SQLite</text>
+  <text x="109" y="582.0" class="sub">Indexes + evidence</text>
+  <rect x="298" y="527" width="250" height="70" rx="13" class="node"/>
+  <g transform="translate(313 547.0) scale(0.8)" class="icon blue"><circle cx="4" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="13" cy="5" r="2" fill="currentColor" stroke="none"/><circle cx="22" cy="5" r="3" fill="currentColor" stroke="none"/><circle cx="31" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="14" r="2" fill="currentColor" stroke="none"/><circle cx="13" cy="14" r="3" fill="currentColor" stroke="none"/><circle cx="22" cy="14" r="1" fill="currentColor" stroke="none"/><circle cx="31" cy="14" r="2" fill="currentColor" stroke="none"/><circle cx="4" cy="23" r="3" fill="currentColor" stroke="none"/><circle cx="13" cy="23" r="1" fill="currentColor" stroke="none"/><circle cx="22" cy="23" r="2" fill="currentColor" stroke="none"/><circle cx="31" cy="23" r="3" fill="currentColor" stroke="none"/><circle cx="4" cy="32" r="1" fill="currentColor" stroke="none"/><circle cx="13" cy="32" r="2" fill="currentColor" stroke="none"/><circle cx="22" cy="32" r="3" fill="currentColor" stroke="none"/><circle cx="31" cy="32" r="1" fill="currentColor" stroke="none"/></g>
+  <text x="354" y="557.0">Optional models</text>
+  <text x="354" y="582.0" class="sub">Embed + rerank</text>
+  <text x="758" y="76" class="label" text-anchor="middle">APPROVED PROJECT MEMORIES</text>
+  <rect x="582" y="89" width="169" height="88" rx="13" class="node"/>
+  <g transform="translate(654 96) scale(0.64)" class="icon blue"><path d="M2 6Q2 3 6 3H31Q35 3 35 7V23Q35 27 31 27H15L6 34V27Q2 27 2 23ZM10 11H27M10 18H20"/></g>
+  <text x="666" y="139" text-anchor="middle">Project A</text>
+  <text x="666" y="163" class="sub" text-anchor="middle">Codex</text>
+  <rect x="767" y="89" width="169" height="88" rx="13" class="node"/>
+  <g transform="translate(839 96) scale(0.64)" class="icon blue"><path d="M2 6Q2 3 6 3H31Q35 3 35 7V23Q35 27 31 27H15L6 34V27Q2 27 2 23ZM10 11H27M10 18H20"/></g>
+  <text x="851" y="139" text-anchor="middle">Project B</text>
+  <text x="851" y="163" class="sub" text-anchor="middle">Claude Code</text>
+  <text x="759" y="203" class="sub" text-anchor="middle">Transcripts stay in A and B</text>
+  <path d="M604 177V208Q604 220 616 220H747Q759 220 759 232V244" class="flow" marker-end="url(#purple)"/>
+  <path d="M914 177V208Q914 220 902 220H747" class="flow"/>
+  <rect x="582" y="247" width="354" height="116" rx="13" class="opt"/>
+  <g transform="translate(601 262) scale(0.76)" class="icon purple"><circle cx="15" cy="9" r="7"/><path d="M1 33V30Q1 21 15 21H17M21 27L26 32L36 20"/></g>
+  <text x="640" y="284" class="violet">Human review</text>
+  <text x="601" y="318">SharedMemory</text>
+  <text x="601" y="345" class="sub">“Verify rollback before release.”</text>
+  <path d="M759 363V396" class="flow" marker-end="url(#purple)"/>
+  <rect x="582" y="399" width="354" height="78" rx="13" class="opt"/>
+  <g transform="translate(597 423.0) scale(0.8)" class="icon purple"><rect x="4" y="15" width="28" height="20" rx="4"/><path d="M10 15V9A8 8 0 1 1 26 9V15M18 23V28"/></g>
+  <text x="638" y="433.0">Delivery grant</text>
+  <text x="638" y="458.0" class="sub">Revision 2  ·  Project C  ·  MCP</text>
+  <path d="M759 477V510" class="flow" marker-end="url(#purple)"/>
+  <rect x="582" y="513" width="354" height="84" rx="13" class="opt"/>
+  <g transform="translate(597 540.0) scale(0.8)" class="icon purple"><circle cx="18" cy="18" r="16"/><path d="M10 18L16 24L27 12"/></g>
+  <text x="638" y="550.0">Runtime checks</text>
+  <text x="638" y="575.0" class="sub">Scope, conflicts and grant validity</text>
+  <path d="M759 597V630" class="flow" marker-end="url(#purple)"/>
+  <rect x="24" y="633" width="912" height="135" rx="13" class="navy"/>
+  <text x="46" y="670" class="title bright">TaskContext</text>
+  <text x="209" y="669" class="sub light">Release review  ·  Project C via MCP</text>
+  <text x="912" y="669" class="label pale" text-anchor="end">ONE TASK BUDGET</text>
+  <g transform="translate(46 704) scale(0.83)" class="icon glow"><path d="M10 8L1 18L10 28M26 8L35 18L26 28M22 2L14 34"/></g>
+  <text x="91" y="717" class="light">Project code</text>
+  <text x="91" y="742" class="sub pale">Release script</text>
+  <g transform="translate(292 704) scale(0.83)" class="icon glow"><path d="M18 1L32 6V17Q32 28 18 35Q4 28 4 17V6Z M11 17L16 22L25 12"/></g>
+  <text x="337" y="717" class="light">Approved rules</text>
+  <text x="337" y="742" class="sub pale">Project C policy</text>
+  <rect x="550" y="688" width="364" height="64" rx="10" class="opt"/>
+  <text x="567" y="714" class="violet">SharedContext</text>
+  <text x="567" y="738" class="sub">Read-only view of the rollback rule</text>
 </svg>

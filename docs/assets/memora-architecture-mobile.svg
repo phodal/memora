@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="1096" viewBox="0 0 400 1096" role="img" aria-labelledby="title desc">
+  <title id="title">Memora architecture and proposed cross-project sharing</title>
+  <desc id="desc">Hosts call MemoraService, which assembles task context for one project using domain engines and local storage. ADR-0001 proposes a shared memory supported by approved memories from two independent projects. After human review and a grant for revision 2, Project C and MCP, the release task can include the rollback rule. SharedContext is a read-only view of the authorized items in that task. Source transcripts stay in their projects.</desc>
+  <style>
+    :root{--bg:#f4f8fc;--node:#fff;--ink:#152e49;--note:#435d79;--line:#c2d2e4;--edge:#617c99;--teal:#007768;--mint:#e2f6f1;--blue:#2556aa;--ice:#e7f0ff;--purple:#6940b8;--lilac:#f1ebff;--navy:#162f4c;--bright:#91f6dd;--white:#f7fbff;--pale:#ccdeef}
+    @media(prefers-color-scheme:dark){
+      :root{--bg:#101c2a;--node:#1c2c40;--ink:#f0f5fc;--note:#b9cce2;--line:#425b77;--edge:#93aec8;--teal:#53dfc8;--mint:#103e3f;--blue:#95beff;--ice:#1b365b;--purple:#c2acff;--lilac:#32294e;--navy:#203651;--bright:#78ead5;--white:#fff;--pale:#d0e1f5}
+    }
+    text{font:600 18px Arial,Helvetica,sans-serif;fill:var(--ink)}
+    .sub{font-size:16px;font-weight:400;fill:var(--note)}
+    .label{font-size:14px;letter-spacing:1.6px;fill:var(--note)}
+    .mono{font:16px Menlo,Consolas,monospace;fill:var(--note)}
+    .node{fill:var(--node);stroke:var(--line);stroke-width:1.4}
+    .opt{fill:var(--lilac);stroke:var(--purple);stroke-width:1.5;stroke-dasharray:6 5}
+    .edge,.dash,.icon{fill:none;stroke-linecap:round;stroke-linejoin:round}
+    .edge,.dash{stroke:var(--edge);stroke-width:2}
+    .dash{stroke-dasharray:5 5}
+    .teal{color:var(--teal)}.blue{color:var(--blue)}.purple{color:var(--purple)}
+    .icon{stroke:currentColor;stroke-width:2.6}
+    .bg{fill:var(--bg)}.mint{fill:var(--mint)}.ice{fill:var(--ice)}
+    .navy{fill:var(--navy)}.light{fill:var(--white)}.pale{fill:var(--pale)}.bright{fill:var(--bright)}
+    .stat{font-size:25px;fill:var(--bright)}
+
+    .tag{font-size:14px;letter-spacing:.6px;fill:var(--purple)}
+    .small{font-size:16px}
+    .violet{fill:var(--purple)}
+    .flow{stroke:var(--purple);stroke-dasharray:5 5;fill:none;stroke-width:2}
+    .output{fill:none;stroke:var(--teal);stroke-width:2.2}
+    .line{stroke:var(--line);stroke-width:1.3}
+    .title{font-size:23px}
+    .glow{color:var(--bright)}
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--edge)" stroke-width="1.8"/></marker>
+    <marker id="purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--purple)" stroke-width="1.8"/></marker>
+    <marker id="teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--teal)" stroke-width="1.8"/></marker>
+  </defs>
+  <rect x="0" y="0" width="400" height="1096" rx="18" class="bg"/>
+  <text x="14" y="35" class="title">Project C</text>
+  <text x="385" y="33" class="label" text-anchor="end">CURRENT ARCHITECTURE</text>
+  <text x="15" y="69" class="label">L3   HOSTS</text>
+  <rect x="15" y="81" width="370" height="50" rx="10" class="node"/>
+  <text x="200" y="112" class="small" text-anchor="middle">CLI   ·   MCP   ·   ACP   ·   Web   ·   macOS</text>
+  <path d="M202 131V168" class="edge" marker-end="url(#arrow)"/>
+  <text x="15" y="158" class="label">L2   RUNTIME</text>
+  <rect x="15" y="171" width="228" height="71" rx="13" class="mint"/>
+  <text x="129" y="201" text-anchor="middle">MemoraService</text>
+  <text x="129" y="224" class="sub" text-anchor="middle">Project scope + budget</text>
+  <path d="M243 206H264" class="edge" marker-end="url(#arrow)"/>
+  <rect x="267" y="171" width="118" height="71" rx="13" class="ice"/>
+  <text x="326" y="201" text-anchor="middle">Harness</text>
+  <text x="326" y="224" class="sub" text-anchor="middle">ACP · chat</text>
+  <path d="M202 242V279" class="edge" marker-end="url(#arrow)"/>
+  <text x="15" y="269" class="label">L1   ENGINES</text>
+  <rect x="15" y="282" width="370" height="117" rx="13" class="node"/>
+  <rect x="22" y="289" width="356" height="39" rx="8" class="mint"/>
+  <text x="113" y="315" text-anchor="middle">Context</text>
+  <path d="M174 308H222" class="edge" marker-end="url(#arrow)"/>
+  <text x="281" y="315" text-anchor="middle">Decision</text>
+  <text x="200" y="355" class="small" text-anchor="middle">Code   ·   Memory   ·   Knowledge</text>
+  <text x="200" y="381" class="sub" text-anchor="middle">Source   ·   Session   ·   Handoff</text>
+  <path d="M202 399V436" class="edge" marker-end="url(#arrow)"/>
+  <text x="15" y="426" class="label">L0   FOUNDATION</text>
+  <rect x="15" y="439" width="370" height="51" rx="13" class="ice"/>
+  <g transform="translate(28 451) scale(0.69)" class="icon blue"><ellipse cx="18" cy="6" rx="15" ry="5"/><path d="M3 6V30A15 5 0 0 0 33 30V6M3 18A15 5 0 0 0 33 18"/></g>
+  <text x="65" y="471">SQLite</text>
+  <text x="370" y="470" class="sub" text-anchor="end">Optional local models</text>
+  <text x="15" y="540" class="title">Cross-project</text>
+  <rect x="199" y="515" width="186" height="33" rx="9" class="opt"/>
+  <text x="292" y="537" class="tag" text-anchor="middle">PROPOSED · ADR-0001</text>
+  <text x="200" y="579" class="label" text-anchor="middle">APPROVED PROJECT MEMORIES</text>
+  <rect x="15" y="593" width="174" height="68" rx="13" class="node"/>
+  <text x="102" y="622" text-anchor="middle">Project A</text>
+  <text x="102" y="646" class="sub" text-anchor="middle">Codex</text>
+  <rect x="211" y="593" width="174" height="68" rx="13" class="node"/>
+  <text x="298" y="622" text-anchor="middle">Project B</text>
+  <text x="298" y="646" class="sub" text-anchor="middle">Claude Code</text>
+  <text x="200" y="687" class="sub" text-anchor="middle">Transcripts stay in A and B</text>
+  <path d="M38 661V691Q38 703 50 703H188Q200 703 200 715V725" class="flow" marker-end="url(#purple)"/>
+  <path d="M361 661V691Q361 703 349 703H188" class="flow"/>
+  <rect x="15" y="728" width="370" height="73" rx="13" class="opt"/>
+  <g transform="translate(30 749.5) scale(0.8)" class="icon purple"><circle cx="15" cy="9" r="7"/><path d="M1 33V30Q1 21 15 21H17M21 27L26 32L36 20"/></g>
+  <text x="71" y="759.5">SharedMemory · reviewed</text>
+  <text x="71" y="784.5" class="sub">“Verify rollback before release.”</text>
+  <path d="M200 801V826" class="flow" marker-end="url(#purple)"/>
+  <rect x="15" y="829" width="370" height="71" rx="13" class="opt"/>
+  <g transform="translate(30 849.5) scale(0.8)" class="icon purple"><rect x="4" y="15" width="28" height="20" rx="4"/><path d="M10 15V9A8 8 0 1 1 26 9V15M18 23V28"/></g>
+  <text x="71" y="859.5">Check the delivery grant</text>
+  <text x="71" y="884.5" class="sub">Revision 2  ·  Project C  ·  MCP</text>
+  <path d="M200 900V925" class="flow" marker-end="url(#purple)"/>
+  <rect x="15" y="928" width="370" height="151" rx="13" class="navy"/>
+  <text x="30" y="960" class="bright">TaskContext</text>
+  <text x="369" y="960" class="sub light" text-anchor="end">Project C · MCP</text>
+  <text x="30" y="988" class="sub pale">Release script + approved project rules</text>
+  <rect x="29" y="1002" width="342" height="63" rx="9" class="opt"/>
+  <text x="43" y="1027" class="violet">SharedContext</text>
+  <text x="43" y="1051" class="sub">Read-only view of the rollback rule</text>
+</svg>
