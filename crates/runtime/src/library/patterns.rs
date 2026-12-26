@@ -355,15 +355,25 @@ fn candidates(
 // Replay only the pinned occurrences. A replacement, missing repository or
 // loss of a single cited turn invalidates that exact approval.
 fn saved(db: &Connection, now: i64) -> Result<Vec<Pattern>> {
+    replay(db, now, None)
+}
+
+// Restrict service-side verification to the exact legacy approval being
+// delivered. Do not replay unrelated projects or invoke a model.
+pub(crate) fn legacy_available(db: &Connection, now: i64, review: i64) -> Result<bool> {
+    Ok(!replay(db, now, Some(review))?.is_empty())
+}
+
+fn replay(db: &Connection, now: i64, review: Option<i64>) -> Result<Vec<Pattern>> {
     let mut reviews = db.prepare(
         "SELECT fingerprint,occurrences,id FROM pattern_review
          WHERE id IN (SELECT max(id) FROM pattern_review GROUP BY fingerprint)
-         AND state='active' ORDER BY id DESC",
+         AND (?1 IS NULL OR id=?1) AND state='active' ORDER BY id DESC",
     )?;
     let mut query = db.prepare(&format!(
         "{ELIGIBLE} AND r.occurrence IN (SELECT value FROM json_each(?2))"
     ))?;
-    let mut rows = reviews.query([])?;
+    let mut rows = reviews.query([review])?;
     let mut items = vec![];
     while let Some(review) = rows.next()? {
         let key: String = review.get(0)?;
@@ -541,6 +551,10 @@ impl Workbench {
             TransactionBehavior::Deferred
         })?;
         let mut items = saved(&tx, now)?;
+        tx.execute_batch(crate::shared::SCHEMA)?;
+        // Management only. Never put these placeholders in saved(), which
+        // also authorizes new grants and membership changes.
+        legacy::include_suspended(&tx, &mut items)?;
         if let Some(key) = revoke {
             let index = items
                 .iter()
@@ -548,7 +562,6 @@ impl Workbench {
                 .ok_or_else(|| anyhow::anyhow!("记忆已失效，请刷新"))?;
             items.remove(index).record(&tx, "revoked", now)?;
         }
-        tx.execute_batch(crate::shared::SCHEMA)?;
         let grants = grant::list(&tx, &items)?;
         let projects = scope::projects(&tx)?;
         tx.commit()?;
