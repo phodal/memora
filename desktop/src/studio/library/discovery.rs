@@ -14,6 +14,8 @@ pub(in crate::studio) struct Discovery {
     selected: BTreeSet<String>,
     expanded: BTreeSet<String>,
     confirm: Option<String>,
+    channel: Option<&'static str>,
+    target: Option<String>,
     busy: bool,
     note: String,
 }

@@ -219,6 +219,7 @@ mod tests {
             omitted_lines,
             omitted,
             coverage: "evidence".into(),
+            shared_context: vec![],
             evidence: rows,
         }
     }

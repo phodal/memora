@@ -361,7 +361,138 @@ fn cross_project_review_requires_independent_live_user_evidence() -> Result<()> 
     change(&a, true, group()?["revision"].as_i64().unwrap())?;
     assert!(group()?["revision"].as_i64().unwrap() > rev);
     assert_eq!(group()?["members"], json!([a, b]));
+    use memora_context::ContextRequest;
+    use memora_runtime::{Channel, MemoraService, TaskRequest};
+    for args in [
+        vec!["init", "-q"],
+        vec![
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "init",
+            "--allow-empty",
+            "--no-gpg-sign",
+        ],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(&c)
+                .args(args)
+                .status()?
+                .success()
+        );
+    }
+    let service = MemoraService::open(&db, &c)?;
+    let now = memora_storage::unix_now() + 60;
+    let grant = |channel: &str, summary: &str| {
+        host.dispatch_json(&json!({"op":"grant_shared","grant":{"key":items[2]["key"],"channel":channel,"condition":"交付验收","target":c,"summary":summary}}),None)
+    };
+    let rule = "请在独立环境重复核验";
+    let recall = |channel, task: &str, budget| {
+        service.recall_for(&ContextRequest::new(task, budget), channel, now)
+    };
+    let trigger = "交付验收";
+    assert!(grant("cli", rule).is_err());
+    change(&c, true, group()?["revision"].as_i64().unwrap())?;
+    assert!(grant("cli", "/tmp/private").is_err());
+    assert!(grant("cli", items[2]["evidence"][0]["quote"].as_str().unwrap()).is_err());
+    grant("cli", rule)?;
+    assert!(
+        recall(Channel::Mcp, trigger, 4096)?
+            .get("shared_context")
+            .is_none()
+    );
+    assert!(
+        recall(Channel::Cli, "unrelated", 4096)?
+            .get("shared_context")
+            .is_none()
+    );
+    assert!(
+        recall(Channel::Cli, trigger, 16)?
+            .get("shared_context")
+            .is_none()
+    );
+    let hit = recall(Channel::Cli, trigger, 4096)?;
+    assert_eq!(hit["shared_context"].as_array().unwrap().len(), 1);
+    let text = hit["text"].as_str().unwrap();
+    assert_eq!(text.matches(rule).count(), 1);
+    assert_eq!(hit["bytes"], text.len());
+    assert!(!hit.to_string().contains(home.to_str().unwrap()));
+    assert_eq!(saved()?["grants"][0]["deliveries"], 1);
+    let hook = r#"{"symbol":"交付验收"}"#;
+    assert!(service.hook_pre_edit(hook, now).text.is_empty());
+    grant("hook", rule)?;
+    assert!(service.hook_pre_edit(hook, now).text.contains(rule));
+    grant("mcp", rule)?;
+    assert!(
+        recall(Channel::Mcp, trigger, 4096)?["text"]
+            .as_str()
+            .unwrap()
+            .contains(rule)
+    );
+    let task = TaskRequest {
+        query: trigger,
+        intent: "auto",
+        budget: 4096,
+        sessions: false,
+        semantic: false,
+        workspace: "default",
+    };
+    let page = service.task_for(Channel::Mcp, task, &mut Default::default(), now, None)?;
+    assert_eq!(page.shared_context.len(), 1);
+    assert_eq!(page.used_bytes, serde_json::to_vec(&page)?.len());
+    let wrong = MemoraService::open(&db, &linked)?;
+    assert!(
+        wrong
+            .recall_for(&ContextRequest::new(trigger, 4096), Channel::Mcp, now)?
+            .get("shared_context")
+            .is_none()
+    );
+    let grants = saved()?["grants"].clone();
+    assert_eq!(grants[2]["deliveries"], 2);
+    host.dispatch_json(
+        &json!({"op":"ungrant_shared","reference":grants[0]["reference"]}),
+        None,
+    )?;
+    assert!(
+        recall(Channel::Cli, trigger, 4096)?
+            .get("shared_context")
+            .is_none()
+    );
+    change(&c, false, group()?["revision"].as_i64().unwrap())?;
+    change(&c, true, group()?["revision"].as_i64().unwrap())?;
+    assert_eq!(saved()?["grants"], json!([]));
+    assert!(
+        recall(Channel::Mcp, trigger, 4096)?
+            .get("shared_context")
+            .is_none()
+    );
+    grant("mcp", rule)?;
+    let audit = Connection::open(&db)?;
+    let expire = |end: Option<i64>| {
+        audit.execute("UPDATE memory SET valid_until=? WHERE id=(SELECT memory_id FROM shared_support LIMIT 1)",[end])
+    };
+    expire(Some(now))?;
+    assert!(
+        recall(Channel::Mcp, trigger, 4096)?
+            .get("shared_context")
+            .is_none()
+    );
+    expire(None)?;
+    assert!(
+        recall(Channel::Mcp, trigger, 4096)?
+            .get("shared_context")
+            .is_some()
+    );
     host.dispatch_json(&json!({"op":"detach_sessions","path":b}), None)?;
+    assert!(
+        recall(Channel::Mcp, trigger, 4096)?
+            .get("shared_context")
+            .is_none()
+    );
     assert_eq!(saved()?["items"], json!([]));
     assert!(review(2, true).is_err());
     let db = Connection::open(db)?;

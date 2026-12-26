@@ -209,7 +209,7 @@ async function showPatterns(picker, seq, paths) {
   panel.innerHTML = `<div class="pickerHeading line">
     <h1>${saved ? '跨项目记忆' : '共同经验'}</h1><button id="backToPicker">返回会话目录</button>
     </div><p class="catalogSummary">${saved ? '仅展示来源仍然有效的已采纳记忆。' :
-      `已选 ${paths.length} 个目录。仅在本机比对不同项目中的用户发言。`} 跨项目记忆仅在本机查看，不自动提供给 Agent。</p>
+      `已选 ${paths.length} 个目录。仅在本机比对不同项目中的用户发言。`} 默认仅在本机查看。授权后，指定项目的 Agent 可在任务匹配时收到脱敏摘要。</p>
     <div class="catalogList scroll" id="patternList"></div>
     <div class="pickerFoot" id="patternNote" role="status"></div>`;
   picker.replaceWith(panel);
@@ -221,7 +221,22 @@ async function showPatterns(picker, seq, paths) {
     list.inert = true;
     note.textContent = '正在核对来源…';
     try {
-      const {items, projects = []} = await api(op, args);
+      const {items, projects = [], grants = []} = await api(op, args);
+      function sharing(item, i) {
+        if (!saved) return '';
+        const targets = projects.filter(p => !item.group || item.group.members.includes(p));
+        const active = grants.filter(g => g.key === item.key);
+        return `<details class="patternGrant"><summary>Agent 召回授权 · ${active.length}</summary>
+          ${active.map(g => `<div><b>${esc(g.channel.toUpperCase())} · ${esc(g.target)}</b>
+            <div>${esc(g.condition)} → ${esc(g.summary)} · 已送达 ${g.deliveries} 次</div>
+            <button data-ungrant="${esc(g.reference)}">撤销授权</button></div>`).join('')}
+          <small>任务包含关键词且无项目记忆命中时，才会发送关键词与摘要。请去掉项目名、路径和敏感信息。</small>
+          <label>目标项目<select name="target"><option value="">选择项目</option>${targets.map(t=>`<option>${esc(t)}</option>`).join('')}</select></label>
+          <label>渠道<select name="channel"><option value="mcp">MCP · Codex / Claude Code</option><option value="cli">CLI</option><option value="hook">Hook</option></select></label>
+          <label>任务关键词<input name="condition" maxlength="64" placeholder="例如，交付验收"></label>
+          <label>脱敏摘要<input name="summary" maxlength="160" placeholder="用自己的话改写这条经验"></label>
+          <button data-grant="${i}">授权召回</button></details>`;
+      }
       function scope(item, i) {
         if (!saved) return '';
         if (!item.group) return '<small>适用范围 · 个人</small>';
@@ -242,7 +257,7 @@ async function showPatterns(picker, seq, paths) {
           <button class="link" data-pattern="${i}" data-context="${j}" title="${esc(e.path)} · ${esc(e.position)}">查看上下文</button>
           <q>${esc(e.quote)}</q>
           ${e.memory ? `<small>已采纳为项目记忆 #${e.memory}</small>` : `<button class="link" data-pattern="${i}" data-local="${j}">采纳为项目记忆</button>`}</span></div>`).join('')}
-        ${scope(item,i)}<div class="patternActions">${saved ? `<button data-revoke="${i}">撤销采纳</button>` :
+        ${scope(item,i)}${sharing(item,i)}<div class="patternActions">${saved ? `<button data-revoke="${i}">撤销采纳</button>` :
           item.state === 'active' ? '' : `<button data-decline="${i}">忽略</button>${item.state === 'lead' ? '' : `<button data-accept="${i}" data-group>采纳到来源项目组</button><button class="primary" data-accept="${i}">采纳为个人记忆</button>`}`}</div>
       </article>`).join('') || empty('inbox',saved ? '暂无已采纳的跨项目记忆' : '没有可审核的共同经验',
         saved ? '选择两个已导入的项目，提炼共同经验。' : '只保留至少两个项目中重复出现的明确要求。');
@@ -252,6 +267,16 @@ async function showPatterns(picker, seq, paths) {
         const b = e.target.closest('button');
         if (!b || list.inert) return;
         const {revoke, accept, decline, pattern, context, local, member} = b.dataset;
+        if (b.dataset.ungrant) return refresh('ungrant_shared',{reference:b.dataset.ungrant});
+        if (b.dataset.grant != null) {
+          const grant = {key:items[b.dataset.grant].key};
+          for (const field of b.closest('details').querySelectorAll('[name]')) grant[field.name] = field.value.trim();
+          if (!grant.target || !grant.condition || !grant.summary) {
+            note.textContent = '请选择目标项目，填写关键词和脱敏摘要。';
+            return;
+          }
+          return refresh('grant_shared',{grant});
+        }
         if (member != null) {
           const {key, group:{members,revision}} = items[pattern];
           const project = [...new Set([...members,...projects])][member];
@@ -284,7 +309,7 @@ async function showPatterns(picker, seq, paths) {
       };
       list.inert = false;
     } catch (e) {
-      list.replaceChildren();
+      list.inert = false;
       note.textContent = e.message;
     }
   }

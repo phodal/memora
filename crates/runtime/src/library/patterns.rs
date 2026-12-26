@@ -12,6 +12,8 @@ use std::{
 };
 
 mod extract;
+mod grant;
+pub use grant::Grant;
 mod scope;
 
 const SCHEMA: &str = "
@@ -372,8 +374,10 @@ impl Workbench {
                 .ok_or_else(|| anyhow::anyhow!("记忆已失效，请刷新"))?;
             items.remove(index).record(&tx, "revoked", now)?;
         }
+        tx.execute_batch(crate::shared::SCHEMA)?;
+        let grants = grant::list(&tx)?;
         let projects = scope::projects(&tx)?;
         tx.commit()?;
-        Ok(json!({"items":items,"projects":projects}))
+        Ok(json!({"items":items,"projects":projects,"grants":grants}))
     }
 }

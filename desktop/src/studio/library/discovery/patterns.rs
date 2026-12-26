@@ -1,3 +1,4 @@
+mod sharing;
 use super::*;
 
 impl Studio {
@@ -63,11 +64,11 @@ impl Studio {
                 Ok(data) => {
                     d.patterns = Some(data);
                     d.note =
-                        "至少两个项目采纳后，才能审核跨项目记忆。跨项目记忆仅在本机查看。".into();
+                        "至少两个项目采纳后，才能审核跨项目记忆。默认仅在本机查看，授权后可召回脱敏摘要。".into();
                 }
                 Err(e) => {
                     d.note = e;
-                    d.patterns = None;
+                    if !saved {d.patterns = None;}
                 }
             }
             cx.notify();
@@ -275,6 +276,7 @@ impl Studio {
                 } else {
                     actions = actions.child(theme::muted("适用范围 · 个人", p));
                 }
+                card = card.child(self.share_card(item, data, i, p, cx));
                 let key = item["key"].clone();
                 actions = actions.child(
                     theme::button(format!("revoke-{i}"), "撤销采纳", Btn::Danger, p).on_click(

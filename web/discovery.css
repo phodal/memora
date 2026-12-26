@@ -115,3 +115,9 @@
 .patternActions { flex-wrap: wrap; }
 .repoGroup span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .repoGroup button { color: var(--strong); padding: 3px; font-size: 12px; }
+
+.patternGrant { margin: 12px 0; font-size: 13px; overflow-wrap: anywhere; }
+.patternGrant summary { color: var(--strong); cursor: pointer; }
+.patternGrant small, .patternGrant > div { display: block; margin: 10px 0; line-height: 1.6; }
+.patternGrant label { display: grid; align-items: center; grid-template-columns: 90px minmax(0,1fr); margin: 8px 0; }
+.patternGrant :is(input,select) { min-width: 0; width: 100%; padding: 7px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; }
