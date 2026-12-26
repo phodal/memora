@@ -212,3 +212,13 @@ BEGIN
  SELECT m.project,m.id,'refreshed' FROM memory m JOIN webhook_target t ON m.project=t.project
  WHERE m.id=new.memory_id AND m.state='active';
 END;
+
+-- The review target belongs to this project. Only explicit local confirmation
+-- may turn a suggestion into an edit. A different evidence digest is new work.
+CREATE TABLE IF NOT EXISTS comparison_suggestion(
+ id INTEGER PRIMARY KEY, project TEXT NOT NULL,
+ pair INTEGER NOT NULL REFERENCES memory_comparison,
+ target INTEGER NOT NULL REFERENCES memory, digest TEXT NOT NULL,
+ advice TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+ created_at INTEGER NOT NULL, decided_at INTEGER, result INTEGER,
+ UNIQUE(project,pair,target,digest));

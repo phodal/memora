@@ -257,7 +257,14 @@ fn conflict_ids(store: &MemoryStore, memory_id: i64, now: i64) -> Result<Vec<i64
         row.get::<_, i64>(0)
     })? {
         let peer = peer?;
-        if unresolved_conflict(store, peer, now)? {
+        let scope = memora_memory::repository::recall_scope(store.connection(), store.project())?;
+        if store
+            .connection()
+            .prepare(&format!(
+                "{scope} SELECT 1 FROM scoped WHERE id=?3 AND status='active'"
+            ))?
+            .exists(params![store.project(), now, peer])?
+        {
             ids.push(peer);
         }
     }

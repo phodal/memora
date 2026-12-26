@@ -167,6 +167,7 @@ pub struct ContextEnvelope {
     evidence: Vec<Candidate>,
     review: Option<review::ReviewScope>,
     protected_pairs: usize,
+    conflicts: Vec<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -382,6 +383,7 @@ impl MemoraService {
             evidence: Vec::new(),
             review: review.as_ref().map(|r| r.scope().clone()),
             protected_pairs: 0,
+            conflicts: vec![],
         };
         let mut pending = NavigationSession::default();
         let mut files = Vec::new();
@@ -524,19 +526,19 @@ impl MemoraService {
                     Ok((items, Some(head.clone()), 0))
                 })(),
                 EvidenceSource::ApprovedMemory => (|| {
-                    let hits = ApprovedMemoryProvider
-                        .retrieve(
-                            self,
-                            ApprovedMemoryQuery {
-                                query: plan.q,
-                                budget_bytes: budget.bytes,
-                                files: &files,
-                                symbols: &symbols,
-                                load_strength: false,
-                            },
-                            now,
-                        )?
-                        .hits;
+                    let result = ApprovedMemoryProvider.retrieve(
+                        self,
+                        ApprovedMemoryQuery {
+                            query: plan.q,
+                            budget_bytes: budget.bytes,
+                            files: &files,
+                            symbols: &symbols,
+                            load_strength: false,
+                        },
+                        now,
+                    )?;
+                    output.conflicts = result.conflicts;
+                    let hits = result.hits;
                     let mut items = Vec::with_capacity(hits.len());
                     for hit in hits {
                         items.push(Candidate {

@@ -1,11 +1,12 @@
 //! Explicit, loopback-only assistance for a single local comparison.
-//! Suggestions are previews. No model output is parsed as an operation.
+//! Only the local review command can commit a staged, revalidated change.
 use anyhow::{Context, Result, ensure};
 use memora::{
     MemoraService,
     code::GitRepo,
     model::{self, ChatMessage, LlamaChat},
 };
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -305,4 +306,129 @@ pub(crate) fn inspect(service: &MemoraService, id: i64, port: Option<u16>) -> Re
     report["preview"] =
         json!({"model":model.model(),"stages":stages,"advice":advice,"applied":false});
     Ok(report)
+}
+
+// Snapshot raw inputs by digest only. A changed attachment, approval or
+// worktree file invalidates an old decision even if the two IDs survived.
+fn snapshot(service: &MemoraService, pair: i64, target: i64) -> Result<(String, Evidence)> {
+    let now = crate::now();
+    service.owned_memory(target, now)?;
+    let report = service.inspect_comparison(pair, now)?;
+    let rows = report["records"].as_array().context("missing comparison")?;
+    ensure!(
+        rows.iter().any(|v| v["claim"]["id"] == target),
+        "target is outside this pair"
+    );
+    let mut inputs = Evidence::new();
+    for (key, row) in ["left", "right"].into_iter().zip(rows) {
+        inputs.insert(
+            key.into(),
+            row["claim"]["content"]
+                .as_str()
+                .context("missing claim")?
+                .to_string(),
+        );
+    }
+    code(service, rows, &mut inputs)?;
+    originals(service, rows, &mut inputs)?;
+    let digest = blake3::hash(&serde_json::to_vec(&(report, &inputs))?)
+        .to_hex()
+        .to_string();
+    Ok((digest, inputs))
+}
+
+fn validate_action(
+    service: &MemoraService,
+    target: i64,
+    advice: &Value,
+    inputs: &Evidence,
+) -> Result<()> {
+    let action: Advice = serde_json::from_value(advice.clone())?;
+    validate(&action, inputs)?;
+    let action = grounded(action);
+    ensure!(
+        action.action != "insufficient",
+        "no supported change to review"
+    );
+    if action.action == "review_revision" {
+        let e = service.explain(target, crate::now())?;
+        ensure!(action.revision != e.memory.content, "unchanged revision");
+        if e.scope == "repository" {
+            // A local reviewer cannot implicitly publish raw project evidence.
+            ensure!(
+                action.revision.lines().all(|l| e
+                    .memory
+                    .content
+                    .lines()
+                    .any(|s| l.trim() == s.trim())),
+                "new shared wording requires an explicit repository proposal"
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn stage(service: &MemoraService, pair: i64, target: i64, port: u16) -> Result<Value> {
+    let (digest, _) = snapshot(service, pair, target)?;
+    let db = service.connection();
+    let find = || {
+        db.query_row("SELECT id,state FROM comparison_suggestion WHERE project=? AND pair=? AND target=? AND digest=?",params![service.project(),pair,target,digest],
+ |r|Ok(json!({"suggestion":r.get::<_,i64>(0)?,"state":r.get::<_,String>(1)?,"applied":false}))).optional()
+    };
+    if let Some(existing) = find()? {
+        return Ok(existing);
+    }
+    let report = inspect(service, pair, Some(port))?;
+    let advice = &report["preview"]["advice"];
+    let (current, inputs) = snapshot(service, pair, target)?;
+    ensure!(current == digest, "sources changed during generation");
+    validate_action(service, target, advice, &inputs)?;
+    db.execute("INSERT OR IGNORE INTO comparison_suggestion(project,pair,target,digest,advice,created_at) VALUES(?,?,?,?,?,?)",params![service.project(),pair,target,digest,advice.to_string(),crate::now()])?;
+    let mut result = find()?.context("missing suggestion")?;
+    result["advice"] = advice.clone();
+    result["target"] = json!(target);
+    Ok(result)
+}
+
+pub fn suggestions(service: &MemoraService) -> Result<Value> {
+    let mut stmt=service.connection().prepare("SELECT id,pair,target,digest,advice FROM comparison_suggestion WHERE project=? AND state='pending' ORDER BY id")?;
+    let rows = stmt
+        .query_map([service.project()], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    let mut result = vec![];
+    for (id, pair, target, digest, raw) in rows {
+        let mut row =
+            json!({"suggestion":id,"pair":pair,"target":target,"digest":digest,"state":"stale"});
+        if snapshot(service, pair, target).is_ok_and(|(current, _)| current == digest) {
+            row["state"] = json!("pending");
+            row["advice"] = serde_json::from_str(&raw)?;
+        }
+        result.push(row);
+    }
+    Ok(json!(result))
+}
+
+pub fn decide(service: &MemoraService, id: i64, approve: bool) -> Result<Value> {
+    let db = service.connection();
+    let now = crate::now();
+    if !approve {
+        ensure!(db.execute("UPDATE comparison_suggestion SET state='rejected',decided_at=? WHERE id=? AND project=? AND state='pending'",params![now,id,service.project()])?==1,"unknown pending suggestion");
+        return Ok(json!({"suggestion":id,"state":"rejected"}));
+    }
+    let version = db.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))?;
+    let (pair,target,digest,raw):(i64,i64,String,String)=db.query_row("SELECT pair,target,digest,advice FROM comparison_suggestion WHERE id=? AND project=? AND state='pending'",params![id,service.project()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+    let (fresh, inputs) = snapshot(service, pair, target)?;
+    ensure!(fresh == digest, "stale suggestion: evidence changed");
+    validate_action(service, target, &serde_json::from_str(&raw)?, &inputs)?;
+    let result = service.confirm_suggestion(id, &digest, version, crate::now())?;
+    Ok(json!({"suggestion":id,"state":"approved","memory":result}))
 }

@@ -246,10 +246,21 @@ impl MemoraService {
         now: i64,
     ) -> Result<(Context, Vec<memora_memory::Memory>)> {
         lifecycle::refresh(&self.store, now)?;
-        self.engine()
-            .recall_with_sources_filtered(request, now, |ids| {
-                applicability::stale_ids(self, ids, now)
-            })
+        let mut conflicts = vec![];
+        let (mut context, records) =
+            self.engine()
+                .recall_with_sources_filtered(request, now, |ids| {
+                    reconcile::guard(self, ids, now, &mut conflicts)
+                })?;
+        for notice in &conflicts {
+            if context.text.len() + notice.len() + 1 <= request.budget {
+                context.text.push_str(notice);
+                context.text.push('\n');
+            }
+        }
+        context.bytes = context.text.len();
+        context.conflicts = conflicts;
+        Ok((context, records))
     }
 
     fn attach_applicability(
@@ -316,7 +327,12 @@ impl MemoraService {
     ) -> Result<Vec<memora_context::RecallDemotion>> {
         let mut demotions = Vec::new();
         for id in selected {
-            let memory = self.store.explain(*id, now)?.memory;
+            let explanation = self.store.explain(*id, now)?;
+            // Owner lifecycle metadata may refer to private peers.
+            if self.store.owned_memory(*id, now).is_err() {
+                continue;
+            }
+            let memory = explanation.memory;
             let confirmed_at = memory.valid_from.unwrap_or(memory.observed_at);
             let (demotion, health, _, _, reasons) = memora_memory::lifecycle::ranking_signals(
                 self.store.connection(),

@@ -93,6 +93,29 @@ def run(binary, root, server):
         assert not advice["revision"] and not advice["citations"]
     assert all(cli("explain", key)["memory"]["state"] == "active" for key in [a, b])
     assert cli("inbox") == []
+    server.case = "grounded"
+    stage = (*args, "--stage-for", a)
+    suggested = cli(*stage)["suggestion"]
+    assert cli("reconcile", "--suggestions")[0]["state"] == "pending"
+    assert cli("reconcile", "--reject-suggestion", suggested)["state"] == "rejected"
+    calls = len(server.inputs)
+    assert cli(*stage)["state"] == "rejected" and len(server.inputs) == calls
+    path = root / "pay.rs"
+    path.write_text(path.read_text() + "\n// clarified")
+    cli("locus", a, "--path", "pay.rs")
+    fresh = cli(*stage)["suggestion"]
+    assert fresh != suggested
+    path.write_text(path.read_text() + "\n// changed again")
+    assert cli("reconcile", "--suggestions")[0]["state"] == "stale"
+    bad = subprocess.run([binary, "--db", root / "db.sqlite", "--project", root, "--home", root,
+                          "reconcile", "--approve-suggestion", str(fresh)], capture_output=True)
+    assert bad.returncode and cli("explain", a)["memory"]["state"] == "active"
+    cli("locus", a, "--path", "pay.rs")
+    final = cli(*stage)["suggestion"]
+    approved = cli("reconcile", "--approve-suggestion", final)
+    assert cli("explain", approved["memory"])["memory"]["replaces"] == a
+    assert cli("explain", a)["memory"]["state"] == "superseded"
+    assert "Preserve the idempotency" not in cli("recall", "payment retries")["text"]
 
 
 if __name__ == "__main__":

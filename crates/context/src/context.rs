@@ -32,6 +32,8 @@ pub struct MemoryRecallResult {
     /// anchors are stale. Inspect, explain, and verify still show them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
 }
 
 /// Demotion attached to a recalled memory so callers can see why ranking dropped.
@@ -224,6 +226,7 @@ impl MemoryRecallResult {
             demotions: Vec::new(),
             applicability: Vec::new(),
             withheld: Vec::new(),
+            conflicts: Vec::new(),
         }
     }
 }

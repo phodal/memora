@@ -449,7 +449,7 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: PatternsCmd,
     },
-    /// Compare rules without changing their review state.
+    /// Compare rules and review explicitly staged suggestions.
     Reconcile {
         /// Compare one unapproved local proposal against approved rules without queueing it.
         #[arg(long, conflicts_with_all = ["inspect","dismiss"])]
@@ -463,6 +463,18 @@ pub(super) enum Command {
         /// Stop suggesting this pair for these revisions.
         #[arg(long)]
         dismiss: Option<i64>,
+        /// Stage a verified preview for this locally owned memory. Does not apply it.
+        #[arg(long, requires = "chat_port")]
+        stage_for: Option<i64>,
+        /// List pending suggestions with evidence and revision fingerprints.
+        #[arg(long,conflicts_with_all=["pending","inspect","dismiss"])]
+        suggestions: bool,
+        /// Confirm a staged suggestion after checking its evidence again.
+        #[arg(long,conflicts_with_all=["pending","inspect","dismiss","suggestions"])]
+        approve_suggestion: Option<i64>,
+        /// Ignore this suggestion until its evidence changes.
+        #[arg(long,conflicts_with_all=["pending","inspect","dismiss","suggestions","approve_suggestion"])]
+        reject_suggestion: Option<i64>,
     },
     /// Inspect or sweep confirmed-memory lifecycle health without deleting records.
     Lifecycle {

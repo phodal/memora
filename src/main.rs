@@ -523,11 +523,27 @@ fn main() -> Result<()> {
             inspect,
             dismiss,
             chat_port,
+            stage_for,
+            suggestions,
+            approve_suggestion,
+            reject_suggestion,
         } => {
-            if let Some(id) = pending {
+            if suggestions {
+                output(comparison::suggestions(&service)?)
+            } else if let Some(id) = approve_suggestion.or(reject_suggestion) {
+                output(comparison::decide(
+                    &service,
+                    id,
+                    approve_suggestion.is_some(),
+                )?)
+            } else if let Some(id) = pending {
                 output(service.compare_pending(id, t)?)
             } else if let Some(id) = inspect {
-                output(comparison::inspect(&service, id, chat_port)?)
+                if let (Some(target), Some(port)) = (stage_for, chat_port) {
+                    output(comparison::stage(&service, id, target, port)?)
+                } else {
+                    output(comparison::inspect(&service, id, chat_port)?)
+                }
             } else if let Some(id) = dismiss {
                 service.dismiss_comparison(id, t)?;
                 output(serde_json::json!({"dismissed": id}))

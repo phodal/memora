@@ -142,21 +142,38 @@ fn revision(a: &Memory, b: &Memory, approvals: &BTreeMap<i64, i64>) -> Result<St
 /// A bounded inverted index avoids all-pairs comparison for common terms.
 /// Exact duplicates also have a dedicated key. Never compare raw sources.
 pub(crate) fn scan(store: &MemoryStore, now: i64) -> Result<()> {
+    compare_visible(store, now, None)?;
+    Ok(())
+}
+
+// Delivery checks live revisions even before the next sweep. Reads must not
+// enqueue reviews or write lifecycle data into another worktree.
+fn compare_visible(
+    store: &MemoryStore,
+    now: i64,
+    query: Option<&BTreeSet<i64>>,
+) -> Result<Vec<(i64, i64)>> {
+    let mut conflicts = Vec::new();
     let db = store.connection();
     let tx = db.unchecked_transaction()?;
     let project = store.project();
+    let scope = memora_memory::repository::recall_scope(&tx, project)?;
     let claims = tx
-        .prepare(&format!("{SCOPED}{READ} WHERE status='active' ORDER BY id"))?
+        .prepare(&format!("{scope}{READ} WHERE status='active' ORDER BY id"))?
         .query_map(params![project, now], memory)?
         .map(|r| r.map(Claim::new))
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let approvals=tx.prepare("SELECT a.memory_id,count(*) FROM audit a JOIN memory m ON m.id=a.memory_id WHERE m.project=? AND m.state='active' AND a.action='active' GROUP BY a.memory_id")?
-        .query_map([project],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<BTreeMap<i64,i64>>>()?;
-    let neighbors = memora_memory::cached_neighbors(
-        &tx,
-        project,
-        &claims.iter().map(|c| &c.row).collect::<Vec<_>>(),
-    )?;
+    let approvals=tx.prepare(&format!("{scope} SELECT a.memory_id,count(*) FROM audit a JOIN scoped m ON m.id=a.memory_id WHERE m.status='active' AND a.action='active' GROUP BY a.memory_id"))?
+        .query_map(params![project,now],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<BTreeMap<i64,i64>>>()?;
+    let neighbors = if query.is_some() {
+        Default::default()
+    } else {
+        memora_memory::cached_neighbors(
+            &tx,
+            project,
+            &claims.iter().map(|c| &c.row).collect::<Vec<_>>(),
+        )?
+    };
     let mut index: BTreeMap<&str, std::collections::VecDeque<usize>> = BTreeMap::new();
     let mut active = BTreeSet::new();
     let mut existing = tx
@@ -188,6 +205,9 @@ pub(crate) fn scan(store: &MemoryStore, now: i64) -> Result<()> {
                 continue;
             }
             let a = &claims[i];
+            if query.is_some_and(|ids| !ids.contains(&a.row.id) && !ids.contains(&b.row.id)) {
+                continue;
+            }
             let Some(kind) = a
                 .compare(b)
                 .or_else(|| (neighbors.get(&pos) == Some(&i)).then_some("related"))
@@ -195,6 +215,16 @@ pub(crate) fn scan(store: &MemoryStore, now: i64) -> Result<()> {
                 continue;
             };
             let key = (a.row.id, b.row.id, revision(&a.row, &b.row, &approvals)?);
+            if query.is_some() {
+                if kind == "possible_conflict"
+                    && !existing
+                        .get(&key)
+                        .is_some_and(|(_, state)| state == "dismissed")
+                {
+                    conflicts.push((a.row.id, b.row.id));
+                }
+                continue;
+            }
             if let Some((id, state)) = existing.remove(&key) {
                 if state == "resolved" {
                     tx.execute(
@@ -206,6 +236,9 @@ pub(crate) fn scan(store: &MemoryStore, now: i64) -> Result<()> {
             }
             active.insert((key, kind));
         }
+    }
+    if query.is_some() {
+        return Ok(conflicts);
     }
     for (_, (id, state)) in existing {
         if state == "pending" {
@@ -223,7 +256,49 @@ pub(crate) fn scan(store: &MemoryStore, now: i64) -> Result<()> {
         )?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(conflicts)
+}
+
+pub(crate) fn guard(
+    service: &MemoraService,
+    ids: &[i64],
+    now: i64,
+    notices: &mut Vec<String>,
+) -> Result<Vec<i64>> {
+    let mut excluded = crate::applicability::stale_ids(service, ids, now)?;
+    let live: BTreeSet<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| !excluded.contains(id))
+        .collect();
+    if live.is_empty() {
+        return Ok(excluded);
+    }
+    for (a, b) in compare_visible(service.store(), now, Some(&live))? {
+        let mut stale = false;
+        for key in [a, b] {
+            if !live.contains(&key)
+                && crate::applicability::evaluate(service, key, now)?
+                    .applicability
+                    .withheld_from_default_recall()
+            {
+                stale = true;
+                break;
+            }
+        }
+        if stale {
+            continue;
+        }
+        for key in [a, b] {
+            if live.contains(&key) && !excluded.contains(&key) {
+                excluded.push(key);
+            }
+        }
+        if notices.len() < 4 {
+            notices.push(format!("[conflict #{a} / #{b}] Withheld pending review."));
+        }
+    }
+    Ok(excluded)
 }
 
 impl MemoraService {
@@ -240,8 +315,9 @@ impl MemoraService {
         let mut matches = Vec::new();
         let mut truncated = false;
         {
+            let scope = memora_memory::repository::recall_scope(&tx, self.project())?;
             let mut stmt = tx.prepare(&format!(
-                "{SCOPED}{READ} WHERE status='active' ORDER BY id DESC"
+                "{scope}{READ} WHERE status='active' ORDER BY id DESC"
             ))?;
             for row in stmt.query_map(params![self.project(), now], memory)? {
                 let approved = Claim::new(row?);
@@ -325,7 +401,7 @@ impl MemoraService {
         let tx = self.connection().unchecked_transaction()?;
         ensure!(tx.execute("UPDATE memory_comparison SET state='dismissed', updated_at=? WHERE project=? AND id=? AND state='pending'",
             params![now,self.project(),id])?==1,"comparison is not pending in this project");
-        tx.execute("INSERT INTO audit(memory_id,at,actor,action) SELECT lhs,?,'local','comparison:dismiss:'||id FROM memory_comparison WHERE id=?",
+        tx.execute("INSERT INTO audit(memory_id,at,actor,action) SELECT NULL,?,'local','comparison:dismiss:'||id FROM memory_comparison WHERE id=?",
             params![now,id])?;
         tx.commit()?;
         self.lifecycle_sweep("local", now)?;
