@@ -143,7 +143,9 @@ pub(super) struct Lookup<'a> {
     pub db: &'a Connection,
     pub settings: &'a Settings,
     pub rules: &'a [&'a Rule],
-    pub ready: u32,
+    // None means the query bypassed facets entirely (e.g. multiple hits).
+    // Some(0) must still be invalidated when the first grant is indexed.
+    pub ready: Option<u32>,
 }
 
 impl Lookup<'_> {
@@ -156,7 +158,7 @@ impl Lookup<'_> {
     ) -> Option<Choice> {
         let lang = script(task);
         let mut evidence: Vec<_> = (0..self.rules.len()).map(|_| Evidence::default()).collect();
-        self.ready = scan(
+        let mask = scan(
             self.db,
             self.settings,
             self.rules,
@@ -167,13 +169,15 @@ impl Lookup<'_> {
                 evidence[i] = Evidence::read(query, &original[i], data, lang)?;
                 Some(())
             }),
-        )?;
-        if self.ready == 0 {
+        )
+        .unwrap_or_default();
+        self.ready = Some(mask);
+        if mask == 0 {
             return None;
         }
         let mut complete = true;
         for (i, terms) in original.iter().enumerate() {
-            if self.ready & (1 << i) == 0 {
+            if mask & (1 << i) == 0 {
                 if terms
                     .original
                     .iter()
@@ -261,6 +265,28 @@ mod tests {
         assert!(!applicable("分别怎么做？怎么验证？"));
         assert!(!applicable("不要考虑之前的约定？"));
         assert!(applicable("Which method is required?"));
+    }
+
+    #[test]
+    fn topic_overlap_needs_independent_property_or_summary_support() {
+        let mut e = Evidence {
+            object: 0.8,
+            question: 0.68,
+            constraint: 0.67,
+            topic: 0.61,
+            ..hit()
+        };
+        assert!(e.object_only());
+        assert!(decide_scores(std::slice::from_ref(&e), false).is_none());
+        assert!(matches!(
+            decide_scores(std::slice::from_ref(&e), true),
+            Some(Choice::Miss)
+        ));
+        e.original = 0.72;
+        assert!(!e.object_only());
+        e.original = 0.60;
+        e.constraint = 0.81;
+        assert!(!e.object_only());
     }
 
     #[test]

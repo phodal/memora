@@ -15,7 +15,7 @@ struct Entry {
     created: Instant,
     scores: Vec<f32>,
     checked_pair: bool,
-    ready: u32,
+    ready: Option<u32>,
 }
 
 #[derive(Default)]
@@ -54,7 +54,7 @@ pub(super) fn key(
 }
 
 impl ScoreCache {
-    pub(super) fn get(&self, key: blake3::Hash) -> Option<(Vec<f32>, bool, u32)> {
+    pub(super) fn get(&self, key: blake3::Hash) -> Option<(Vec<f32>, bool, Option<u32>)> {
         let mut entries = self.0.borrow_mut();
         while entries.front().is_some_and(|e| e.created.elapsed() >= TTL) {
             entries.pop_front();
@@ -65,7 +65,13 @@ impl ScoreCache {
             .map(|e| (e.scores.clone(), e.checked_pair, e.ready))
     }
 
-    pub(super) fn insert(&self, key: blake3::Hash, scores: &[f32], checked_pair: bool, ready: u32) {
+    pub(super) fn insert(
+        &self,
+        key: blake3::Hash,
+        scores: &[f32],
+        checked_pair: bool,
+        ready: Option<u32>,
+    ) {
         let mut entries = self.0.borrow_mut();
         entries.retain(|entry| entry.key != key);
         if entries.len() == CAPACITY {
@@ -90,16 +96,29 @@ mod tests {
     fn scores_are_bounded_and_hits_do_not_renew_the_deadline() {
         let cache = ScoreCache::default();
         let first = blake3::hash(&[0]);
-        cache.insert(first, &[0.], true, 0);
-        assert_eq!(cache.get(first), Some((vec![0.], true, 0)));
+        cache.insert(first, &[0.], true, None);
+        assert_eq!(cache.get(first), Some((vec![0.], true, None)));
         cache.0.borrow_mut()[0].created -= TTL;
         assert!(cache.get(first).is_none());
         for i in 0..=CAPACITY {
-            cache.insert(blake3::hash(&[i as u8]), &[0.8], false, 0);
+            cache.insert(blake3::hash(&[i as u8]), &[0.8], false, None);
         }
         assert_eq!(cache.0.borrow().len(), CAPACITY);
         assert!(cache.get(first).is_none());
-        assert_eq!(cache.get(blake3::hash(&[1])), Some((vec![0.8], false, 0)));
+        assert_eq!(
+            cache.get(blake3::hash(&[1])),
+            Some((vec![0.8], false, None))
+        );
+    }
+
+    #[test]
+    fn publication_replaces_the_previous_readiness_mask() {
+        let cache = ScoreCache::default();
+        let key = blake3::hash(b"query");
+        cache.insert(key, &[0.0], false, Some(0));
+        cache.insert(key, &[0.9], false, Some(1));
+        assert_eq!(cache.get(key), Some((vec![0.9], false, Some(1))));
+        assert_eq!(cache.0.borrow().len(), 1);
     }
 
     #[test]

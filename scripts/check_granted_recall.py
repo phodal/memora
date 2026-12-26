@@ -126,7 +126,7 @@ if __name__ == "__main__":
     parser.add_argument("--rerank-port", type=int, required=True)
     parser.add_argument("--chat-port", type=int)
     parser.add_argument("--suite", choices=["discovery", "equivalence", "holdout", "granted", "transfer", "alignment",
-                                           "facets", "parallel", "property"],
+                                           "facets", "parallel", "property", "attribute"],
                         default="transfer")
     parser.add_argument("--index", action="store_true", help="Build bilingual grant vectors before comparison")
     parser.add_argument("--output", type=Path)

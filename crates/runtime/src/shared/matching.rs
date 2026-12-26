@@ -118,9 +118,11 @@ pub(super) fn choose(
         let key = cache::key(service.project(), channel, rules, score_key, &settings);
         let indexed = no_exact && task.len() <= 512 && facets::applicable(score_key);
         if let Some((scores, pair, mask)) = service.shared_scores.get(key)
-            && (!indexed || facets::scan(db, &settings, pending, None).unwrap_or_default() == mask)
+            && mask.is_none_or(|bits| {
+                facets::scan(db, &settings, pending, None).unwrap_or_default() == bits
+            })
         {
-            all_indexed = indexed && mask.count_ones() as usize == rules.len();
+            all_indexed = indexed && mask.unwrap_or_default().count_ones() as usize == rules.len();
             checked_pair = pair;
             completed = true;
             return Ok(scores);
@@ -129,10 +131,11 @@ pub(super) fn choose(
             db,
             settings: &settings,
             rules: pending,
-            ready: 0,
+            ready: None,
         };
         let (scores, complete, pair) = score(task, no_exact, indexed, &mut lookup)?;
-        all_indexed = indexed && lookup.ready.count_ones() as usize == rules.len();
+        all_indexed =
+            indexed && lookup.ready.unwrap_or_default().count_ones() as usize == rules.len();
         completed = complete;
         if complete {
             checked_pair = pair;
