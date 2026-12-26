@@ -418,8 +418,13 @@ impl MemoryStore {
         ))?.query_row(params![self.project, now, id, content], |row| row.get(0))?)
     }
 
+    /// For owner-only actions, never expand a read grant to a write grant.
+    pub fn owned_memory(&self, id: i64, now: i64) -> Result<Memory> {
+        get(&self.db, &self.project, id, now)
+    }
+
     pub fn explain(&self, id: i64, now: i64) -> Result<Explanation> {
-        let m = match get(&self.db, &self.project, id, now) {
+        let m = match self.owned_memory(id, now) {
             Ok(m) => m,
             Err(error)
                 if matches!(

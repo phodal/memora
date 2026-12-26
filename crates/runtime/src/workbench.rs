@@ -235,14 +235,14 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
     Ok(match command {
         Command::Feedback { id, value } => {
             ensure!(
-                (-1..=1).contains(&value) && store.explain(id, now)?.memory.state == State::Active,
+                (-1..=1).contains(&value) && store.owned_memory(id, now)?.state == State::Active,
                 "只可评价已采纳的记忆"
             );
             store.connection().execute("INSERT INTO recall_hint(memory_id,feedback) VALUES(?,?) ON CONFLICT(memory_id) DO UPDATE SET feedback=excluded.feedback",params![id,value])?;
             json!({})
         }
         Command::Pin { id, pinned } => {
-            let m = store.explain(id, now)?.memory;
+            let m = store.owned_memory(id, now)?;
             ensure!(!pinned || m.state == State::Active, "只可收藏已采纳的记忆");
             store.connection().execute(
                 if pinned {

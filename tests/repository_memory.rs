@@ -71,6 +71,24 @@ fn linked_worktrees_share_only_opted_in_reviewed_rules() -> Result<()> {
     let view = b.explain(shared, 6)?;
     assert_eq!(view.scope, "repository");
     assert!(view.observations.is_empty() && view.audit.is_empty() && view.evidence.is_empty());
+    #[cfg(feature = "web")]
+    {
+        use memora::runtime::{Command as Action, Workbench};
+        let mut receiver = Workbench::open(db.clone(), root.into(), Some(linked.clone()))?;
+        let mut owner = Workbench::open(db.clone(), root.into(), Some(main.clone()))?;
+        let pin = |pinned| Action::Pin { id: shared, pinned };
+        let feedback = |value| Action::Feedback { id: shared, value };
+        owner.dispatch(pin(true), None, 6)?;
+        owner.dispatch(feedback(1), None, 6)?;
+        assert!(receiver.dispatch(pin(false), None, 6).is_err());
+        assert!(receiver.dispatch(feedback(-1), None, 6).is_err());
+        let saved: i64 = a.connection().query_row(
+            "SELECT feedback FROM recall_hint JOIN personal_pin USING(memory_id) WHERE memory_id=?",
+            [shared],
+            |r| r.get(0),
+        )?;
+        assert_eq!(saved, 1);
+    }
     assert!(b.review(shared, Review::Revoke, "local", 6).is_err());
     assert!(b.explain(private, 6).is_err());
     assert!(b.search(Some("payment"), None, 20, 6)?.is_empty());
