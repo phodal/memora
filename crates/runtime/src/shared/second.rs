@@ -1,4 +1,4 @@
-//! One bounded, optional cross-encoder pass for near misses. Only the
+//! One bounded cross-encoder pass for near misses. Only the
 //! task text and already eligible, opted-in grant text go to loopback.
 use super::{
     Rule,
@@ -112,7 +112,7 @@ impl Pool {
         mut self,
         rules: &[&Rule],
         start: Instant,
-        infer: impl FnOnce(&[String], Duration) -> anyhow::Result<Vec<f32>>,
+        mut infer: impl FnMut(&[String], Duration) -> anyhow::Result<Vec<f32>>,
     ) -> anyhow::Result<Option<usize>> {
         self.candidates
             .sort_by(|a, b| b.strength.total_cmp(&a.strength));
@@ -120,37 +120,57 @@ impl Pool {
         if self.candidates.is_empty() {
             return Ok(None);
         }
-        // Compare the full approved statement with a topic-only control.
-        // Six documents at most, so LlamaRerank sends a single batch.
-        let mut docs = Vec::with_capacity(self.candidates.len() * 2);
-        for candidate in &self.candidates {
-            let rule = rules[candidate.index];
-            docs.push(rule.condition.clone());
-            docs.push(format!("{}\n{}", rule.condition, rule.content));
-        }
-        let budget = MAX_WAIT.min(vectors::BUDGET.saturating_sub(start.elapsed()));
-        anyhow::ensure!(!budget.is_zero(), "rerank deadline");
+        // A title score can only affect the gain test. Check the absolute
+        // floor first and skip titles that cannot change the decision.
+        // Both batches together must fit the original reranking deadline.
         let sent = Instant::now();
-        let scores = infer(&docs, budget)?;
-        anyhow::ensure!(
-            scores.len() == docs.len()
-                && scores.iter().all(|s| s.is_finite())
-                && sent.elapsed() <= budget
-                && start.elapsed() <= vectors::BUDGET,
-            "invalid or late shared rerank"
-        );
+        let mut batch = |docs: &[String]| -> anyhow::Result<Vec<f32>> {
+            let budget = MAX_WAIT
+                .saturating_sub(sent.elapsed())
+                .min(vectors::BUDGET.saturating_sub(start.elapsed()));
+            anyhow::ensure!(!budget.is_zero(), "rerank deadline");
+            let scores = infer(docs, budget)?;
+            anyhow::ensure!(
+                scores.len() == docs.len()
+                    && scores.iter().all(|s| s.is_finite())
+                    && sent.elapsed() <= MAX_WAIT
+                    && start.elapsed() <= vectors::BUDGET,
+                "invalid or late shared rerank"
+            );
+            Ok(scores)
+        };
+        let statements: Vec<_> = self
+            .candidates
+            .iter()
+            .map(|candidate| {
+                let rule = rules[candidate.index];
+                format!("{}\n{}", rule.condition, rule.content)
+            })
+            .collect();
+        let scores = batch(&statements)?;
+        let viable: Vec<_> = self
+            .candidates
+            .iter()
+            .zip(scores)
+            .filter(|(candidate, full)| *full >= if candidate.weak { 0.0 } else { -3.5 })
+            .collect();
+        if viable.is_empty() {
+            return Ok(None);
+        }
+        let topics: Vec<_> = viable
+            .iter()
+            .map(|(candidate, _)| rules[candidate.index].condition.clone())
+            .collect();
         let mut confirmed = Vec::new();
-        let (pairs, _) = scores.as_chunks::<2>();
-        for (candidate, &[topic, full]) in self.candidates.iter().zip(pairs) {
-            // Raw bge-reranker-v2-m3 logits, not cosine scores. A weaker
-            // statement needs a larger improvement over its title alone.
-            let gain = full - topic;
-            let accept = if candidate.weak {
-                full >= 0.0 && gain >= 6.0
+        for ((candidate, full), topic) in viable.into_iter().zip(batch(&topics)?) {
+            // Raw BGE logits. Weaker candidates or marginal statements
+            // must improve by six points over the title alone.
+            let required = if candidate.weak || full < -2.0 {
+                6.0
             } else {
-                (full >= -2.0 && gain >= 3.0) || (full >= -3.5 && gain >= 6.0)
+                3.0
             };
-            if accept {
+            if full - topic >= required {
                 confirmed.push((candidate.index, full));
             }
         }
@@ -182,32 +202,39 @@ mod tests {
     }
 
     #[test]
-    fn only_three_strongest_pairs_share_a_single_call() {
+    fn only_three_statements_and_viable_titles_share_the_deadline() {
         let rules: Vec<_> = (0..5).map(rule).collect();
         let mut pool = Pool::default();
         for (i, score) in [0.51, 0.58, 0.56, 0.54, 0.53].into_iter().enumerate() {
             pool.consider(i, [0.5, score, score], false);
         }
+        let mut calls = 0;
+        let mut previous = MAX_WAIT;
         let result = pool.select(
             &rules.iter().collect::<Vec<_>>(),
             Instant::now(),
             |docs, timeout| {
-                assert!(timeout <= MAX_WAIT);
-                assert_eq!(
-                    docs,
-                    [
-                        "topic 1",
-                        "topic 1\nsummary 1",
-                        "topic 2",
-                        "topic 2\nsummary 2",
-                        "topic 3",
-                        "topic 3\nsummary 3"
-                    ]
-                );
-                Ok(vec![-1., 1., -10., -3., -10., -5.])
+                assert!(timeout <= previous);
+                previous = timeout;
+                calls += 1;
+                if calls == 1 {
+                    assert_eq!(
+                        docs,
+                        [
+                            "topic 1\nsummary 1",
+                            "topic 2\nsummary 2",
+                            "topic 3\nsummary 3"
+                        ]
+                    );
+                    Ok(vec![1., -5., -3.])
+                } else {
+                    assert_eq!(docs, ["topic 1", "topic 3"]);
+                    Ok(vec![-1., -10.])
+                }
             },
         );
-        assert_eq!(result.unwrap(), Some(2));
+        assert_eq!(calls, 2);
+        assert_eq!(result.unwrap(), Some(3));
     }
 
     #[test]
@@ -221,31 +248,21 @@ mod tests {
             pool.consider(1, [0.5, 0.56, 0.5], false);
             pool
         };
-        for scores in [
-            // Candidate 1 ranks first. The second pair belongs to weak candidate 0.
-            vec![-1., 1., -9., -1.],
-            vec![-9., 1., -9., 0.75],
-            vec![0., 1., 0., 1.],
-        ] {
-            assert_eq!(
-                two()
-                    .select(&rules, Instant::now(), |_, _| Ok(scores))
-                    .unwrap(),
-                None
-            );
-        }
-        assert_eq!(
-            two()
-                .select(&rules, Instant::now(), |_, _| Ok(vec![-9., -2., -9., 1.]))
-                .unwrap(),
-            Some(0)
-        );
-        for scores in [vec![-9., 1.], vec![-9., 1., f32::NAN, 1.]] {
-            assert!(
-                two()
-                    .select(&rules, Instant::now(), |_, _| Ok(scores))
-                    .is_err()
-            );
+        let check = |full: Vec<f32>, titles: Vec<f32>| {
+            let mut replies = [full, titles].into_iter();
+            two().select(&rules, Instant::now(), |_, _| Ok(replies.next().unwrap()))
+        };
+        // Strong candidate first, weak second. Preserve the old logit
+        // boundaries, ambiguity guard and failure semantics.
+        assert_eq!(check(vec![-4., -0.1], vec![]).unwrap(), None);
+        assert_eq!(check(vec![1., -1.], vec![-1.]).unwrap(), None);
+        assert_eq!(check(vec![1., 0.75], vec![-9., -9.]).unwrap(), None);
+        assert_eq!(check(vec![-2., 1.], vec![-5., -5.]).unwrap(), Some(0));
+        assert_eq!(check(vec![-3.5, -0.1], vec![-9.5]).unwrap(), Some(1));
+        assert_eq!(check(vec![-4., 0.], vec![-6.]).unwrap(), Some(0));
+        for bad in [vec![1.], vec![1., f32::NAN]] {
+            assert!(check(bad.clone(), vec![]).is_err());
+            assert!(check(vec![1., 1.], bad).is_err());
         }
         assert!(
             two()
@@ -265,6 +282,35 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn no_topic_call_below_both_floors_and_no_partial_decision_on_error() {
+        let strong = rule(1);
+        let weak = rule(2);
+        let rules = [&strong, &weak];
+        let pool = || {
+            let mut pool = Pool::default();
+            pool.consider(0, [0.5, 0.56, 0.5], false);
+            pool.consider(1, [0.4, 0.48, 0.5], false);
+            pool
+        };
+        let mut calls = 0;
+        let result = pool().select(&rules, Instant::now(), |_, _| {
+            calls += 1;
+            Ok(vec![-3.51, -0.01])
+        });
+        assert_eq!(result.unwrap(), None);
+        assert_eq!(calls, 1);
+        let failed = pool().select(&rules, Instant::now(), |docs, _| {
+            if docs.len() == 2 {
+                Ok(vec![1., -1.])
+            } else {
+                assert_eq!(docs, ["topic 1"]);
+                anyhow::bail!("lost connection during second batch")
+            }
+        });
+        assert!(failed.is_err());
     }
 
     #[test]

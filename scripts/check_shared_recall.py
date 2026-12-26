@@ -100,7 +100,8 @@ def approve(home, target, api):
     return keys
 
 
-def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False):
+def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, *,
+        baseline=False, suffixes=False):
     target, db = home / "consumer", home / "test.db"
     target.mkdir()
     with workbench(binary, home, db) as api:
@@ -128,6 +129,17 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False):
                          for c in csv.DictReader(rows, delimiter="\t") if c["suite"] == "old"}
 
         timings = [[], []]
+        formatted = {}
+        pending = []
+
+        def check_suffix(group, case, original):
+            query = case["query"]
+            if not query.endswith(("?", "？")) or query.count("?") + query.count("？") != 1:
+                return
+            suffix = ("只列出之前记录的适用工作约定，没有就回答没有记录。不要修改文件。"
+                      if query.endswith("？") else " List only recorded conventions. If none, say so. Do not edit files.")
+            actual = recalled(query + suffix)
+            formatted[group, query] = (actual == case["expected"], actual == original)
 
         def measure(query):
             start = time.perf_counter()
@@ -150,8 +162,11 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False):
             changes = []
             for case, hit in zip(cases, hits):
                 expected = case[mode]
-                if rerank_port and mode != "keywords" and filename not in ("two-stage.tsv", "query-cache.tsv"):
-                    expected = overrides.get((labels, case["query"]), expected)
+                if rerank_port and mode != "keywords":
+                    if filename in ("shared.tsv", "bilingual.tsv", "intents.tsv", "single.tsv", "models.tsv"):
+                        expected = overrides.get((labels, case["query"]), expected)
+                    if suffixes and filename != "first-query.tsv":
+                        pending.append((labels, case, hit))
                 if expected != hit:
                     changes.append((case["query"], expected, hit))
             print(filename, group or suite or mode, exact, "/", len(cases), "changed results", changes)
@@ -205,6 +220,11 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False):
                         check("two-stage.tsv", "after" if rerank_port else "before", suite, labels)
                     if rerank_port:
                         check("query-cache.tsv", "after", group=labels)
+                        for suite in ("dev", "heldout"):
+                            check("first-query.tsv", "before" if baseline else "after", suite, labels)
+                    for item in pending:
+                        check_suffix(*item)
+                    pending.clear()
                     assert cache_size() == len(labels)
                     revoke_all()
                     assert cache_size() == 0
@@ -212,6 +232,11 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False):
                     for name, samples in zip(("first", "repeat"), timings):
                         p95 = sorted(samples)[math.ceil(len(samples) * 0.95) - 1]
                         print(f"{name} n={len(samples)} p50={statistics.median(samples):.2f} ms p95={p95:.2f} ms")
+
+                if suffixes:
+                    correct = sum(hit for hit, _ in formatted.values())
+                    unchanged = sum(same for _, same in formatted.values())
+                    print(f"suffixes n={len(formatted)} correct={correct} unchanged={unchanged}")
 
             grant("A")
             grant("C", "包管理器")
@@ -224,6 +249,7 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False):
             api("ungrant_shared", reference=next(g["reference"] for g in grants if g["key"] == keys["D"]))
             assert recalled("交付验收、安装依赖和安装工具") == "AC"
             print("Independent topic, split queries and revocation passed")
+            return formatted
 
 
 if __name__ == "__main__":
@@ -232,13 +258,30 @@ if __name__ == "__main__":
     parser.add_argument("--embedding-port", type=int, help="Optional loopback Qwen3 embedding server")
     parser.add_argument("--rerank-port", type=int, help="Optional loopback bge-reranker-v2-m3 server")
     parser.add_argument("--repeat", action="store_true", help="Check identical MCP retries and report timings")
+    parser.add_argument("--baseline-binary", type=Path, help="Also check the pre-optimization query cache build")
+    parser.add_argument("--suffixes", action="store_true", help="Append presentation instructions to earlier questions")
     args = parser.parse_args()
+    if (args.baseline_binary or args.suffixes) and not args.rerank_port:
+        parser.error("--baseline-binary and --suffixes require --rerank-port")
     if args.repeat and not args.embedding_port:
         parser.error("--repeat requires --embedding-port")
     if args.rerank_port and not args.embedding_port:
         parser.error("--rerank-port requires --embedding-port")
     # Reserve an unlistened port so unrelated services cannot affect the baseline.
-    with tempfile.TemporaryDirectory() as tmp, socket.socket() as unused:
+    with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
-        run(Path(tmp).resolve(), args.binary.resolve(), args.embedding_port,
-            args.rerank_port, unused.getsockname()[1], args.repeat)
+        results = []
+        for binary, baseline in ((args.baseline_binary, True), (args.binary, False)):
+            if binary is None:
+                continue
+            print("Checking", binary)
+            with tempfile.TemporaryDirectory() as tmp:
+                results.append(run(Path(tmp).resolve(), binary.resolve(), args.embedding_port,
+                                   args.rerank_port, unused.getsockname()[1], args.repeat,
+                                   baseline=baseline, suffixes=args.suffixes))
+        if args.suffixes and len(results) == 2:
+            before, after = results
+            assert before.keys() == after.keys()
+            gains = sum(not before[k][0] and after[k][0] for k in after)
+            losses = sum(before[k][0] and not after[k][0] for k in after)
+            print(f"suffixes gains={gains} losses={losses}")

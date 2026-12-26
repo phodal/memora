@@ -2,7 +2,7 @@
 //! loopback. The model never decides conflicts or permissions.
 use super::{
     Channel, Rule, cache,
-    queries::{Inputs, Script, script},
+    queries::{Inputs, Script, question, script},
     second,
     vectors::{self, Focus},
 };
@@ -161,6 +161,11 @@ fn score(
 ) -> anyhow::Result<(Vec<f32>, bool)> {
     let start = Instant::now();
     let allow_second = no_exact && task.len() <= 512;
+    let task = if task.len() <= 512 {
+        question(task)
+    } else {
+        task
+    };
     let english = pending.iter().any(|r| r.english());
     let inputs = Inputs::new(task, english);
     let context = if english {
