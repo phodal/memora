@@ -631,7 +631,6 @@ impl ContextPack {
         }
         if size > budget {
             apply_budget(self, budget)?;
-            size = self.measure_bytes()?;
         }
         // Prune grounding ids of findings truncation removed, and move
         // facets that lost their only support from covered to gaps. Do not
