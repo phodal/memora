@@ -362,7 +362,7 @@ impl CodeIndex<'_> {
             return Ok(Some(ids));
         }
         #[cfg(feature = "maxscore")]
-        if let Some(cache) = self.maxscore {
+        if let Some(cache) = self.lexical_accelerator() {
             if _lookup == Lookup::Single && !self.db.is_autocommit() {
                 match cache.rank(self.db, passages, query, limit) {
                     Ok(Some(ranked)) => {

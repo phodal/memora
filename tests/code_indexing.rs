@@ -1386,28 +1386,52 @@ fn cli_maxscore_uses_current_shards_or_falls_back_on_a_plain_refresh() -> Result
         ensure!(out.status.success(), "{trace}");
         Ok((out.stdout, trace))
     };
-    let check = |route: &str| -> Result<_> {
-        let (fts, _) = run(&["code", "lighthouse"])?;
-        let (actual, trace) = run(&["--maxscore", "code", "lighthouse"])?;
-        for stage in ["definition", "passage"] {
-            ensure!(
-                trace.contains(&format!("\tlexical.{stage}\t{route}\t")),
-                "{trace}"
-            );
+    let search = |maxscore: bool| -> Result<_> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_memora"));
+        command
+            .arg("--project")
+            .arg(&root)
+            .arg("--db")
+            .arg(tmp.path().join("index.db"))
+            .arg("--home")
+            .arg(tmp.path().join("home"))
+            .env("MEMORA_INDEX_PROFILE", "1");
+        if !maxscore {
+            command.env("MEMORA_MAXSCORE", "0").arg("--no-maxscore");
+        }
+        let out = command.args(["code", "lighthouse"]).output()?;
+        let trace = String::from_utf8(out.stderr)?;
+        ensure!(out.status.success(), "{trace}");
+        Ok((out.stdout, trace))
+    };
+    let check = |route: &str, maxscore: bool| -> Result<_> {
+        let (fts, _) = search(false)?;
+        let (actual, trace) = search(maxscore)?;
+        if maxscore {
+            for stage in ["definition", "passage"] {
+                ensure!(
+                    trace.contains(&format!("\tlexical.{stage}\t{route}\t")),
+                    "{trace}"
+                );
+            }
         }
         assert_eq!(fts, actual);
         Ok(fts)
     };
     run(&["code-index"])?;
-    let before = check("fallback")?;
-    run(&["--maxscore", "code-index"])?;
-    assert_eq!(check("maxscore")?, before);
+    let before = check("maxscore", true)?;
     fs::write(root.join("src.rs"), "fn lighthouse() -> usize { 2 }")?;
     run(&["code-index"])?;
-    let changed = check("fallback")?;
+    let changed = check("maxscore", true)?;
     assert_ne!(before, changed);
-    run(&["--maxscore", "code-index"])?;
-    assert_eq!(check("maxscore")?, changed);
+    let (fts, trace) = search(false)?;
+    for stage in ["definition", "passage"] {
+        ensure!(
+            !trace.contains(&format!("\tlexical.{stage}\tmaxscore\t")),
+            "{trace}"
+        );
+    }
+    assert_eq!(fts, changed);
     Ok(())
 }
 

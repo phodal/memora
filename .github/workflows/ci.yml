@@ -73,6 +73,7 @@ jobs:
           python3 -B -m unittest discover -s eval/evidence/budget/task -p test_stages.py
           python3 -B -m unittest discover -s eval/plugins -p test_routing.py
           python3 eval/indexing/bm25_guard.py --binary target/debug/memora --modes warm --rounds 1 --timeout 3 --out "$RUNNER_TEMP/bm25.csv"
+          python3 eval/indexing/scale/bench.py --binary target/debug/memora --files 400 --queries 12 --out "$RUNNER_TEMP/scale.json"
           python3 scripts/check_handoff_rules.py
           python3 scripts/check_domain_discovery.py
       - name: Test the browser workbench

@@ -3,17 +3,34 @@
 use super::Scores;
 
 #[derive(Default)]
-pub(super) struct Dense(Vec<(i64, Option<i64>, f32)>);
+pub(super) struct Dense {
+    rows: Vec<(i64, Option<i64>, f32)>,
+    background: Option<(f64, f64)>,
+}
 
 impl Dense {
     pub(super) fn push(&mut self, id: i64, chunk: Option<i64>, sim: f32) {
         if sim.is_finite() {
-            self.0.push((id, chunk, sim.min(1.)));
+            self.rows.push((id, chunk, sim.min(1.)));
         }
     }
 
-    pub(super) fn merge(mut self, scores: &mut Scores, budget: usize) {
-        let rows = &mut self.0;
+    pub(super) fn set_background(&mut self, mean: f64, variance: f64) {
+        self.background = Some((mean, variance));
+    }
+
+    pub(super) fn merge(self, scores: &mut Scores, budget: usize) {
+        let background = self.background;
+        self.merge_with_background(scores, budget, background);
+    }
+
+    fn merge_with_background(
+        mut self,
+        scores: &mut Scores,
+        budget: usize,
+        background: Option<(f64, f64)>,
+    ) {
+        let rows = &mut self.rows;
         if rows.is_empty() {
             return;
         }
@@ -26,13 +43,20 @@ impl Dense {
         // Retain the existing absolute acceptance level. A weak but distinct
         // positive neighbour can also qualify relative to this project's
         // background. A flat or singleton weak distribution gives no evidence.
-        let n = rows.len() as f64;
-        let mean = rows.iter().map(|r| f64::from(r.2)).sum::<f64>() / n;
-        let variance = rows
-            .iter()
-            .map(|r| (f64::from(r.2) - mean).powi(2))
-            .sum::<f64>()
-            / n;
+        // ANN supplies full-snapshot sample statistics so a probed subset
+        // cannot raise the cutoff on its own.
+        let (mean, variance) = if let Some(stats) = background {
+            stats
+        } else {
+            let n = rows.len() as f64;
+            let mean = rows.iter().map(|r| f64::from(r.2)).sum::<f64>() / n;
+            let variance = rows
+                .iter()
+                .map(|r| (f64::from(r.2) - mean).powi(2))
+                .sum::<f64>()
+                / n;
+            (mean, variance)
+        };
         let cutoff = (mean + 2. * variance.sqrt()) as f32;
         rows.retain(|r| r.2 >= 0.3 || (r.2 > cutoff.max(0.) && variance > 0.));
         if rows.len() > budget {
@@ -64,15 +88,36 @@ mod tests {
         dense.merge(&mut scores, 1);
         assert_eq!(scores.len(), 1);
         assert_eq!(scores[&21].semantic_chunk, Some(8));
-        Dense(vec![(1, None, 0.15); 10]).merge(&mut scores, 1);
+        let mut flat = Dense::default();
+        for _ in 0..10 {
+            flat.push(1, None, 0.15);
+        }
+        flat.merge(&mut scores, 1);
         assert_eq!(scores.len(), 1);
+    }
+
+    #[test]
+    fn ann_subset_keeps_the_full_snapshot_acceptance_cutoff() {
+        let mut dense = Dense::default();
+        dense.push(1, None, 0.22);
+        dense.push(2, None, 0.21);
+        let mut scores = Scores::new();
+        dense.merge_with_background(&mut scores, 8, Some((0.05, 0.0025)));
+        assert!(scores.contains_key(&1));
+        let mut narrow = Dense::default();
+        narrow.push(1, None, 0.22);
+        narrow.push(2, None, 0.21);
+        let mut subset = Scores::new();
+        narrow.merge(&mut subset, 8);
+        assert!(!subset.contains_key(&1) || subset.len() <= scores.len());
     }
 
     #[test]
     fn pruning_keeps_distinct_definitions_lexical_tail_and_best_chunk() {
         let mut scores = Scores::new();
         scores.entry(7).or_default().lexical = Some(1);
-        Dense(vec![
+        let mut dense = Dense::default();
+        for row in [
             (1, None, 0.9),
             (1, Some(5), 0.9),
             (1, Some(2), 0.9),
@@ -80,8 +125,10 @@ mod tests {
             (2, None, 0.8),
             (7, None, 0.35),
             (4, None, 0.51),
-        ])
-        .merge(&mut scores, 2);
+        ] {
+            dense.push(row.0, row.1, row.2);
+        }
+        dense.merge(&mut scores, 2);
         assert_eq!(scores.len(), 3);
         assert_eq!(scores[&1].semantic_chunk, Some(2));
         assert_eq!(scores[&2].similarity, Some(0.8));

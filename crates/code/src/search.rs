@@ -3,6 +3,9 @@ mod bilingual;
 mod companions;
 mod context;
 pub use context::{CodeContext, ContextExcerpt};
+mod aggregate;
+#[cfg(feature = "local-model")]
+mod ann;
 #[cfg(feature = "local-model")]
 mod dense;
 mod dispatch;
@@ -15,9 +18,12 @@ mod frames;
 #[cfg(feature = "local-model")]
 mod frontier;
 mod fusion;
+mod graph_rank;
 mod heading;
 mod importers;
 mod intent;
+#[cfg(feature = "local-model")]
+mod quant;
 pub(crate) use first::upper_class;
 pub(crate) use intent::{
     CallPosition, affirmative_prose, compound_identifier, history_keys, task_head,

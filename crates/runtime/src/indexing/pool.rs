@@ -371,6 +371,9 @@ impl Pool {
         let Some(primary) = self.endpoint else {
             return Ok(());
         };
+        if self.router.interactive() {
+            return Ok(());
+        }
         let allowed = || job.active() && FOREGROUND.load(Ordering::Acquire) == 0;
         if self.primary.active.is_none()
             && !self.router.primary.busy()

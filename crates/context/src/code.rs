@@ -11,14 +11,14 @@ pub use memora_code::architecture;
 #[cfg(feature = "local-model")]
 pub use memora_code::{AutoQueue, Batch, IndexTimer, Priority, VectorCache, VectorProgress};
 pub use memora_code::{
-    Budget, Capabilities, ChangeSet, CommitInfo, Compact, CompactSnapshotMatches,
+    Budget, Capabilities, ChangeSet, CodeIndex, CommitInfo, Compact, CompactSnapshotMatches,
     CompactSnapshotQuery, DefResult, ExplainResult, FileChecks, GitRepo, HealthReport, Hit,
     ImpactReport, IndexProfile, Location, Navigation, NavigationOptions, NavigationSession,
     NeighborResult, Report, Results as CodeResults, RevisionGraph, RevisionPathRules, SymbolCard,
     TrackedTree, contracts, fingerprint, invariants, is_markdown, query_compact_snapshot,
     token_count,
 };
-use memora_code::{CodeIndex, Hint, Results};
+use memora_code::{Hint, Results};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
