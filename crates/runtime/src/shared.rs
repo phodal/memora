@@ -5,6 +5,7 @@ mod actions;
 mod cache;
 mod coverage;
 mod english;
+mod facets;
 pub(crate) use cache::ScoreCache;
 mod matching;
 #[cfg(feature = "workbench")]
@@ -30,6 +31,13 @@ CREATE TABLE IF NOT EXISTS shared_grant(
  id INTEGER PRIMARY KEY, review INTEGER NOT NULL REFERENCES pattern_review(id),
  target TEXT NOT NULL, channel TEXT NOT NULL, trigger_text TEXT NOT NULL, summary TEXT NOT NULL,
  reference TEXT NOT NULL UNIQUE, member INTEGER, created INTEGER NOT NULL, revoked INTEGER);
+CREATE TABLE IF NOT EXISTS shared_facets(
+ grant_id INTEGER PRIMARY KEY REFERENCES shared_grant(id) ON DELETE CASCADE,
+ identity BLOB NOT NULL, probe BLOB NOT NULL, data BLOB NOT NULL);
+CREATE TRIGGER IF NOT EXISTS shared_facets_revoke AFTER UPDATE OF revoked ON shared_grant
+ WHEN new.revoked IS NOT NULL BEGIN
+ DELETE FROM shared_facets WHERE grant_id=new.id;
+ END;
 CREATE TABLE IF NOT EXISTS shared_policy(
  grant_id INTEGER PRIMARY KEY REFERENCES shared_grant, semantic INTEGER NOT NULL DEFAULT 0,
  topic TEXT NOT NULL DEFAULT '');

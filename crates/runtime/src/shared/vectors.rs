@@ -7,7 +7,7 @@ use memora_model::{DIM, Unit};
 use rusqlite::{Connection, params};
 use std::time::{Duration, Instant};
 
-const PROBE: &str = "Memora";
+pub(super) const PROBE: &str = "Memora";
 pub(super) const BUDGET: Duration = Duration::from_millis(750);
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS shared_vectors(
@@ -144,7 +144,7 @@ pub(super) fn encode(
     port: u16,
     queries: &[&str],
     rules: &[&Rule],
-) -> Result<(Vec<Unit>, Vec<Vectors>)> {
+) -> Result<(Vec<Unit>, Vec<Vectors>, Unit)> {
     batch(db, port, queries, rules, |inputs, remaining| {
         let client = memora_model::client_with_timeout(remaining);
         memora_model::encode(&client, port, inputs)
@@ -202,7 +202,7 @@ fn batch(
     queries: &[&str],
     rules: &[&Rule],
     mut infer: impl FnMut(&[&str], Duration) -> Result<Vec<Unit>>,
-) -> Result<(Vec<Unit>, Vec<Vectors>)> {
+) -> Result<(Vec<Unit>, Vec<Vectors>, Unit)> {
     let start = Instant::now();
     let mut cached = rules.iter().map(|r| read(db, port, r)).collect::<Vec<_>>();
     loop {
@@ -277,7 +277,7 @@ fn batch(
             .map(|i| (rules[i], &result[i]))
             .collect::<Vec<_>>();
         let _ = publish(db, port, &probe, &updates);
-        return Ok((encoded, result));
+        return Ok((encoded, result, probe));
     }
 }
 
@@ -375,7 +375,7 @@ mod tests {
             .is_none()
         );
         let mut counts = vec![];
-        let (_, vectors) = batch(&db, 123, &["third"], &[&rule], |texts, _| {
+        let (_, vectors, _) = batch(&db, 123, &["third"], &[&rule], |texts, _| {
             counts.push(texts.len());
             encoded(texts, 1)
         })?;
@@ -412,7 +412,7 @@ mod tests {
             );
             encoded(texts, 0)
         })?;
-        let (_, hits) = batch(&db, 123, &["again"], &[&rule], |texts, _| {
+        let (_, hits, _) = batch(&db, 123, &["again"], &[&rule], |texts, _| {
             assert_eq!(texts, ["again", PROBE]);
             encoded(texts, 0)
         })?;
@@ -443,7 +443,7 @@ mod tests {
             encoded(texts, 0)
         })?;
         db.execute_batch("PRAGMA query_only=ON;")?;
-        let (_, result) = batch(&db, 123, &["second"], &[&second, &first], |texts, _| {
+        let (_, result, _) = batch(&db, 123, &["second"], &[&second, &first], |texts, _| {
             assert_eq!(
                 texts,
                 [
@@ -481,7 +481,7 @@ mod tests {
             ..first.clone()
         };
         for n in [10, 2] {
-            let (_, hits) = batch(&db, 123, &["query"], &[&first, &second], |texts, _| {
+            let (_, hits, _) = batch(&db, 123, &["query"], &[&first, &second], |texts, _| {
                 assert_eq!(texts.len(), n);
                 let mut rows = encoded(&texts[..2], 0)?;
                 if n == 10 {

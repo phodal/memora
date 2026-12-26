@@ -47,11 +47,11 @@ def pair(item):
     return tuple(sorted(e["quote"].strip("。！；; ") for e in item["evidence"]))
 
 
-def discover(binary, home, db, target, cases, embedding, rerank, semantic, chat=None):
+def discover(binary, home, db, target, cases, embedding, rerank, semantic, chat=None, *, index=False):
     opts = dict(paths=[str(home / n) for n in ("alpha", "beta")])
     if semantic:
         opts["semantic"] = True
-    if chat:
+    if chat and semantic:
         opts["verify"] = True
     with workbench(binary, home, db) as api:
         def ready(report):
@@ -98,6 +98,8 @@ def discover(binary, home, db, target, cases, embedding, rerank, semantic, chat=
                 print(label, [labels.get(p, "skip") + ("+" if p in found else "") for p in pairs])
         # Simulate the human gate only on exact gold evidence pairs. No missing
         # pair is injected and no conflict is approved, even for the baseline.
+        grant_ms = []
+        started = time.monotonic()
         for count, p in enumerate(sorted(found & expected.keys()), 1):
             case = cases[expected[p]]
             def current():
@@ -110,8 +112,10 @@ def discover(binary, home, db, target, cases, embedding, rerank, semantic, chat=
             key = current()["key"]
             report = ready(api("review_pattern", key=key, approve=True, **opts))
             for channel in ("hook", "mcp"):
+                grant_start = time.monotonic()
                 api("grant_shared", grant=dict(key=key, target=str(target), channel=channel,
                                                condition=case["topic"], summary=case["summary"], semantic=True))
+                grant_ms.append((time.monotonic() - grant_start) * 1000)
             # Wait outside timed scans. A long queue of synthetic approvals
             # can otherwise race the best-effort background vector writes.
             with sqlite3.connect(db) as cx:
@@ -120,6 +124,18 @@ def discover(binary, home, db, target, cases, embedding, rerank, semantic, chat=
                        or cx.execute("SELECT count(*) FROM shared_vectors").fetchone()[0] < 2 * count):
                     assert time.monotonic() < deadline
                     time.sleep(.05)
+        if index:
+            assert chat and grant_ms
+            with sqlite3.connect(db) as cx:
+                deadline = time.monotonic() + 180
+                while True:
+                    n, size = cx.execute("SELECT count(*),sum(length(data)+length(probe)) FROM shared_facets").fetchone()
+                    if n == len(grant_ms):
+                        break
+                    assert time.monotonic() < deadline, (n, len(grant_ms))
+                    time.sleep(.05)
+            print("index rows", n, "bytes", size, "seconds", round(time.monotonic()-started, 2),
+                  "grant ms median/max", round(statistics.median(grant_ms), 2), round(max(grant_ms), 2))
     with workbench(binary, home, db) as api:
         saved = api("saved_patterns")
         assert len(saved["items"]) == len(matches)
