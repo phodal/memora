@@ -324,11 +324,33 @@ enum ScanScope<'a> {
 
 impl SourceStore<'_> {
     pub fn scan(&mut self, home: &Path, archives: bool, now: i64) -> Result<Scan> {
-        self.sync_inventory(
-            discover(self.project, home, archives),
-            ScanScope::Project { home, archives },
-            now,
-        )
+        let mut inventory = discover(self.project, home, archives);
+        // Claude and Qoder may put a subdirectory's transcript in its parent's
+        // slug. Refresh only already bound streams. Each turn still checks cwd.
+        let known = inventory
+            .sources
+            .iter()
+            .map(|s| s.path.clone())
+            .collect::<HashSet<_>>();
+        let mut bound = self.db.prepare(
+            "SELECT agent,path FROM source_cursor WHERE project=? AND agent IN ('claude','qoder')",
+        )?;
+        for row in bound.query_map([self.project], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (agent, file) = row?;
+            let path = PathBuf::from(file);
+            if !known.contains(&path)
+                && path.starts_with(home.join(format!(".{agent}/projects")))
+                && crate::catalog::managed(&agent, &path)
+                && !path.ancestors().any(Path::is_symlink)
+                && path.canonicalize().is_ok_and(|real| real == path)
+            {
+                inventory.add(&agent, path, Format::Session);
+            }
+        }
+        drop(bound);
+        self.sync_inventory(inventory, ScanScope::Project { home, archives }, now)
     }
 
     // A partial inventory must never withdraw project rules, notebooks or archives.

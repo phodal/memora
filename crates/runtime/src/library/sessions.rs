@@ -64,7 +64,9 @@ impl Workbench {
         self.session_batch.idle()?;
         self.ensure_session_idle(path)?;
         let db = &mut self.library.db;
-        let scheduled=db.prepare("SELECT 1 FROM project_sync s JOIN workspace w ON w.id=s.workspace_id WHERE w.path=?")?.exists([path])?;
+        let scheduled = db.prepare(
+            "SELECT 1 FROM project_sync s JOIN workspace w ON w.id=s.workspace_id WHERE w.path=?",
+        )?.exists([path])?;
         ensure!(!scheduled, "请先关闭该项目的定时同步，再撤回会话");
         let n = catalog::detach(db, path)?;
         Ok(json!({"withdrawn":n}))
@@ -128,15 +130,34 @@ impl Workbench {
         };
         std::thread::spawn(move || {
             for (folder, slot) in folders.into_iter().zip(slots) {
-                let result=(||->Result<Value>{
-                    ensure!(MemoryStore::directory(Path::new(&folder.path))?==folder.path,"工作目录已变化");
-                    let mut store=writes.open(&database,folder.path.clone())?;
-                    let report=store.sync_sessions(&folder,now)?;
-
-                    Ok(json!({"path":folder.path,"messages":report.observations,"unchanged":report.unchanged,
-                        "appended":report.appended,"snapshots":report.snapshots,"withdrawn":report.withdrawn,
-                        "skipped":report.skipped,"unfinished":report.unfinished,"errors":report.errors.len()}))
-                })().unwrap_or_else(|e|json!({"path":folder.path,"error":e.to_string()}));
+                let result = (|| -> Result<Value> {
+                    ensure!(
+                        MemoryStore::directory(Path::new(&folder.path))? == folder.path,
+                        "工作目录已变化"
+                    );
+                    let mut store = writes.open(&database, folder.path.clone())?;
+                    let report = store.sync_sessions(&folder, now)?;
+                    let changed =
+                        report.snapshots + report.appended + report.withdrawn + report.observations
+                            > 0;
+                    store.connection().execute(
+                        "UPDATE auto_brief SET dirty=dirty OR ?1, failure=?2
+                         WHERE workspace_id=(SELECT id FROM workspace WHERE path=?3)",
+                        rusqlite::params![
+                            changed,
+                            (!report.errors.is_empty()).then_some("导入未完成，暂缓整理"),
+                            folder.path
+                        ],
+                    )?;
+                    Ok(json!({
+                        "path": folder.path, "messages": report.observations,
+                        "unchanged": report.unchanged, "appended": report.appended,
+                        "snapshots": report.snapshots, "withdrawn": report.withdrawn,
+                        "skipped": report.skipped, "unfinished": report.unfinished,
+                        "errors": report.errors.len()
+                    }))
+                })()
+                .unwrap_or_else(|e| json!({"path":folder.path,"error":e.to_string()}));
                 let mut job = slot.lock().unwrap();
                 job.scanned = result["messages"].as_u64().map(|x| x as usize);
                 job.error = result["error"].as_str().map(String::from).or_else(|| {

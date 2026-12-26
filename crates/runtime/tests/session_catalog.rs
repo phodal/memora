@@ -203,3 +203,37 @@ fn batch_append_rewrite_detach_and_reimport_are_scoped() -> Result<()> {
     assert_eq!(count("source_messages")?, 0);
     Ok(())
 }
+
+#[test]
+fn normal_scan_keeps_bound_other_slug_and_batch_invalidates_auto_brief() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let dir = home.join("repo/subdir");
+    fs::create_dir_all(&dir)?;
+    let db = home.join("test.db");
+    let host = WorkbenchHandle::open(db.clone(), home.clone(), None)?;
+    let file = home.join(".claude/projects/parent/session.jsonl");
+    let turn = |s: &str| json!({"type":"user","cwd":dir,"sessionId":"s","message":{"role":"user","content":s}});
+    write(&file, &[turn("one")])?;
+    import(&host, &[&dir])?;
+    let mut store = MemoryStore::open(&db, &dir)?;
+    write(&file, &[turn("one"), turn("two")])?;
+    let report = store.scan(&home, false, 20)?;
+    assert_eq!((report.appended, report.withdrawn), (1, 0));
+    let conn = store.connection();
+    conn.execute_batch("INSERT INTO project_sync(workspace_id,minutes,next_at) SELECT id,5,2147483647 FROM workspace;
+        INSERT INTO auto_brief(workspace_id,dirty) SELECT id,0 FROM workspace;")?;
+    let dirty = || conn.query_row("SELECT dirty FROM auto_brief", [], |r| r.get::<_, bool>(0));
+    import(&host, &[&dir])?;
+    assert!(!dirty()?);
+    write(&file, &[turn("one"), turn("two"), turn("three")])?;
+    import(&host, &[&dir])?;
+    assert!(dirty()?);
+    assert!(
+        host.dispatch_json(&json!({"op":"detach_sessions","path":dir}), None)
+            .is_err()
+    );
+    fs::remove_file(file)?;
+    assert_eq!(store.scan(&home, false, 25)?.withdrawn, 1);
+    Ok(())
+}
