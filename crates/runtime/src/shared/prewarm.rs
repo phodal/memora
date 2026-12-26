@@ -76,6 +76,7 @@ fn warm(path: &str, job: &Job, ids: &[i64]) -> Result<()> {
     let rules = eligible(&db, &job.target, job.channel, memora_storage::unix_now())?;
     let port = memora_model::Settings::read(&db)?.embedding;
     let pending: Vec<_> = matching::resolve(&rules)
+        .0
         .filter(|r| r.semantic && ids.contains(&r.id) && !vectors::cached(&db, port, r))
         .collect();
     if !pending.is_empty() {

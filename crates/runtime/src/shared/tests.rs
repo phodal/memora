@@ -202,6 +202,10 @@ fn stale_selection_cannot_cross_revoke_regrant_or_expiry() -> Result<()> {
             .all(|g| g["conflict"] == true)
     );
     assert!(!confirm(&second));
+    let request = memora_context::ContextRequest::new("release", 4096);
+    let (empty, confirmed) = service.recall_with_status(&request, Channel::Mcp, false, now)?;
+    assert_eq!(empty["text"], "");
+    assert!(!confirmed);
     assert!(
         service
             .shared_selection(Channel::Mcp, "release", now, false)

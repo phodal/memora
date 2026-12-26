@@ -62,7 +62,7 @@ impl Decision {
     }
 }
 
-pub(super) fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
+pub(super) fn resolve(rules: &[Rule]) -> (impl Iterator<Item = &Rule>, bool) {
     let mut topics = BTreeMap::<String, Decision>::new();
     for rule in rules {
         topics
@@ -70,10 +70,12 @@ pub(super) fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
             .or_default()
             .consider(rule.group, &rule.content);
     }
-    rules.iter().filter(move |r| {
+    let disputed = topics.values().any(Decision::disputed);
+    let resolved = rules.iter().filter(move |r| {
         let decision = &topics[&topic(r)];
         !decision.disputed() && !decision.overridden(r.group)
-    })
+    });
+    (resolved, disputed)
 }
 
 pub(super) fn choose(
@@ -86,7 +88,8 @@ pub(super) fn choose(
     // rank deliberately keeps exact hits when inference is skipped or fails.
     // A missing semantic result in that case is not a confirmed miss.
     let mut completed = !semantic || !rules.iter().any(|r| r.semantic);
-    let chosen = rank(rules, task, semantic, |pending, no_exact| {
+    let (resolved, disputed) = resolve(rules);
+    let chosen = rank(resolved, task, semantic, |pending, no_exact| {
         let db = service.connection();
         let settings = memora_model::Settings::read(db)?;
         // Only collapse response-only variants after exact matching,
@@ -109,11 +112,11 @@ pub(super) fn choose(
         }
         Ok(scores)
     });
-    (chosen, completed)
+    (chosen, completed && !disputed)
 }
 
-fn rank(
-    rules: &[Rule],
+fn rank<'a>(
+    rules: impl Iterator<Item = &'a Rule>,
     task: &str,
     semantic: bool,
     infer: impl FnOnce(&[&Rule], bool) -> anyhow::Result<Vec<f32>>,
@@ -122,7 +125,7 @@ fn rank(
     let mut hits: Vec<(&Rule, f32)> = vec![];
     let mut pending = vec![];
     let mut exact = BTreeSet::new();
-    for rule in resolve(rules) {
+    for rule in rules {
         let term = rule.condition.to_lowercase();
         if lower.match_indices(&term).any(|(start, _)| {
             let boundary = |c: char| c.is_ascii_alphanumeric();
@@ -396,9 +399,9 @@ mod tests {
             vec![team.clone(), personal.clone()],
             vec![personal.clone(), team.clone()],
         ] {
-            assert!(rank(&rules, "signoff", false, |_, _| panic!()).is_empty());
+            assert!(rank(resolve(&rules).0, "signoff", false, |_, _| panic!()).is_empty());
             assert_eq!(
-                rank(&rules, "signoff release", false, |_, _| panic!()),
+                rank(resolve(&rules).0, "signoff release", false, |_, _| panic!()),
                 [team.clone()]
             );
             rules.push(Rule {
@@ -407,7 +410,7 @@ mod tests {
             });
             rules.push(independent.clone());
             assert_eq!(
-                rank(&rules, "release review", true, |_, _| panic!()),
+                rank(resolve(&rules).0, "release review", true, |_, _| panic!()),
                 std::slice::from_ref(&independent)
             );
         }
@@ -422,7 +425,12 @@ mod tests {
             rule(4, "four", "C"),
             rule(5, "five", "D"),
         ];
-        let hits = rank(&rules, "ONE two three four five", false, |_, _| panic!());
+        let hits = rank(
+            resolve(&rules).0,
+            "ONE two three four five",
+            false,
+            |_, _| panic!(),
+        );
         assert_eq!(hits.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 3, 4]);
     }
 
@@ -444,7 +452,7 @@ mod tests {
             },
         ];
         let query = "release the update";
-        let results = rank(&rules, query, true, |candidates, no_exact| {
+        let results = rank(resolve(&rules).0, query, true, |candidates, no_exact| {
             assert!(!no_exact);
             assert_eq!(candidates.iter().map(|r| r.id).collect::<Vec<_>>(), [6]);
             Ok(vec![0.9])
@@ -452,12 +460,22 @@ mod tests {
         assert_eq!(results, [rules[4].clone(), rules[5].clone()]);
         let exact = &rules[4..5];
         assert_eq!(
-            rank(&rules, query, true, |_, _| anyhow::bail!("offline")),
+            rank(resolve(&rules).0, query, true, |_, _| anyhow::bail!(
+                "offline"
+            )),
             exact
         );
-        assert_eq!(rank(&rules, query, false, |_, _| panic!()), exact);
         assert_eq!(
-            rank(&rules, "release password=private", true, |_, _| panic!()),
+            rank(resolve(&rules).0, query, false, |_, _| panic!()),
+            exact
+        );
+        assert_eq!(
+            rank(
+                resolve(&rules).0,
+                "release password=private",
+                true,
+                |_, _| panic!()
+            ),
             exact
         );
         let mut full = rules.to_vec();
@@ -465,7 +483,10 @@ mod tests {
             rule(7, "the", "Conventional commits"),
             rule(8, "update", "Test on staging"),
         ]);
-        assert_eq!(rank(&full, query, true, |_, _| panic!()).len(), 3);
+        assert_eq!(
+            rank(resolve(&full).0, query, true, |_, _| panic!()).len(),
+            3
+        );
     }
 
     #[test]

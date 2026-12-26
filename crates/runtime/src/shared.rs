@@ -302,13 +302,15 @@ impl MemoraService {
                     ids.clear()
                 }
             } else if include_rules {
-                context.text.extend(self.store.shared_lines(
+                let (lines, no_matches) = self.store.shared_lines_with_status(
                     request,
                     channel,
                     now,
                     request.budget.saturating_sub(context.bytes),
                     str::len,
-                )?);
+                )?;
+                confirmed_miss &= no_matches;
+                context.text.extend(lines);
             }
             context.bytes = context.text.len();
         }
