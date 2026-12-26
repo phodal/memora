@@ -58,6 +58,14 @@ pub enum Command {
     Timeline,
     Projects,
     RecentProjects,
+    SessionCatalog,
+    ImportSessions {
+        paths: Vec<String>,
+    },
+    SessionProgress,
+    DetachSessions {
+        path: String,
+    },
     Models {
         request: models::Action,
     },
@@ -289,6 +297,10 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
         | Command::SyncSettings { .. }
         | Command::Connection { .. }
         | Command::Models { .. }
+        | Command::SessionCatalog
+        | Command::ImportSessions { .. }
+        | Command::SessionProgress
+        | Command::DetachSessions { .. }
         | Command::RecentProjects
         | Command::ModelStatus { .. }
         | Command::AutoSettings { .. }
@@ -585,6 +597,7 @@ pub struct Workbench {
     pub(crate) indexing: indexing::Indexing,
     translator: Option<indexing::translate::Translator>,
     pub(crate) library: Library,
+    pub(crate) session_batch: library::SessionBatch,
     pub(crate) current: Option<MemoryStore>,
     pub(crate) last_lifecycle_sweep: Option<i64>,
 }
@@ -614,6 +627,7 @@ impl Workbench {
             indexing,
             translator: indexing::translate::Translator::configured(),
             library,
+            session_batch: Default::default(),
             current: None,
             last_lifecycle_sweep: None,
             models,
@@ -731,6 +745,10 @@ impl Workbench {
                     .unwrap()
                     .handle(&self.library.db, request);
             }
+            Command::SessionCatalog => return self.session_catalog(),
+            Command::ImportSessions { paths } => return self.import_sessions(paths, now),
+            Command::SessionProgress => return Ok(self.session_batch.status()),
+            Command::DetachSessions { path } => return self.detach_sessions(&path),
             Command::RecentProjects => {
                 return Ok(json!({"folders":library::recent_projects(&self.library.home)}));
             }

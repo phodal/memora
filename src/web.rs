@@ -139,6 +139,8 @@ impl Workbench {
                     "\n",
                     include_str!("../web/settings.js"),
                     "\n",
+                    include_str!("../web/discovery.js"),
+                    "\n",
                     include_str!("../web/library.js"),
                     "\n",
                     include_str!("../web/chat.js")
@@ -156,6 +158,8 @@ impl Workbench {
                     include_str!("../web/brief.css"),
                     "\n",
                     include_str!("../web/connect.css"),
+                    "\n",
+                    include_str!("../web/discovery.css"),
                     "\n",
                     include_str!("../web/library.css"),
                     "\n",

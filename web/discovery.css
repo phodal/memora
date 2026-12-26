@@ -1,0 +1,91 @@
+#discoverSessions { justify-content: start; color: var(--strong); margin-bottom: 8px; }
+.intro { text-align: center; margin: auto; max-width: 100%; }
+.intro h1 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -.04em; }
+.intro p { margin-top: 14px; font-size: 16px; color: var(--muted); line-height: 1.85; }
+.intro small { color: var(--muted); }
+.intro small svg { width: 14px; }
+.intro .startActions :is(button,#chooseFirst) { margin: 0; padding: 12px 18px; }
+.constellation {
+  width: min(100%, 354px); height: 168px; margin: 0 auto 28px;
+  position: relative; display: grid; place-items: center;
+}
+.constellation::before, .constellation::after {
+  content: ''; position: absolute; inset: 8% 6%;
+  border-radius: 50%; border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  transform: rotate(-13deg);
+}
+.constellation::after { transform: rotate(13deg); }
+.constellation img { filter: drop-shadow(0 8px 18px #00859032); }
+.constellation .agent {
+  width: 34px; height: 34px; border-radius: 11px; z-index: 1;
+  position: absolute; box-shadow: 0 4px 10px #183b5721;
+}
+.constellation .agent svg { width: 22px; height: 22px; }
+.constellation .codex { left: 3%; top: 21%; }
+.constellation .claude { right: 3%; top: 21%; }
+.constellation .pi { left: 15%; bottom: 4%; }
+.constellation .qoder { right: 15%; bottom: 4%; }
+.constellation .cursor { left: 29%; top: 0; }
+.constellation .opencode { right: 29%; top: 0; }
+.welcome #feed:has(.sessionPicker) { padding: 0; }
+.sessionPicker {
+  display: flex; flex-direction: column; flex: 1; min-height: 0;
+  --pad: clamp(20px, 3vw, 38px); padding-top: var(--pad);
+}
+.sessionPicker > * { flex-shrink: 0; margin-inline: var(--pad); }
+.pickerHeading h1 { font-size: 26px; }
+.pickerHeading .pickerActions { display: flex; gap: 0; color: var(--muted); }
+.catalogSummary { margin-top: 6px; color: var(--muted); }
+.catalogSummary b { color: var(--strong); font-weight: 640; }
+.providers { display: grid; grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); gap: 8px; margin-block: 22px 14px; }
+.providers > div {
+  background: var(--surface); border-radius: 14px; border: 1px solid var(--edge);
+  display: flex; align-items: center; gap: 9px; padding: 12px;
+  font-size: 12px; color: var(--muted);
+}
+.providers b { display: block; color: var(--ink); font-size: 18px; font-variant-numeric: tabular-nums; }
+.pickerTools { font-size: 13px; color: var(--muted); }
+.pickerTools .search { width: min(55%, 340px); margin: 6px 0 12px; }
+#matchCount { flex: 1; padding-left: 6px; }
+.catalogList { flex: 1; border-top: 1px solid var(--line); padding-right: 5px; }
+.catalogRow, .catalogRow label, .catalogMarks, .repoGroup { display: flex; align-items: center; }
+.repoGroup { gap: 7px; font-size: 12px; padding: 10px 6px 2px; color: var(--muted); }
+.repoGroup svg.icon { width: 15px; }
+.catalogRow { border-bottom: 1px solid var(--line); padding: 0 8px; }
+.catalogRow label { flex: 1; gap: 14px; min-width: 0; padding-block: 13px; cursor: pointer; }
+.catalogRow input { flex: none; }
+.catalogRow:hover, .catalogRow:has(input:checked) { background: var(--wash); }
+.catalogName { flex: 1; min-width: 0; }
+.catalogName b, .catalogName small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.catalogName b { font-weight: 600; font-size: 15px; color: var(--ink); }
+.catalogName small, .catalogTotal small, .pickerFoot small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.catalogMarks { gap: 5px; }
+.catalogTotal { text-align: right; min-width: 92px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.detach { color: var(--danger); font-size: 12px; margin-left: 8px; }
+.sessionPicker .pickerFoot {
+  margin: 0; border-top: 1px solid var(--line); padding: 17px var(--pad);
+  background: var(--surface); box-shadow: 0 -4px 14px #12345a05;
+}
+.pickerFoot .primary { padding: 11px 17px; margin: 0; }
+.pickerFoot strong { font-weight: 590; }
+@media (max-width: 760px) {
+  #discoverSessions { margin: 0; padding: 8px; }
+  .sessionPicker { --pad: 14px; }
+  .providers { grid-template-columns: repeat(3,1fr); margin-block: 10px; gap: 5px; }
+  .providers > div { padding: 7px 4px; font-size: 10px; gap: 5px; }
+  .providers b { font-size: 14px; }
+  .providers .agent, .catalogMarks .agent { width: 19px; height: 19px; border-radius: 6px; }
+  .catalogRow { padding-inline: 1px; }
+  .catalogRow label { gap: 6px; flex-wrap: wrap; }
+  .catalogMarks { order: 4; flex-basis: 100%; padding-left: 28px; }
+  .catalogTotal { min-width: 65px; font-size: 12px; }
+  .catalogName small { text-align: left; }
+  .pickerFoot strong, .catalogSummary { font-size: 12px; }
+  .pickerFoot small { font-size: 11px; }
+  .pickerFoot .primary { padding: 10px; font-size: 13px; }
+  .pickerHeading h1 { font-size: 20px; }
+  #matchCount { display: none; }
+  .intro p { font-size: 14px; }
+  .intro .startActions :is(button,#chooseFirst) { padding: 10px 12px; }
+  .intro .startActions { flex-direction: column; }
+}

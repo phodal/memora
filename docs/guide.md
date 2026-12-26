@@ -58,7 +58,11 @@ Run the following command to start the browser workbench.
 memora web
 ```
 
-Open the private local URL printed by the command and choose **打开文件夹**. Registering a folder and importing its records are separate actions. The interface is in Simplified Chinese.
+Open the private local URL printed by the command. Choose **打开文件夹** to register one folder, or **发现本机会话** to find conversations across projects. From an existing library, choose **发现会话**.
+
+Discovery reads up to 32 lines or 256 KiB per unarchived Codex, Claude Code, Pi or Qoder JSONL file and lists OpenCode session metadata. Cursor transcripts are matched to unambiguous known folder slugs. The local header cache stores paths, file stamps and session identifiers. A project can have multiple working directories, including linked Git worktrees. Each directory is selected independently.
+
+Choose **导入所选会话** to import the selected directories in the background. This leaves code and rule files alone. Repeating the import checks for appends, rewrites and removed files. Search across the library and inspect a match under **资料库 → 历史会话**. **撤回** deactivates non-archived session evidence for that directory and retains original files and historical database rows for audit. Disable scheduled project sync before withdrawing. A later import can restore this evidence. Imported messages require review before agent recall.
 
 | View | Purpose |
 | --- | --- |

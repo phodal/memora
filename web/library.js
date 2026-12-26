@@ -76,39 +76,6 @@ function projectLabel(project) {
   }
   return project.path;
 }
-function welcome() {
-  $('feed').innerHTML = `<section class="startCard">
-    <img src="/memora.svg" width="72" height="72" alt="">
-    <h1>从一个项目开始</h1>
-    <p>把编程会话里的决定，整理成可复用的项目记忆。</p>
-    <div class="startActions">
-      <button class="primary" id="chooseFirst">${icon('folder')}打开文件夹</button>
-      <button class="secondary" id="recentFolders">${icon('clock')}查找最近项目</button>
-    </div>
-    <div id="recentList" aria-live="polite"></div>
-    <small>${icon('lock')}查找仅读取本机会话首行。打开 Git 项目会索引已跟踪源码，会话需另行导入。</small>
-  </section>`;
-  $('chooseFirst').onclick = pickFolder;
-  $('recentFolders').onclick = async (e) => {
-    const button = e.currentTarget, list = $('recentList');
-    button.disabled = true;
-    list.textContent = '正在查找最近使用的项目…';
-    try {
-      const { folders } = await api('recent_projects');
-      list.innerHTML = folders.map((f, i) =>
-        `<button data-folder="${i}">${agentIcon(f.agent)}<span><b>${esc(f.name)}</b><small>${esc(f.path)}</small></span>${actor(f.agent)}${icon('right')}</button>`,
-      ).join('') || '没有找到可打开的最近项目。可以直接选择项目文件夹。';
-      list.onclick = (event) => {
-        const row = event.target.closest('[data-folder]');
-        if (row) openFolder(folders[row.dataset.folder].path);
-      };
-    } catch (err) {
-      list.textContent = err.message;
-    } finally {
-      button.disabled = false;
-    }
-  };
-}
 async function browse() {
   const seq = ++feedSeq,
     search = $('findAll').value.trim();

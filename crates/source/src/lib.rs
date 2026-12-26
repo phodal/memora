@@ -1,4 +1,5 @@
 //! Project-scoped sources. Documents share text, never occurrence identity.
+pub mod catalog;
 mod collect;
 pub mod session;
 use anyhow::Result;

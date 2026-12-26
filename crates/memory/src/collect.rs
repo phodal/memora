@@ -11,13 +11,22 @@ impl MemoryStore {
     }
 
     pub fn scan(&mut self, home: &Path, archives: bool, now: i64) -> Result<Scan> {
+        self.source_store().scan(home, archives, now)
+    }
+    pub fn sync_sessions(
+        &mut self,
+        folder: &memora_source::catalog::Folder,
+        now: i64,
+    ) -> Result<Scan> {
+        self.source_store().sync_sessions(folder, now)
+    }
+    fn source_store(&mut self) -> memora_source::SourceStore<'_> {
         memora_source::SourceStore {
             db: &mut self.db,
             project: &self.project,
             classify: |s| name(Kind::infer(s)),
             tokenize: tokens,
         }
-        .scan(home, archives, now)
     }
 }
 

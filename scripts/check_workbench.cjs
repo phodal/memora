@@ -53,7 +53,7 @@ async function checkEvidenceViews(browser, home) {
 }
 
 async function check() {
-  const home = fs.mkdtempSync(join(tmpdir(), 'memora-ui-'));
+  const home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'memora-ui-')));
   const project = join(home, 'Atlas');
   fs.mkdirSync(project);
   fs.writeFileSync(join(project, 'AGENTS.md'), 'Run cargo test before release.\n');
@@ -126,6 +126,9 @@ async function check() {
     const click = name => button(name).click();
     const visible = selector => page.locator(selector).waitFor();
     await page.goto(url);
+    await click('发现本机会话');
+    await page.getByText('未找到可导入的会话').waitFor();
+    await click('关闭会话目录');
     await page.locator('#chooseFirst').click();
     await page.getByLabel('项目文件夹').fill(project);
     await click('打开');
@@ -282,6 +285,35 @@ async function check() {
     assert(await page.locator('#states').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await page.locator('[data-occurrence]').click();
     await page.locator('.sessionMessage.current').filter({hasText:'自动生效的建议'}).waitFor();
+    await page.locator('#home').click();
+    const fourth = join(home, 'Delta');
+    const claude = join(home, '.claude', 'projects', 'delta');
+    fs.mkdirSync(fourth);
+    fs.mkdirSync(claude, { recursive: true });
+    fs.writeFileSync(join(claude, '1.jsonl'), [
+      {type:'queue-operation'}, {type:'user',cwd:fourth,sessionId:'s1',message:{role:'user',content:'delta proof'}},
+    ].map(row => JSON.stringify(row)).join('\n') + '\n');
+    await click('发现会话');
+    await page.locator('#catalogList [data-dir]').first().waitFor();
+    assert.equal(await page.locator('[data-dir]').count(), 2);
+    assert(await page.locator('#importSelected').isDisabled());
+    assert(await page.locator('.sessionPicker').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await page.locator('#findSessionFolder').fill('claude');
+    await page.locator('[data-dir]').check();
+    await page.locator('#findSessionFolder').fill('codex');
+    await page.locator('[data-dir]').check();
+    await click('导入所选会话');
+    await button('查看全部记录').waitFor();
+    assert.match(await page.locator('#selectionCount').textContent(), /写入 1 条消息 · 1 个来源无变化/);
+    await click('查看全部记录');
+    await page.locator('.entryText').filter({hasText:'delta proof'}).waitFor();
+    await click('发现会话');
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('.catalogRow').filter({hasText:'Delta'}).locator('.detach').click();
+    await page.getByText('已撤回 1 个会话来源。').waitFor();
+    await click('关闭会话目录');
+    await page.locator('.entryText').first().waitFor();
+    assert.equal(await page.locator('.entryText').filter({hasText:'delta proof'}).count(), 0);
     assert.deepEqual(errors, []);
     console.log('Workbench review, history, model settings and mobile recall passed');
     await checkEvidenceViews(browser, home);
