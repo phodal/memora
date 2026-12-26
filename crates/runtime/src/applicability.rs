@@ -101,6 +101,26 @@ pub fn evaluate_at(
     now: i64,
 ) -> Result<MemoryApplicability> {
     let scope = memora_memory::repository::recall_scope(db, project)?;
+    evaluate_scoped(db, project, id, now, scope)
+}
+
+pub(crate) fn evaluate_for_comparison(
+    db: &rusqlite::Connection,
+    project: &str,
+    id: i64,
+    now: i64,
+) -> Result<MemoryApplicability> {
+    let scope = memora_memory::repository::comparison_scope(db, project)?;
+    evaluate_scoped(db, project, id, now, scope)
+}
+
+fn evaluate_scoped(
+    db: &rusqlite::Connection,
+    project: &str,
+    id: i64,
+    now: i64,
+    scope: String,
+) -> Result<MemoryApplicability> {
     let review_state: String = db.query_row(
         &format!("{scope} SELECT status FROM scoped WHERE id=?3"),
         rusqlite::params![project, now, id],

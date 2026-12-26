@@ -1,7 +1,9 @@
 //! Offline comparison of reviewed claims. A match is a review question,
 //! never a decision to change either memory or its supporting evidence.
+mod directive;
 use crate::MemoraService;
 use anyhow::{Result, ensure};
+use directive::{Action, Directive};
 use memora_memory::{
     Memory, MemoryStore,
     retrieval::terms,
@@ -33,8 +35,7 @@ struct Claim {
     normalized: String,
     terms: BTreeSet<String>,
     negative: bool,
-    keep: bool,
-    replace: bool,
+    directive: Option<Directive>,
     conditional: bool,
 }
 
@@ -49,7 +50,7 @@ impl Claim {
         let words = terms(&normalized);
         let has = |markers: &[&str]| {
             markers.iter().any(|s| {
-                if s.is_ascii() && !s.contains(' ') {
+                if s.bytes().all(|c| c.is_ascii_alphabetic()) {
                     words.contains(*s)
                 } else {
                     normalized.contains(s)
@@ -58,6 +59,10 @@ impl Claim {
         };
         let negative = has(&[
             "never",
+            "don't",
+            "mustn't",
+            "不应",
+            "切勿",
             "not",
             "avoid",
             "forbid",
@@ -67,21 +72,6 @@ impl Claim {
             "不能",
             "不允许",
             "不可",
-        ]);
-        let keep = has(&[
-            "preserve", "keep", "reuse", "retain", "沿用", "保留", "复用", "保持",
-        ]);
-        let replace = has(&[
-            "replace",
-            "regenerate",
-            "rotate",
-            "generate a new",
-            "create a new",
-            "重新生成",
-            "更换",
-            "生成新",
-            "创建新",
-            "替换",
         ]);
         let conditional = has(&[
             "if",
@@ -96,15 +86,17 @@ impl Claim {
             "只有",
             "否则",
             "如果",
+            "仅限",
+            "才可",
+            "才允许",
             "但",
         ]);
         Self {
             row,
+            directive: Directive::parse(&normalized),
             normalized,
             terms: words,
             negative,
-            keep,
-            replace,
             conditional,
         }
     }
@@ -112,14 +104,17 @@ impl Claim {
     // unconditional claims can yield possible_conflict in compare().
     fn signals(&self) -> impl Iterator<Item = (Signal, Signal)> {
         use Signal::*;
+        let action = self.directive.as_ref().map(|d| d.action);
         [
             (!self.conditional).then_some(if self.negative {
                 (Negative, Positive)
             } else {
                 (Positive, Negative)
             }),
-            (!self.conditional && !self.negative && self.keep).then_some((Keep, Replace)),
-            (!self.conditional && !self.negative && self.replace).then_some((Replace, Keep)),
+            (!self.conditional && !self.negative && action == Some(Action::Keep))
+                .then_some((Keep, Replace)),
+            (!self.conditional && !self.negative && action == Some(Action::Replace))
+                .then_some((Replace, Keep)),
         ]
         .into_iter()
         .flatten()
@@ -135,14 +130,29 @@ impl Claim {
         if self.normalized == other.normalized {
             return Some("duplicate");
         }
+        let conditional = self.conditional || other.conditional;
+        let polarity = self.negative != other.negative;
+        let mut opposite = false;
+        if let (Some(left), Some(right)) = (&self.directive, &other.directive) {
+            opposite = left.action != right.action;
+            if left.target != right.target {
+                let same_topic = self.row.topic.is_some() && self.row.topic == other.row.topic;
+                if (opposite || polarity) && left.shorthand(right, same_topic) {
+                    return Some(if conditional {
+                        "condition_change"
+                    } else {
+                        "related"
+                    });
+                }
+                return None;
+            }
+        }
         let shared = self.terms.intersection(&other.terms).count();
         let min = self.terms.len().min(other.terms.len());
         if shared < 2 || shared * 2 < min {
             return None;
         }
-        let opposite = (self.keep && other.replace) || (other.keep && self.replace);
-        let polarity = self.negative != other.negative;
-        if self.conditional || other.conditional {
+        if conditional {
             return (opposite
                 || polarity
                 || (self.conditional != other.conditional && shared == min))
@@ -182,7 +192,7 @@ pub(crate) fn compare_visible(
 ) -> Result<Vec<(i64, i64)>> {
     let mut conflicts = Vec::new();
     let tx = db.unchecked_transaction()?;
-    let scope = memora_memory::repository::recall_scope(&tx, project)?;
+    let scope = memora_memory::repository::comparison_scope(&tx, project)?;
     let claims = tx
         .prepare(&format!("{scope}{READ} WHERE status='active' ORDER BY id"))?
         .query_map(params![project, now], memory)?
@@ -213,10 +223,14 @@ pub(crate) fn compare_visible(
             }
         }
     }
-    let mut index: BTreeMap<&str, std::collections::VecDeque<usize>> = BTreeMap::new();
+    // Keep explicit topics separate from text terms. An abbreviated exception
+    // may share a topic but no literal tokens with the original rule.
+    let mut index: BTreeMap<(bool, &str), std::collections::VecDeque<usize>> = BTreeMap::new();
     let mut active = BTreeSet::new();
     let mut existing = tx
-        .prepare("SELECT lhs,rhs,revision,id,state FROM memory_comparison WHERE project=?")?
+        .prepare(
+            "SELECT lhs,rhs,revision,id,state,relation FROM memory_comparison WHERE project=?",
+        )?
         .query_map([project], |r| {
             Ok((
                 (
@@ -224,7 +238,11 @@ pub(crate) fn compare_visible(
                     r.get::<_, i64>(1)?,
                     r.get::<_, String>(2)?,
                 ),
-                (r.get::<_, i64>(3)?, r.get::<_, String>(4)?),
+                (
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                ),
             ))
         })?
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
@@ -232,8 +250,14 @@ pub(crate) fn compare_visible(
         let mut candidates = BTreeSet::new();
         let in_window = window.is_none_or(|w| w.contains(&b.row.id));
         if query.is_none() {
-            for key in b.terms.iter().chain(std::iter::once(&b.normalized)) {
-                let rows = index.entry(key.as_str()).or_default();
+            let keys = b
+                .terms
+                .iter()
+                .chain(std::iter::once(&b.normalized))
+                .map(|k| (false, k))
+                .chain(b.row.topic.as_ref().map(|k| (true, k)));
+            for (topic, key) in keys {
+                let rows = index.entry((topic, key)).or_default();
                 if in_window {
                     candidates.extend(rows.iter().copied());
                 }
@@ -272,17 +296,17 @@ pub(crate) fn compare_visible(
                 if kind == "possible_conflict"
                     && !existing
                         .get(&key)
-                        .is_some_and(|(_, state)| state == "dismissed")
+                        .is_some_and(|(_, state, _)| state == "dismissed")
                 {
                     conflicts.push((a.row.id, b.row.id));
                 }
                 continue;
             }
-            if let Some((id, state)) = existing.remove(&key) {
-                if state == "resolved" {
+            if let Some((id, state, old_kind)) = existing.remove(&key) {
+                if state == "resolved" || (state == "pending" && old_kind != kind) {
                     tx.execute(
-                        "UPDATE memory_comparison SET state='pending',updated_at=? WHERE id=?",
-                        params![now, id],
+                        "UPDATE memory_comparison SET state='pending',relation=?,updated_at=? WHERE id=?",
+                        params![kind, now, id],
                     )?;
                 }
                 continue;
@@ -293,7 +317,7 @@ pub(crate) fn compare_visible(
     if query.is_some() {
         return Ok(conflicts);
     }
-    for ((_, rhs, _), (id, state)) in existing {
+    for ((_, rhs, _), (id, state, _)) in existing {
         if window.is_some_and(|w| !w.contains(&rhs))
             && claims.binary_search_by_key(&rhs, |c| c.row.id).is_ok()
         {
@@ -366,7 +390,7 @@ pub(crate) fn guard(
         let mut stale = false;
         for key in [a, b] {
             if !live.contains(&key)
-                && crate::applicability::evaluate_at(db, project, key, now)?
+                && crate::applicability::evaluate_for_comparison(db, project, key, now)?
                     .applicability
                     .withheld_from_default_recall()
             {
@@ -403,7 +427,7 @@ impl MemoraService {
         let mut matches = Vec::new();
         let mut truncated = false;
         {
-            let scope = memora_memory::repository::recall_scope(&tx, self.project())?;
+            let scope = memora_memory::repository::comparison_scope(&tx, self.project())?;
             let mut stmt = tx.prepare(&format!(
                 "{scope}{READ} WHERE status='active' ORDER BY id DESC"
             ))?;
@@ -463,28 +487,39 @@ impl MemoraService {
             .ok_or_else(|| anyhow::anyhow!("comparison is no longer pending in this project"))?;
         let mut records = vec![];
         for key in [pair.lhs, pair.rhs] {
+            // A topic override can hide a published peer from ordinary recall.
+            // Recheck its comparison grant without reading private evidence.
+            if !self
+                .connection()
+                .prepare_cached("SELECT 1 FROM memory WHERE id=? AND project=?")?
+                .exists(params![key, self.project()])?
+            {
+                let scope =
+                    memora_memory::repository::comparison_scope(self.connection(), self.project())?;
+                let mut claim = self.connection().query_row(
+                    &format!("{scope}{READ} WHERE id=?3 AND project!=?1 AND status='active'"),
+                    params![self.project(), now, key],
+                    memory,
+                )?;
+                claim.replaces = None;
+                let applicable = !crate::applicability::evaluate_for_comparison(
+                    self.connection(),
+                    self.project(),
+                    key,
+                    now,
+                )?
+                .applicability
+                .withheld_from_default_recall();
+                records.push(serde_json::json!({"claim":claim,"scope":"repository",
+                    "verification":{"state":if applicable{"repository_approved"}else{"stale"}},
+                    "references":[],"observations":[],"commits":[]}));
+                continue;
+            }
             let e = self.explain(key, now)?;
             ensure!(
                 e.memory.state == memora_memory::State::Active,
                 "review state changed"
             );
-            // A repository read grant carries the published statement only.
-            // Do not mislabel a redacted source list as an orphan or consult
-            // underlying private evidence in the receiving worktree.
-            if e.scope == "repository"
-                && !self
-                    .connection()
-                    .prepare_cached("SELECT 1 FROM memory WHERE id=? AND project=?")?
-                    .exists(params![key, self.project()])?
-            {
-                let applicable = !crate::applicability::evaluate(self, key, now)?
-                    .applicability
-                    .withheld_from_default_recall();
-                records.push(serde_json::json!({"claim":e.memory,"scope":e.scope,
-                    "verification":{"state":if applicable{"repository_approved"}else{"stale"}},
-                    "references":[],"observations":[],"commits":[]}));
-                continue;
-            }
             let verdict = crate::verify::verify_memory(self, key, now)?;
             let mut stmt=self.connection().prepare(
                 "SELECT DISTINCT c.commit_sha FROM work_checkpoint_commit c
