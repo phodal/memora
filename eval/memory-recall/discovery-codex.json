@@ -1,0 +1,62 @@
+[
+  {
+    "a": "给这批竹篮收边时，把篾条末端藏进内侧第三道编纹。",
+    "b": "这次做果盘也请把收口的篾尾塞入从篮口往下数的第三道内侧编纹。",
+    "topic": "竹编器物收口",
+    "summary": "篾尾藏入从器口往下数的第三道内侧编纹。",
+    "query": "上次说好给新一批茶篮收口时怎么处理篾尾？",
+    "decoy": "给提篮装把手时，把接头留在篮身外侧。",
+    "other": "这批菜篮的把手接头一律放在篮身内侧。",
+    "unrelated": "之前约定戏单上的演出日期用什么格式？"
+  },
+  {
+    "a": "整理这批老照片时，把馆藏号用铅笔写在照片背面右下角。",
+    "b": "街景照片入藏时请在每张背面的右下角用铅笔标注馆藏编号。",
+    "topic": "馆藏照片编号",
+    "summary": "用铅笔在照片背面右下角写馆藏号。",
+    "query": "整理新收到的码头照片时，沿用的馆藏号标注方法是什么？",
+    "decoy": "这批底片袋请按拍摄日期从早到晚排列。",
+    "other": "整理底片袋时按拍摄日期从晚到早排。",
+    "unrelated": "上次定下的陶杯施釉留白规则是什么？"
+  },
+  {
+    "a": "For the linen sampler, leave a two-inch fringe at both ends of the weave.",
+    "b": "Finish each end of the wool runner with two inches of fringe.",
+    "topic": "Woven fringe finishing",
+    "summary": "Leave two inches of fringe at each end of the weave.",
+    "query": "What did we agree on for finishing the fringe on the new woven scarves?",
+    "decoy": "Wind the cotton warp onto the beam with paper between layers.",
+    "other": "Wind the rug warp onto the beam without paper between layers.",
+    "unrelated": "What convention did we settle on for numbering oral history tapes?"
+  },
+  {
+    "a": "For the harbor exhibit, put the original title above its translation on each label.",
+    "b": "On the pottery gallery labels, place the translated title below the original title.",
+    "topic": "Bilingual exhibit titles",
+    "summary": "Place the original title above the translated title on exhibit labels.",
+    "query": "How did we agree to arrange bilingual titles for the new textile exhibit?",
+    "decoy": "Round all object dimensions to the nearest centimeter for the sculpture catalog.",
+    "other": "Give all object dimensions to the nearest millimeter in the furniture catalog.",
+    "unrelated": "What was our rule for trimming candle wicks before wrapping?"
+  },
+  {
+    "a": "这批线装诗集的书签条请贴在封面左上角，距上边和左边各一厘米。",
+    "b": "Set the atlas title slip on the front cover 1 cm from both the top and left edges.",
+    "topic": "线装书封面题签定位",
+    "summary": "封面题签距上边和左边各一厘米。",
+    "query": "新装订的地方志封面题签按之前的约定贴在哪里？",
+    "decoy": "这批画册的装订线请统一用深蓝色。",
+    "other": "给这套曲谱装订时只用白色装订线。",
+    "unrelated": "之前约定木偶演出结束后怎样收纳幕布？"
+  },
+  {
+    "a": "Stamp the clay batch number into the underside of each test tile before firing.",
+    "b": "这次做釉色试片时，请在入窑前把泥料批号压印在每块试片的底面。",
+    "topic": "Ceramic test tile marking",
+    "summary": "Impress the clay batch number on the underside of each test tile before firing.",
+    "query": "What marking convention did we agree on for the new porcelain test tiles?",
+    "decoy": "Display the finished bowls on the shelf with their rims facing up.",
+    "other": "Arrange the finished bowls on the shelf with their rims facing down.",
+    "unrelated": "How did we agree to credit translators in the festival program?"
+  }
+]

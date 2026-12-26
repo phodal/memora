@@ -91,10 +91,10 @@ def approve(home, target, api):
     for label, (_, content, _, _) in RULES.items():
         for _ in range(2):
             items = api("session_patterns", paths=paths)["items"]
-            item = next(i for i in items if i["content"] == content)
+            item = next(i for i in items if i["content"] in (content, RULES[label][0]))
             evidence = next(e for e in item["evidence"] if e["memory"] is None)
             report = api("confirm_pattern_source", paths=paths, key=item["key"], occurrence=evidence["occurrence"])
-        key = next(i["key"] for i in report["items"] if i["content"] == content)
+        key = next(i["key"] for i in report["items"] if i["content"] in (content, RULES[label][0]))
         api("review_pattern", paths=paths, key=key, approve=True)
         keys[label] = key
     return keys

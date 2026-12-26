@@ -1,7 +1,8 @@
-//! Conservative offline extraction. Repeated explicit preferences can be
-//! arbitrary text. For paraphrases use narrow action/object pairs, never a
-//! single keyword or a model inference about the person.
-pub(super) fn claims(text: &str) -> Vec<(&'static str, String, &str)> {
+//! Extract short user statements verbatim. Never infer a project summary
+//! from a product name, tool, or task keyword.
+use super::Mode;
+
+pub(super) fn claims(text: &str, mode: Mode) -> Vec<(&'static str, String, &str)> {
     let mut out = vec![];
     let lower = text.to_lowercase();
     if memora_storage::sensitive(text)
@@ -75,100 +76,37 @@ pub(super) fn claims(text: &str) -> Vec<(&'static str, String, &str)> {
             continue;
         }
         // Don't infer a positive convention from a negation or hypothetical.
-        if has(&[
-            "不",
-            "无须",
-            "没",
-            "禁止",
-            "避免",
-            "取消",
-            "如果",
-            "假如",
-            "是否",
-            "别",
-            "无需",
-            "no ",
-            "don't",
-            "don’t",
-            "shouldn't",
-            "can't",
-            "won't",
-            "never ",
-            "without ",
-            "not ",
-            "skip ",
-            "avoid ",
-            "disable ",
-            "if ",
-        ]) {
+        if matches!(mode, Mode::Legacy) {
+            if !negative(&sentence) {
+                super::legacy::canonicalize(&sentence, |kind, content| {
+                    out.push((kind, content.to_owned(), quote))
+                });
+            }
             continue;
         }
-        let mut add = |kind, summary: &str| out.push((kind, summary.to_owned(), quote));
-        if has(&["worktree", "工作树"])
-            && has(&[
-                "新建",
-                "创建",
-                "单独",
-                "独立",
-                "开一个",
-                "create a ",
-                "new worktree",
-                "separate worktree",
-            ])
-        {
-            add("procedural", "为任务创建独立的 Git worktree");
+        if excluded(&sentence) {
+            continue;
         }
-        if has(&[
-            "真实",
-            "实际",
-            "real environment",
-            "real data",
-            "real device",
-        ]) && has(&["验证", "测试", "验收", "test ", "verify ", "validate "])
+        // Unmarked imperatives are ambiguous in isolation. Consider them
+        // only in an explicit semantic scan, subject to independent support.
+        if starts(&[
+            "请",
+            "每次",
+            "务必",
+            "一律",
+            "始终",
+            "please ",
+            "always ",
+            "make sure ",
+        ]) || (matches!(mode, Mode::Semantic)
+            && quote.chars().count() >= 8
+            && !quote.contains(['=', '|', '#', '“', '”', '"', '「', '」'])
+            && !has(&[
+                "已经", "刚才", "这次", "可能", "也许", "maybe ", "could ", "would ", " was ",
+                " were ",
+            ]))
         {
-            add("procedural", "使用真实数据或实际环境验证结果");
-        }
-        if has(&["复用", "reuse "]) && has(&["组件", "渲染器", "控件", "component", "renderer"])
-        {
-            add("decision", "复用已有组件或渲染器");
-        }
-        if has(&[
-            "补充回归测试",
-            "补回归测试",
-            "补对应回归测试",
-            "添加回归测试",
-            "增加回归测试",
-            "执行回归测试",
-            "做回归",
-            "跑回归",
-            "run regression",
-            "add regression",
-            "add a regression test",
-            "run the regression test",
-        ]) {
-            add("procedural", "用回归测试检查改动");
-        }
-        if has(&["截图", "screenshot"])
-            && has(&[
-                "提供", "给我", "展示", "附上", "发我", "show ", "attach ", "send ", "provide ",
-            ])
-        {
-            add("preference", "提供截图供检查");
-        }
-        if has(&["用中文", "使用中文", "in chinese"])
-            && has(&["回复", "回答", "说明", "reply ", "respond ", "answer "])
-        {
-            add("preference", "用中文回复");
-        }
-        if has(&[
-            "先 review",
-            "先review",
-            "先审查",
-            "review first",
-            "review before",
-        ]) && has(&["合并", "merge"])
-        {
-            add("procedural", "先审查变更，再合并");
+            out.push(("procedural", quote.to_owned(), quote));
         }
     }
     out
@@ -183,9 +121,62 @@ fn regression_needs_an_action() {
         "不要补回归测试",
         "回归测试又挂了",
     ] {
-        assert!(claims(text).is_empty(), "{text}");
+        assert!(claims(text, Mode::Exact).is_empty(), "{text}");
     }
     for text in ["Please add a regression test", "请补充回归测试"] {
-        assert_eq!(claims(text).len(), 1);
+        assert_eq!(claims(text, Mode::Exact).len(), 1);
+    }
+}
+
+pub(super) fn excluded(sentence: &str) -> bool {
+    sentence.contains("严禁") || negative(sentence)
+}
+
+fn negative(sentence: &str) -> bool {
+    [
+        "不",
+        "无须",
+        "没",
+        "禁止",
+        "避免",
+        "取消",
+        "如果",
+        "假如",
+        "是否",
+        "别",
+        "无需",
+        "no ",
+        "don't",
+        "don’t",
+        "shouldn't",
+        "can't",
+        "won't",
+        "never ",
+        "without ",
+        "not ",
+        "skip ",
+        "avoid ",
+        "disable ",
+        "if ",
+    ]
+    .iter()
+    .any(|s| sentence.contains(s))
+}
+
+#[test]
+fn discovery_preserves_each_source_and_never_uses_old_labels() {
+    let s = "请补充回归测试";
+    assert_eq!(claims(s, Mode::Exact)[0].1, s);
+    assert_eq!(claims(s, Mode::Legacy)[0].1, "用回归测试检查改动");
+    let instruction = "Sort correspondence by the sender's family name.";
+    assert!(claims(instruction, Mode::Exact).is_empty());
+    assert_eq!(claims(instruction, Mode::Semantic)[0].1, instruction);
+    for private in [
+        "请统一使用账号 user@example.org",
+        "请将文件复制到 /tmp/out",
+        "是否该给每张单据加上收件日期？",
+        "Please use the API key below",
+    ] {
+        assert!(claims(private, Mode::Semantic).is_empty());
     }
 }
