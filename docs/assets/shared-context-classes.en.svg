@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1190" viewBox="0 0 1240 1190" role="img" aria-labelledby="title desc">
+  <title id="title">Memora architecture and domain classes</title>
+  <desc id="desc">Agents record sessions and request tasks. Projects own sources and memories. The context engine selects evidence for each task. Shared context contains the items authorized for use across projects.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L10 6L1 11" stroke="#476584" stroke-width="2" fill="none"/></marker>
+    <marker id="diamond" markerWidth="24" markerHeight="16" refX="0" refY="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 8L12 1L24 8L12 15Z" fill="#476584"/></marker>
+  </defs>
+  <style>
+    text{font:19px Arial,Helvetica,sans-serif;fill:#253e59}
+    .name{font:700 20px Arial,Helvetica,sans-serif;fill:inherit}
+    .wire{stroke:#476584;stroke-width:2.2;fill:none}
+    .uses{stroke-dasharray:7 5;marker-end:url(#arrow)}
+    .part{marker-start:url(#diamond)}
+    .label,.side,.n{font-size:17px;fill:#385470;text-anchor:middle}
+    .side{text-anchor:start}
+    .n{font:16px Menlo,monospace}
+    .key{white-space:pre;font-size:17px;fill:#425c77}
+  </style>
+  <rect width="1240" height="1190" rx="22" fill="#f4f8fc"/>
+  <text x="36" y="53" style="font-size:33px;font-weight:700">Memora architecture</text>
+  <text x="1204" y="50" text-anchor="end" style="font-size:21px;fill:#476584">Domain class diagram  /  ADR-0001 proposal</text>
+
+  <g class="cls" transform="translate(36 90)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#e1edff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#295d99">AgentClient</text>
+    <text x="15" y="81">provider · profile</text><text x="15" y="111">Codex / Claude Code / Cursor</text>
+  </g>
+
+  <g class="cls" transform="translate(464 90)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#e1edff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#295d99">Session</text>
+    <text x="15" y="81">nativeId · startedAt</text><text x="15" y="111">May span working directories</text>
+  </g>
+
+  <g class="cls" transform="translate(892 90)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#e1edff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#295d99">Segment</text>
+    <text x="15" y="81">cwd · range · revision</text><text x="15" y="111">At most one project per segment</text>
+  </g>
+  <path class="wire " d="M348 154h116"/><text x="406" y="142" class="label">records</text><text x="371" y="178" class="n">1</text><text x="440" y="178" class="n">*</text><path class="wire part" d="M776 154h116"/><text x="834" y="142" class="label">contains</text><text x="799" y="178" class="n">1</text><text x="868" y="178" class="n">*</text>
+  <path class="wire " d="M192 218v82"/><text x="203" y="266" class="side">submits</text><text x="165" y="239" class="n">1</text><text x="170" y="289" class="n">*</text><path class="wire uses" d="M1048 218v82"/><text x="1059" y="266" class="side">can supply data</text><text x="1021" y="239" class="n"></text><text x="1026" y="289" class="n"></text>
+
+  <g class="cls" transform="translate(36 300)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#e1edff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#295d99">TaskRequest</text>
+    <text x="15" y="81">query · channel · budget</text><text x="15" y="111">Target and requested scope</text>
+  </g>
+
+  <g class="cls" transform="translate(464 300)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#daf4ef"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#11655c">Project</text>
+    <text x="15" y="81">id · checkouts · groups</text><text x="15" y="111">Can have multiple worktrees</text>
+  </g>
+
+  <g class="cls" transform="translate(892 300)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#daf4ef"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#11655c">Source</text>
+    <text x="15" y="81">kind · revision · visibility</text><text x="15" y="111">Sessions, code, docs, Git history</text>
+  </g>
+  <path class="wire " d="M348 364h116"/><text x="406" y="352" class="label">targets</text><text x="371" y="388" class="n">*</text><text x="440" y="388" class="n">1</text><path class="wire " d="M776 364h116"/><text x="834" y="352" class="label">binds</text><text x="799" y="388" class="n">1</text><text x="868" y="388" class="n">*</text>
+  <path class="wire" d="M960 428V469H718V510"/>
+  <text x="841" y="459" class="label">supports</text><text x="942" y="449" class="n">*</text><text x="700" y="499" class="n">*</text>
+  <path class="wire uses" d="M192 510V428"/><text x="203" y="476" class="side">handles</text><path class="wire " d="M620 428v82"/><text x="631" y="476" class="side">owns</text><text x="593" y="449" class="n">1</text><text x="598" y="499" class="n">*</text>
+
+  <g class="cls" transform="translate(36 510)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#183857" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#183857"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#ffffff">MemoraService</text>
+    <text x="15" y="81">resolveScope(request)</text><text x="15" y="111">verifyAndDeliver(context)</text>
+  </g>
+
+  <g class="cls" transform="translate(464 510)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#eee7ff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#6944a7">Memory</text>
+    <text x="15" y="81">claim · status · validity</text><text x="15" y="111">Rules, decisions and lessons</text>
+  </g>
+
+  <g class="cls" transform="translate(464 720)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#daf4ef"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#11655c">EvidenceProvider</text>
+    <text x="15" y="81">retrieve(query, scope)</text><text x="15" y="111">Retrieves evidence by source</text>
+  </g>
+  <path class="wire uses" d="M348 574h116"/><text x="406" y="562" class="label">manages</text><text x="371" y="598" class="n"></text><text x="440" y="598" class="n"></text>
+  <path class="wire " d="M776 574h116"/><text x="834" y="562" class="label">supports</text><text x="799" y="598" class="n">2..*</text><text x="868" y="598" class="n">*</text>
+  <path class="wire uses" d="M192 638v82"/><text x="203" y="686" class="side">coordinates</text><text x="165" y="659" class="n"></text><text x="170" y="709" class="n"></text><path class="wire uses" d="M620 720V638"/><text x="631" y="688" class="side">retrieves</text><path class="wire " d="M1048 638v82"/><text x="1059" y="702" class="side">pins a revision</text><text x="1021" y="659" class="n">1</text><text x="1026" y="709" class="n">*</text>
+
+  <g class="cls" transform="translate(36 720)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#183857" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#183857"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#ffffff">ContextEngine</text>
+    <text x="15" y="81">select(request, candidates)</text><text x="15" y="111">Ranks and fits items to budget</text>
+  </g>
+
+  <g class="cls" transform="translate(892 510)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#eee7ff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#6944a7">SharedMemory</text>
+    <text x="15" y="81">revision · status · scope</text><text x="15" y="111">Personal or group rules</text>
+  </g>
+
+  <g class="cls" transform="translate(464 930)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#daf4ef"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#11655c">ContextItem</text>
+    <text x="15" y="81">content · cost · originRef</text><text x="15" y="111">One verifiable piece of evidence</text>
+  </g>
+  <path class="wire uses" d="M348 784h116"/><text x="406" y="772" class="label">uses</text><text x="371" y="808" class="n"></text><text x="440" y="808" class="n"></text>
+  <path class="wire uses" d="M738 720V675H1037C1037 661 1059 661 1059 675H1221V365H1204"/>
+  <text x="815" y="665" class="label">queries sources</text>
+  <path class="wire uses" d="M620 848v82"/><text x="631" y="896" class="side">proposes items</text><text x="593" y="869" class="n"></text><text x="598" y="919" class="n"></text>
+  <path class="wire uses" d="M192 848v82"/><text x="203" y="896" class="side">assembles</text><text x="165" y="869" class="n"></text><text x="170" y="919" class="n"></text><path class="wire " d="M1048 848v82"/><text x="1059" y="896" class="side">requires access</text><text x="1021" y="869" class="n">1..*</text><text x="1026" y="919" class="n">*</text>
+
+  <g class="cls" transform="translate(36 930)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#183857" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#183857"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#ffffff">TaskContext</text>
+    <text x="15" y="81">items · usedBudget</text><text x="15" y="111">All evidence selected for a task</text>
+  </g>
+
+  <g class="cls" transform="translate(892 930)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#fff1d8"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#86510a">SharedContext</text>
+    <text x="15" y="81">requestId · grantedItems</text><text x="15" y="111">Authorized cross-project items</text>
+  </g>
+
+  <g class="cls" transform="translate(892 720)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#fff1d8"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#86510a">Grant</text>
+    <text x="15" y="81">target · channel · revision</text><text x="15" y="111">Access for a target and channel</text>
+  </g>
+  <path class="wire part" d="M348 994h116"/><text x="406" y="982" class="label">contains</text><text x="371" y="1018" class="n">1</text><text x="440" y="1018" class="n">*</text><path class="wire " d="M776 994h116"/><text x="834" y="982" class="label">references</text><text x="799" y="1018" class="n">1..*</text><text x="868" y="1018" class="n">0..1</text>
+  <path d="M36 1086H1204" stroke="#c8d6e5"/>
+  <text x="36" y="1123" class="key">◆  Composition     1  Exactly one     *  Zero or more     0..1  Optional     n..*  At least n     Dashed arrow  Dependency</text>
+  <text x="36" y="1158" class="key">Tasks can reuse an approved memory. The target project, channel, permissions and budget determine what each task receives.</text>
+</svg>

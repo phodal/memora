@@ -90,6 +90,12 @@ memora --db "$db" recall "changing recall"  # selected = [1]
 
 [Hosts](src/lib.rs) → `MemoraService::open` → [Runtime](crates/runtime/src/task.rs) → [Code](crates/code) · [Memory](crates/memory)
 
+### Domain model and shared context
+
+A task can use source code, documentation and approved project memories. [ADR-0001](docs/adr/0001-cross-project-memory.md) proposes a `SharedContext` view of the items in `TaskContext` that the agent may use across projects.
+
+[![Domain class diagram showing how agents, sessions, project sources and memories relate to task context and proposed cross-project access.](docs/assets/shared-context-classes.en.svg)](docs/assets/shared-context-classes.en.svg)
+
 [Crate map](docs/guide.md#architecture) · [Design notes (中文)](docs/architecture.md) · [Evidence graph](docs/evidence-graph.md) · [Evaluations](eval/README.md)
 
 ## Connect your agent

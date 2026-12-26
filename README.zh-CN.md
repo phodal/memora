@@ -13,7 +13,7 @@
 
 只需一个 Git 工作树，就能通过 CLI 或 MCP 在本机检索。你也可以在浏览器工作台或 macOS 应用中核对不同 Agent 的会话原文、处理冲突，把确认过的经验留给下一次任务。
 
-[上下文引擎](#上下文引擎) · [快速开始](#快速开始) · [工作台](#本地工作台) · [本机模型](#用本机模型整理) · [MCP](#mcp-与库接入) · [命令行](#命令行) · [隐私](#隐私)
+[上下文引擎](#上下文引擎) · [架构](#架构) · [快速开始](#快速开始) · [工作台](#本地工作台) · [本机模型](#用本机模型整理) · [MCP](#mcp-与库接入) · [命令行](#命令行) · [隐私](#隐私)
 
 **TypeScript** · [用几行代码联合检索本地工作树和 GitHub PR](docs/context-engine-sdk-typescript.md)。[按平台安装](sdk/README.md) 只需一个原生引擎。
 
@@ -38,6 +38,14 @@ Memora 会根据中英文关键词识别意图。也可以用 `--intent` 指定�
 预算覆盖整个 JSON，包括元数据。`omitted_lines` 和 `omitted` 分别统计未装入的候选源码行数和记录数。通过 MCP 接入时，用 `memora mcp --code --pin-tool code.task` 启动服务，先调用 `code.task` 收集证据，再在同一会话里把句柄交给 `code.read` 读取对应源码。
 
 在[固定中英文回归集](eval/evidence/budget/task/README.md)的 150 次查询中，**4,096 token 预算下有 100 次首轮就找齐了全部指定源码行，8,192 token 下有 119 次**。这些题参与过调优，结果只衡量这组题的证据覆盖情况。详见[任务上下文、预算与多工作区](docs/task-context.md)。
+
+## 架构
+
+代码、文档和已采纳的项目记忆都可以成为任务证据。[ADR-0001](docs/adr/0001-cross-project-memory.md) 提议用 `SharedContext` 表示本次 `TaskContext` 中获准跨项目使用的条目。
+
+[![Memora 总体类图，展示 Agent、会话、项目信息源、记忆与任务上下文的关系，以及跨项目共享提案。](docs/assets/shared-context-classes.svg)](docs/assets/shared-context-classes.svg)
+
+[架构设计](docs/architecture.md) · [证据图谱](docs/evidence-graph.md)
 
 ## 快速开始
 
