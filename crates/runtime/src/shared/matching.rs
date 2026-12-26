@@ -82,8 +82,11 @@ pub(super) fn choose(
     rules: &[Rule],
     task: &str,
     semantic: bool,
-) -> Vec<Rule> {
-    rank(rules, task, semantic, |pending, no_exact| {
+) -> (Vec<Rule>, bool) {
+    // rank deliberately keeps exact hits when inference is skipped or fails.
+    // A missing semantic result in that case is not a confirmed miss.
+    let mut completed = !semantic || !rules.iter().any(|r| r.semantic);
+    let chosen = rank(rules, task, semantic, |pending, no_exact| {
         let db = service.connection();
         let settings = memora_model::Settings::read(db)?;
         // Only collapse response-only variants after exact matching,
@@ -96,14 +99,17 @@ pub(super) fn choose(
         };
         let key = cache::key(service.project(), channel, rules, score_key, &settings);
         if let Some(scores) = service.shared_scores.get(key) {
+            completed = true;
             return Ok(scores);
         }
         let (scores, complete) = score(db, &settings, task, pending, no_exact)?;
+        completed = complete;
         if complete {
             service.shared_scores.insert(key, &scores);
         }
         Ok(scores)
-    })
+    });
+    (chosen, completed)
 }
 
 fn rank(

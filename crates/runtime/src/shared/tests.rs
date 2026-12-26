@@ -260,6 +260,17 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
     db.execute("UPDATE shared_policy SET semantic=1", [])?;
     let now = memora_storage::unix_now();
     let mut req = memora_context::ContextRequest::new("How do we validate the build?", 4096);
+    // Keep the port open without answering until the model deadline.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    memora_model::Settings {
+        embedding: listener.local_addr()?.port(),
+        ..Default::default()
+    }
+    .save(db)?;
+    let (empty, confirmed) = service.recall_with_status(&req, Channel::Mcp, false, now)?;
+    assert_eq!(empty["text"], "");
+    assert!(!confirmed);
+    drop(listener);
     let candidates = eligible(db, service.project(), Channel::Mcp, now)?;
     assert_eq!(candidates.len(), 1);
     let key = cache::key(

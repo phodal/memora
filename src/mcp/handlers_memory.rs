@@ -149,12 +149,10 @@ impl Server {
         request.files = p.files;
         request.symbols = p.symbols;
         self.call(|db: &mut MemoraService| {
-            let mut result = db.recall_with_rules(&request, crate::runtime::Channel::Mcp, p.shared, now())?;
-            if self.recall_only && request.budget >= 4096 && result["text"] == ""
-                && ["selected", "withheld", "over_budget", "conflicts"].iter().all(|key| {
-                    result.get(*key).is_none_or(|items| items.as_array().is_some_and(Vec::is_empty))
-                })
-            {
+            let (mut result, confirmed_miss) = db.recall_with_status(
+                &request, crate::runtime::Channel::Mcp, p.shared, now(),
+            )?;
+            if self.recall_only && request.budget >= 4096 && confirmed_miss {
                 result["follow_up"] = serde_json::json!(
                     "No match for this lookup. Do not retry the same topic. Keep earlier evidence and only check a distinct unanswered topic."
                 );
