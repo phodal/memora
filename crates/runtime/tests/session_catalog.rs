@@ -444,6 +444,33 @@ fn cross_project_review_requires_independent_live_user_evidence() -> Result<()> 
     let page = service.task_for(Channel::Mcp, task, &mut Default::default(), now, None)?;
     assert_eq!(page.shared_context.len(), 1);
     assert_eq!(page.used_bytes, serde_json::to_vec(&page)?.len());
+    // A local rule too large to deliver still rules out shared fallback.
+    let mut writer = MemoraService::open(&db, &c)?;
+    let id = writer.propose(
+        "local",
+        memora_memory::Proposal {
+            kind: memora_memory::Kind::Decision,
+            content: "交付验收必须遵循本项目约定".repeat(65),
+            topic: None,
+            valid_until: None,
+            replaces: None,
+        },
+        now,
+    )?;
+    writer.review(id, Review::Approve, "local", now)?;
+    let small = TaskRequest {
+        budget: 1024,
+        ..task
+    };
+    assert_eq!(
+        service
+            .context(&ContextRequest::new(trigger, small.budget), now)?
+            .over_budget,
+        [id]
+    );
+    let blocked = service.task_for(Channel::Mcp, small, &mut Default::default(), now, None)?;
+    assert!(blocked.shared_context.is_empty());
+    writer.review(id, Review::Revoke, "local", now)?;
     let wrong = MemoraService::open(&db, &linked)?;
     assert!(
         wrong
@@ -498,7 +525,7 @@ fn cross_project_review_requires_independent_live_user_evidence() -> Result<()> 
     let db = Connection::open(db)?;
     assert_eq!(
         db.query_row("SELECT count(*) FROM memory", [], |r| r.get::<_, i64>(0))?,
-        6
+        7
     );
     Ok(())
 }

@@ -426,6 +426,7 @@ impl TaskContext {
 /// The runtime retains exact versions until the outer wire budget is final.
 /// This object is never serialized as part of a task response.
 pub struct TaskDelivery {
+    has_local_candidate: bool,
     project: String,
     versions: std::collections::HashMap<i64, String>,
 }
@@ -499,7 +500,7 @@ impl MemoraService {
     ) -> Result<TaskContext> {
         let (mut page, delivery) = self.prepare_task_context(request, nav, now, limit_tokens)?;
         if request.workspace == "default"
-            && delivery.versions.is_empty()
+            && !delivery.has_local_candidate
             && let Some(rule) = self.shared_candidate(channel, request.query, now)
         {
             let old = page.coverage.clone();
@@ -549,7 +550,7 @@ impl MemoraService {
         let head = plan.head().map(str::to_owned);
         let history = history_hits(commits, q, &plan.files);
         // Candidate recall must not count evidence dropped by the shared budget.
-        let memory_hits = ApprovedMemoryProvider.retrieve(
+        let local = ApprovedMemoryProvider.retrieve(
             self,
             ApprovedMemoryQuery {
                 query: q,
@@ -560,6 +561,7 @@ impl MemoraService {
             },
             now,
         )?;
+        let memory_hits = local.hits;
         let approved_ids: Vec<i64> = memory_hits.iter().map(|hit| hit.record.id).collect();
         let versions: std::collections::HashMap<_, _> = memory_hits
             .iter()
@@ -628,6 +630,7 @@ impl MemoraService {
         };
         output.measure()?;
         let delivery = TaskDelivery {
+            has_local_candidate: local.has_local_candidate,
             project: self.project().to_owned(),
             versions,
         };

@@ -38,12 +38,18 @@ pub(crate) struct ApprovedMemoryQuery<'a> {
 }
 
 #[cfg(feature = "code")]
+pub(crate) struct ApprovedMemoryResult {
+    pub hits: Vec<ApprovedMemoryHit>,
+    pub has_local_candidate: bool,
+}
+
+#[cfg(feature = "code")]
 pub(crate) struct ApprovedMemoryProvider;
 
 #[cfg(feature = "code")]
 impl EvidenceProvider<MemoraService> for ApprovedMemoryProvider {
     type Query<'a> = ApprovedMemoryQuery<'a>;
-    type Output = Vec<ApprovedMemoryHit>;
+    type Output = ApprovedMemoryResult;
 
     fn retrieve(
         &self,
@@ -82,7 +88,12 @@ impl EvidenceProvider<MemoraService> for ApprovedMemoryProvider {
                 strength,
             });
         }
-        Ok(hits)
+        Ok(ApprovedMemoryResult {
+            hits,
+            has_local_candidate: !recall.selected.is_empty()
+                || !recall.over_budget.is_empty()
+                || !recall.withheld.is_empty(),
+        })
     }
 }
 

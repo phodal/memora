@@ -524,17 +524,19 @@ impl MemoraService {
                     Ok((items, Some(head.clone()), 0))
                 })(),
                 EvidenceSource::ApprovedMemory => (|| {
-                    let hits = ApprovedMemoryProvider.retrieve(
-                        self,
-                        ApprovedMemoryQuery {
-                            query: plan.q,
-                            budget_bytes: budget.bytes,
-                            files: &files,
-                            symbols: &symbols,
-                            load_strength: false,
-                        },
-                        now,
-                    )?;
+                    let hits = ApprovedMemoryProvider
+                        .retrieve(
+                            self,
+                            ApprovedMemoryQuery {
+                                query: plan.q,
+                                budget_bytes: budget.bytes,
+                                files: &files,
+                                symbols: &symbols,
+                                load_strength: false,
+                            },
+                            now,
+                        )?
+                        .hits;
                     let mut items = Vec::with_capacity(hits.len());
                     for hit in hits {
                         items.push(Candidate {
