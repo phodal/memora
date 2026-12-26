@@ -803,7 +803,7 @@ impl Studio {
                             this.reload_graph(cx)
                         }))
                 }))
-                .children(g.selected.map(|_| self.layout_buttons(cx))),
+                .children((focus || g.selected.is_some()).then(|| self.layout_buttons(cx))),
         );
         if g.view == View::Impact && d.changes.get().is_none() {
             let body = match &g.impact_error {

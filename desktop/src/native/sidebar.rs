@@ -5,7 +5,7 @@ use gpui_kit::component::{
     Icon,
     menu::{DropdownMenu, PopupMenuItem},
 };
-use pero_chat_ui::{Conversation, assets::UiIcon, stream};
+use pero_chat_ui::{assets::UiIcon, stream};
 
 impl Selection {
     fn label(&self) -> String {
@@ -24,15 +24,13 @@ impl Selection {
     }
 }
 
-fn title(chat: &Conversation) -> String {
-    if chat.messages.is_empty() {
-        let draft = chat.draft.text();
-        if draft.trim().is_empty() {
-            return "新对话".into();
-        }
-        return format!("草稿 · {}", draft.lines().next().unwrap_or_default());
+fn draft_title(text: &str) -> String {
+    let summary = pero_contracts::session_history::prompt_title(text);
+    if summary.is_empty() {
+        "新对话".into()
+    } else {
+        format!("草稿 · {summary}")
     }
-    chat.title.display().to_owned()
 }
 
 impl Dock {
@@ -42,7 +40,18 @@ impl Dock {
         let history = panel
             .chats
             .iter()
-            .map(|chat| (chat.id.clone(), title(chat)))
+            .enumerate()
+            .map(|(i, chat)| {
+                // The active draft lives in the composer until the user switches chats.
+                let title = if !chat.messages.is_empty() {
+                    chat.title.display().to_owned()
+                } else if current == Some(i) {
+                    draft_title(&panel.composer.read(cx).value())
+                } else {
+                    draft_title(chat.draft.text())
+                };
+                (chat.id.clone(), title)
+            })
             .collect::<Vec<_>>();
         let target = self.panel.downgrade();
         let control = |id: &'static str, icon: UiIcon, label: &'static str| {
@@ -602,7 +611,17 @@ impl Render for Dock {
 
 #[cfg(test)]
 mod tests {
-    use super::{Retrieval, Scope, Selection};
+    use super::{Retrieval, Scope, Selection, draft_title};
+
+    #[test]
+    fn history_shows_bounded_single_line_draft_titles() {
+        assert_eq!(draft_title(" \n  "), "新对话");
+        assert_eq!(draft_title("\n  检查   项目  \n第二行"), "草稿 · 检查 项目");
+        assert_eq!(
+            draft_title(&"长".repeat(500)),
+            format!("草稿 · {}", "长".repeat(24))
+        );
+    }
 
     #[test]
     fn attachment_label_follows_the_next_prompt() {

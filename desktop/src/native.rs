@@ -263,6 +263,18 @@ impl Dock {
         event.data = data;
         self.panel.update(cx, |p, cx| {
             p.receive(&event, cx);
+            // We mount Pero's message views directly. Preserve ChatPanel's
+            // link capture so Markdown cannot invoke arbitrary OS URL handlers.
+            if matches!(kind, "user_message" | "session_update")
+                && let Some(message) = p
+                    .chats
+                    .iter()
+                    .find(|chat| chat.id == id)
+                    .and_then(|chat| chat.messages.last())
+                && !message.view.read(cx).capture_links
+            {
+                message.view.update(cx, |view, _| view.capture_links = true);
+            }
             cx.notify();
         });
     }
