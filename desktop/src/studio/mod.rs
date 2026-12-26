@@ -39,7 +39,6 @@ enum Page {
     Library,
     Brief,
     Inbox,
-    Lab,
     Graph,
 }
 
@@ -76,6 +75,7 @@ pub(crate) enum Dialog {
 }
 
 pub struct Studio {
+    pub dock_width: f32,
     host: WorkbenchHandle,
     models: Arc<Mutex<Models>>,
     project: i64,
@@ -134,12 +134,10 @@ pub struct Studio {
     kind_filter: String,
     source_filter: String,
     reading: bool,
-    task_preview: bool,
-    task_sources: Vec<&'static str>,
-    task_intent: &'static str,
+    recall_open: bool,
     trial: Vec<i64>,
     lab: Value,
-    lab_reading: bool,
+    lab_running: bool,
     dialog: Option<Dialog>,
     update_state: Value,
     update_confirm: bool,
@@ -209,7 +207,7 @@ impl Studio {
         let rerank_port = cx.new(|cx| InputState::new(window, cx));
         let laya_port = cx.new(|cx| InputState::new(window, cx));
         let task = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("输入要交给 Agent 的任务或关键词…")
+            TextareaState::new(window, cx).placeholder("输入用于测试召回的任务或关键词…")
         });
         let draft = cx.new(|cx| TextareaState::new(window, cx).placeholder("写一句可复用的经验…"));
         budget_input.update(cx, |state, cx| state.set_value("4096", window, cx));
@@ -265,7 +263,7 @@ impl Studio {
                 this.lab_seq += 1;
                 this.trial.clear();
                 this.lab = Value::Null;
-                this.lab_reading = false;
+                this.lab_running = false;
                 cx.notify();
             }
         })
@@ -276,7 +274,9 @@ impl Studio {
                 if (this.budget_slider.read(cx).value().start() - next).abs() > 0.5 {
                     this.pending_slider = Some(next);
                 }
-                this.queue_lab(false, cx);
+                if this.recall_open && (this.lab_running || !this.lab.is_null()) {
+                    this.queue_lab(cx);
+                }
             }
         })
         .detach();
@@ -293,6 +293,7 @@ impl Studio {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
+            dock_width: 0.,
             host,
             models,
             project: 0,
@@ -351,12 +352,10 @@ impl Studio {
             kind_filter: String::new(),
             source_filter: String::new(),
             reading: false,
-            task_preview: false,
-            task_sources: vec!["code", "approved_memory"],
-            task_intent: "auto",
+            recall_open: false,
             trial: Vec::new(),
             lab: Value::Null,
-            lab_reading: false,
+            lab_running: false,
             dialog: None,
             update_state: Value::Null,
             update_confirm: false,
@@ -414,6 +413,7 @@ impl Studio {
         if self.project == 0 {
             return;
         }
+        self.close_recall(cx);
         self.page = Page::Brief;
         self.emit_page(cx);
         self.check_models(None, cx);
@@ -426,23 +426,11 @@ impl Studio {
         if self.project == 0 {
             return;
         }
+        self.close_recall(cx);
         self.page = Page::Inbox;
         self.reading = false;
         self.emit_page(cx);
         self.load_inbox(self.selected, cx);
-    }
-
-    pub fn show_lab(&mut self, cx: &mut Context<Self>) {
-        if self.project == 0 {
-            return;
-        }
-        self.page = Page::Lab;
-        self.lab_reading = false;
-        self.emit_page(cx);
-        if !self.task.read(cx).value().trim().is_empty() {
-            self.run_lab(false, cx);
-        }
-        cx.notify();
     }
 
     fn reset_project_views(&mut self, cx: &mut Context<Self>) {
@@ -452,7 +440,10 @@ impl Studio {
         self.detail = Value::Null;
         self.reading = false;
         self.items.clear();
-        self.clear_preview(cx);
+        self.multiple = false;
+        self.picked.clear();
+        self.menu = None;
+        self.close_recall(cx);
     }
 
     pub fn go_home(&mut self, cx: &mut Context<Self>) {
@@ -488,6 +479,7 @@ impl Studio {
                         return;
                     }
                 };
+                this.close_recall(cx);
                 this.page = Page::Inbox;
                 this.inbox_state = detail["memory"]["state"]
                     .as_str()
@@ -518,8 +510,7 @@ impl Studio {
         }
         cx.emit(StudioEvent::Page(match self.page {
             Page::Inbox => 1,
-            Page::Lab => 2,
-            Page::Graph => 3,
+            Page::Graph => 2,
             _ => 0,
         }));
     }
@@ -671,6 +662,7 @@ impl Studio {
         self.progress_seq += 1;
         self.progress.clear();
         self.brief = Value::Null;
+        self.events.clear();
         self.last_scan = None;
         self.project = id;
         self.watch_code(true, cx);
@@ -763,6 +755,10 @@ impl Studio {
         self.toast("已复制到剪贴板", cx);
     }
 
+    fn content_width(&self, window: &Window) -> f32 {
+        f32::from(window.viewport_size().width) - self.dock_width
+    }
+
     fn palette(&self) -> Palette {
         Palette { dark: self.dark }
     }
@@ -786,14 +782,13 @@ impl Studio {
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
-        let narrow = f32::from(window.bounds().size.width) < 760.;
+        let narrow = self.content_width(window) < 760.;
         let page = if self.project == 0 {
             self.library(window, cx)
         } else {
             match self.page {
                 Page::Inbox => self.inbox(narrow, window, cx),
                 Page::Graph => self.graph_page(cx),
-                Page::Lab => self.lab(narrow, window, cx),
                 _ => self.memory(narrow, window, cx),
             }
         };
@@ -885,11 +880,14 @@ impl Studio {
             if self.dialog.is_some() {
                 self.dialog = None;
                 self.update_confirm = false;
+            } else if self.recall_open {
+                self.close_recall(cx);
+                self.focus.focus(window, cx);
             } else if self.page == Page::Graph {
                 self.graph_panels.focus = false;
+            } else {
+                self.reading = false;
             }
-            self.reading = false;
-            self.lab_reading = false;
             cx.notify();
             return;
         }
@@ -898,7 +896,9 @@ impl Studio {
         }
         if key == "/" {
             self.focus_find(window, cx);
-        } else if self.page == Page::Inbox && matches!(key, "up" | "down" | "arrowup" | "arrowdown")
+        } else if self.page == Page::Inbox
+            && !self.recall_open
+            && matches!(key, "up" | "down" | "arrowup" | "arrowdown")
         {
             self.move_selection(key == "down" || key == "arrowdown", cx);
         }
@@ -944,7 +944,7 @@ impl Studio {
             cx.notify();
             self.graph_search
                 .update(cx, |state, cx| state.focus(window, cx));
-        } else if self.page == Page::Lab {
+        } else if self.recall_open {
             self.task.update(cx, |state, cx| state.focus(window, cx));
         } else if self.page == Page::Inbox {
             self.search.update(cx, |state, cx| state.focus(window, cx));

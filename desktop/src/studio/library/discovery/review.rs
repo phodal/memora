@@ -1,4 +1,5 @@
 use super::*;
+use crate::studio::StudioEvent;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, AppContext, Div, Entity, Focusable, Role};
 use std::collections::BTreeMap;
@@ -18,22 +19,6 @@ pub(super) struct Review {
     offset: u32,
     more: bool,
     loading: bool,
-}
-
-// The offline index treats unspaced Han text as a phrase. Show the
-// exact example term to the user and run the standard, editable lab query.
-fn preview_term(content: &str) -> String {
-    if let Some(token) = content
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .find(|s| (3..=20).contains(&s.len()) && s.chars().any(|c| c.is_ascii_alphabetic()))
-    {
-        return token.to_owned();
-    }
-    let first = content
-        .split(|c: char| !c.is_alphanumeric())
-        .find(|s| !s.is_empty())
-        .unwrap_or_default();
-    first.chars().take(8).collect()
 }
 
 fn outcome(row: &Value) -> String {
@@ -220,7 +205,7 @@ impl Studio {
                     {
                         draft.accepted = Some((id, content));
                     }
-                    d.note = "已采纳为项目记忆，可以查看依据或试试检索。".into();
+                    d.note = "已采纳为项目记忆。试用时会打开对话，由你决定是否发送。".into();
                     this.load_projects(false, cx);
                 }
                 Err(e) => {
@@ -242,6 +227,7 @@ impl Studio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let narrow = self.content_width(window) < 760.;
         let d = &mut self.discovery;
         let home = d.catalog["home"].as_str().unwrap_or("");
         let display_path = |path: &str| {
@@ -265,7 +251,9 @@ impl Studio {
         } else {
             "从原话提炼项目记忆".into()
         };
-        let mut top = theme::h(10.).child(theme::heading(title, 22., p).flex_1());
+        let mut top = theme::h(10.)
+            .flex_wrap()
+            .child(theme::heading(title, 22., p).flex_1());
         if !d.busy {
             if errors > 0 {
                 top = top.child(
@@ -309,7 +297,12 @@ impl Studio {
             .p(px(20.))
             .gap(px(14.))
             .child(top);
-        let mut body = div().flex().gap(px(16.)).flex_1().min_h(px(0.));
+        let mut body = div()
+            .flex()
+            .when(narrow, |r| r.flex_col())
+            .gap(px(16.))
+            .flex_1()
+            .min_h(px(0.));
         if !manual {
             let mut summary = theme::v(4.);
             let mut rows = d.recent.iter().collect::<Vec<_>>();
@@ -399,7 +392,8 @@ impl Studio {
             }
             body = body.child(
                 theme::v(10.)
-                    .w(px(282.))
+                    .when(!narrow, |r| r.w(px(282.)))
+                    .when(narrow, |r| r.w_full().h(px(198.)))
                     .min_h(px(0.))
                     .flex_shrink_0()
                     .child(theme::heading("所选目录 · 全部用户原话", 15., p))
@@ -438,12 +432,6 @@ impl Studio {
                 ));
             if let Some((id, content)) = &draft.accepted {
                 let project = row["workspace"].as_i64().unwrap();
-                let text = preview_term(content);
-                let action = if text.is_empty() {
-                    "打开检索".to_owned()
-                } else {
-                    format!("检索「{text}」")
-                };
                 let id = *id;
                 editor = editor
                     .child(
@@ -454,17 +442,17 @@ impl Studio {
                     .child(
                         theme::h(8.)
                             .flex_wrap()
-                            .child(theme::button("recall", action, Btn::Primary, p).on_click(
-                                cx.listener(move |this, _, window, cx| {
-                                    this.open_project(project, None, cx);
-                                    this.quote_filter
-                                        .update(cx, |s, cx| s.set_value("", window, cx));
-                                    this.task_preview = false;
-                                    this.task
-                                        .update(cx, |s, cx| s.set_value(text.clone(), window, cx));
-                                    this.show_lab(cx);
-                                }),
-                            ))
+                            .child(
+                                theme::button("try-memory", "在对话中试用", Btn::Primary, p)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_project(project, None, cx);
+                                        this.quote_filter
+                                            .update(cx, |s, cx| s.set_value("", window, cx));
+                                        if this.project == project {
+                                            cx.emit(StudioEvent::Ask(id));
+                                        }
+                                    })),
+                            )
                             .child(
                                 theme::button(
                                     "inspect-memory",
@@ -574,7 +562,7 @@ impl Studio {
                     .child(
                         theme::h(8.)
                             .flex_wrap()
-                            .child(theme::muted("采纳后可在此项目中检索。", p).flex_1())
+                            .child(theme::muted("采纳后可在本项目的对话中试用。", p).flex_1())
                             .child(
                                 theme::button("save-review", "采纳为项目记忆", Btn::Primary, p)
                                     .when(d.busy || review.loading, |b| {
@@ -591,6 +579,7 @@ impl Studio {
             body = body.child(
                 div()
                     .id("review-scroll")
+                    .min_h(px(0.))
                     .flex_1()
                     .min_w(px(0.))
                     .overflow_y_scrollbar()
@@ -623,11 +612,5 @@ mod tests {
             assert!(!outcome(&row).contains("已是最新"), "{key}");
             row[key] = json!(0);
         }
-    }
-    #[test]
-    fn preview_uses_literal_terms() {
-        assert_eq!(preview_term("用 pnpm 安装依赖"), "pnpm");
-        assert_eq!(preview_term("依赖管理，使用中文"), "依赖管理");
-        assert_eq!(preview_term("。"), "");
     }
 }

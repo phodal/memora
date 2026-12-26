@@ -7,6 +7,7 @@ use super::{
     library::Library,
 };
 use anyhow::{Context, Result};
+pub use memora_harness::chat::{Attachment, Retrieval};
 use std::{
     path::Path,
     sync::mpsc,
@@ -19,7 +20,7 @@ pub struct Session {
 }
 pub enum Update {
     Connected(String),
-    Sources(Vec<i64>),
+    Sources(Attachment),
     Delta(String),
 }
 pub enum Request {
@@ -27,6 +28,7 @@ pub enum Request {
         question: String,
         scope: Scope,
         reference: Option<i64>,
+        options: Option<Retrieval>,
     },
     Stop,
 }
@@ -37,6 +39,25 @@ pub fn agents() -> Vec<(String, String)> {
         .map(|p| (p.id, p.name))
         .collect()
 }
+fn load(db: &Path) -> Result<Library> {
+    let read =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    Library::new(read, Default::default(), None)
+}
+
+pub fn preview(
+    db: &Path,
+    project: i64,
+    question: &str,
+    scope: Scope,
+    reference: Option<i64>,
+    options: Option<&Retrieval>,
+) -> Result<Attachment> {
+    let _foreground = super::indexing::foreground();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
+    load(db)?.chat_context(project, scope, question, reference, options, now)
+}
+
 impl Session {
     pub fn open(agent: &str) -> Result<Self> {
         let provider = agents::discover()
@@ -60,29 +81,22 @@ impl Session {
                 question,
                 scope,
                 reference,
+                options,
             } = cmd
             else {
                 continue;
             };
             let result = (|| -> Result<()> {
-                let read = rusqlite::Connection::open_with_flags(
-                    db,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                )?;
-                let library = Library::new(read, Default::default(), None)?;
-                let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
-                let attachment = {
-                    let _foreground = super::indexing::foreground();
-                    library.context(project, scope, &question, reference, now)?
-                };
-                update(Ok(Some(Update::Sources(attachment.ids.clone()))));
+                let attachment =
+                    preview(db, project, &question, scope, reference, options.as_ref())?;
+                let mut receipt = Some(attachment.clone());
                 self.chat.ask(
                     std::env::temp_dir(),
                     question,
                     attachment,
                     self.provider.clone(),
                     crate::local_host::MemoryHost::from_settings(
-                        memora_memory::models::Settings::read(&library.db)?,
+                        memora_memory::models::Settings::read(&load(db)?.db)?,
                     ),
                     Some(Box::new(super::indexing::foreground())),
                 )?;
@@ -98,6 +112,9 @@ impl Session {
                         if let Some(turn) = state.messages.last()
                             && turn.answer.len() > sent
                         {
+                            if let Some(attachment) = receipt.take() {
+                                update(Ok(Some(Update::Sources(attachment))));
+                            }
                             update(Ok(Some(Update::Delta(turn.answer[sent..].to_string()))));
                             sent = turn.answer.len();
                         }

@@ -54,7 +54,7 @@ function startProject(current) {
 }
 
 async function showBrief() {
-  for (const tab of ['review', 'lab', 'brief'])
+  for (const tab of ['review', 'brief'])
     $(tab + 'Tab').setAttribute('aria-pressed', tab === 'brief');
   $('brief').hidden = false;
   $('inbox').hidden = $('lab').hidden = true;
@@ -136,7 +136,7 @@ function noteRow(n, pair = false) {
  <div class="writing">
  <label ${check ? `for="pick${m.id}"` : ''}><strong>${esc(title || (sources.length ? "手动提炼" : kinds[m.kind]))}</strong><span>${esc(m.content)}</span></label>
  <div class="noteTools">${sources.length ? `<button data-cite="${m.id}" aria-expanded="false">${icon('right')}${sources.length} 条出处</button>` : `<button data-jump="${m.id}">查看来源</button>`}
- <button class="askNote" data-ask="${m.id}">${icon('star')}追问</button> ${action}</div>
+ ${m.state === 'active' ? tryButton(m.id) : ''} ${action}</div>
  <div class="quotes" hidden></div>
  </div></div></article>`;
 }
@@ -157,7 +157,7 @@ function paintBook() {
   const caption = {
     pending: '手动提炼的摘要可逐条审核，模型建议可勾选后批量采纳。',
     conflict: '同一件事出现了不同做法。采纳一条会归档另一条，也可以暂时保留分歧。',
-    active: '这些记忆已可用于当前项目。可以在上下文中预览检索结果。',
+    active: '在本机对话中试用一条记忆，或在资料库详情中测试召回。',
     archive: '已忽略、已撤回或来源失效的摘要不会进入上下文。',
   };
   $('bookHeading').innerHTML =
@@ -238,9 +238,9 @@ function editNote(id) {
     }
     $('saveRevision').disabled = true;
     try {
-      await api('revise', { id, content });
+      const revised = await api('revise', { id, content });
       dialog.close();
-      toast('已采纳修改，原始出处已保留');
+      toast('已采纳修改，原始出处已保留', revised.id);
       await readBrief();
     } catch (err) {
       dialog.querySelector('.error').textContent = err.message;
@@ -298,7 +298,7 @@ $('brief').onclick = async (e) => {
     }
     if (b.dataset.approve) {
       await api('adopt', { ids: [+b.dataset.approve] });
-      toast('已采纳，可在上下文中模拟召回');
+      toast('已采纳', +b.dataset.approve);
       return await readBrief();
     }
     if (b.id === 'adopt') await api('adopt', { ids: [...marked] });
@@ -316,6 +316,7 @@ $('brief').onclick = async (e) => {
           : choose
             ? '已采纳，另一条已归档'
             : `已采纳 ${marked.size} 条项目记忆`,
+      choose ? +choose : b.id === 'adopt' && marked.size === 1 ? [...marked][0] : null,
     );
     await readBrief();
   } catch (e) {

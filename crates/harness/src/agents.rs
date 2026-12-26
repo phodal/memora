@@ -133,6 +133,7 @@ impl Provider {
                 let config = json!({
                     "model":format!("local/{model}"),"small_model":format!("local/{model}"),
                     "enabled_providers":["local"],"permission":"deny",
+                    "agent":{"build":{"prompt":"你是 Memora 本机问答助手。只根据对话和本轮提供的项目资料简洁回答，注明记忆编号或代码路径。没有工具和工作区访问权限，不尝试执行操作。","tools":{"*":false}}},
                     "provider":{"local":{"npm":"@ai-sdk/openai-compatible","name":"Local",
                         "options":{"baseURL":format!("http://127.0.0.1:{chat}/v1"),"apiKey":"local"},
                         "models":{(model.clone()):{"name":model,"limit":{"context":24576,"output":2048}}}}}

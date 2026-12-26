@@ -154,11 +154,12 @@ async function api(op, data = {}, scope = projectId) {
   }
 }
 let toastTimer;
-function toast(text) {
+function toast(text, adoptedId) {
   clearTimeout(toastTimer);
   $('toast').textContent = text;
+  if (adoptedId) $('toast').insertAdjacentHTML('beforeend', tryButton(adoptedId));
   $('toast').hidden = false;
-  toastTimer = setTimeout(() => ($('toast').hidden = true), 3500);
+  toastTimer = setTimeout(() => ($('toast').hidden = true), adoptedId ? 8000 : 3500);
 }
 function showError(e) {
   toast(e.message || '无法读取本地数据');
@@ -397,7 +398,7 @@ async function openDetail(id, focus, turn) {
    <div class="meta">${agentIcon(names[0])}${actor(names[0])}${names.length > 1 ? ` 等 ${names.length} 个来源` : ''} · ${time(m.observed_at)} 收录</div>
  </div>
  <section class="articleBody scroll">
-  <div class="line"><h3>${summary ? '提炼摘要' : m.state === 'source' ? '资料原文' : '记忆内容'}</h3><button class="askNote" data-ask="${m.id}">${icon('star')}追问</button><button class="iconBtn" id="copyBody" aria-label="复制记忆" title="复制记忆">${icon('copy')}</button></div>
+  <div class="line"><h3>${summary ? '提炼摘要' : m.state === 'source' ? '资料原文' : '记忆内容'}</h3>${active ? tryButton(m.id) : ''}<button class="iconBtn" id="copyBody" aria-label="复制记忆" title="复制记忆">${icon('copy')}</button></div>
   ${d.session ? sessionView(d.session) : `<div class="bodyText">${esc(m.content).replace(/\x60([^\x60\n]+)\x60/g, '<code>$1</code>')}</div>`}
   ${m.topic ? `<p>主题 · ${esc(m.topic)}</p>` : ''}
   ${m.valid_until ? `<p>有效期至 ${time(m.valid_until)}</p>` : ''}
@@ -415,8 +416,9 @@ async function openDetail(id, focus, turn) {
      m.state === 'source' ? `<button class="primary" id="proposeSource">提议为记忆</button>` :
      pending
        ? `<button class="primary" id="approve" ${conflict ? 'disabled' : ''}>${icon('check')}采纳记忆</button>`
-       : `<button class="secondary" id="toLab">${icon('flask')}记忆召回预览</button>`
+       : ''
    }
+   ${m.state !== 'source' ? `<button class="secondary" id="toLab">${icon('flask')}测试召回</button>` : ''}
  </div>`;
   if (d.session) {
     const body = detail.querySelector('.articleBody');
@@ -439,7 +441,13 @@ async function openDetail(id, focus, turn) {
   detail.querySelectorAll('[data-turn]').forEach(b => {
     b.onclick = () => openDetail(+b.dataset.memory, true, +b.dataset.turn).catch(showError);
   });
-  if ($('toLab')) $('toLab').onclick = () => switchPage(true);
+  if ($('toLab')) $('toLab').onclick = () => {
+    $('task').value = '';
+    trial.clear();
+    labStart();
+    switchPage(true);
+    $('task').focus();
+  };
   detail
     .querySelectorAll('[data-related]')
     .forEach((b) => (b.onclick = () => openDetail(+b.dataset.related, true).catch(showError)));
@@ -494,7 +502,7 @@ function confirmAction(action, m, inputs = [m]) {
       selection();
       if (action === 'approve') {
         await inspectMemory(m.id);
-        toast(`#${m.id} · 已采纳，可在上下文中模拟召回`);
+        toast(`#${m.id} · 已采纳`);
         return;
       }
       await load(writing ? r.id : next, !writing);
@@ -517,18 +525,21 @@ function switchPage(lab) {
   $('briefTab').setAttribute('aria-pressed', false);
   if (window.memoraDesktop) window.ipc.postMessage(lab ? 'lab' : 'inbox');
   if (lab) $('lab').classList.remove('reading');
-  $('reviewTab').setAttribute('aria-pressed', !lab);
-  $('labTab').setAttribute('aria-pressed', lab);
+  clearTimeout(labTimer);
+  ++labSeq;
+  $('reviewTab').setAttribute('aria-pressed', true);
   $('inbox').hidden = lab;
   $('lab').hidden = !lab;
-  document.title = 'Memora · ' + (lab ? '上下文' : '资料库');
-  if (lab && $('task').value.trim()) runLab().catch(showError);
+  document.title = 'Memora · ' + (lab ? '测试召回' : '资料库');
 }
 $('reviewTab').onclick = () => {
   switchPage(false);
   load(selected, true).catch(showError);
 };
-$('labTab').onclick = () => switchPage(true);
+$('backToMemory').onclick = () => {
+  switchPage(false);
+  $('toLab')?.focus();
+};
 $('sync').onclick = () => {
   if (!$('library').hidden) return refreshLibrary().catch(showError);
   if (!$('brief').hidden) showBrief();
@@ -536,45 +547,9 @@ $('sync').onclick = () => {
   else if ($('task').value.trim()) runLab().catch(showError);
   else $('task').focus();
 };
-const sourceNames = { code: '代码', history: '提交', knowledge: '知识', approved_memory: '已采纳记忆' };
-const coverageNames = { available: '已选入', no_match: '无匹配', unavailable: '不可用', unverifiable: '无法核验', budget_limited: '预算不足' };
-function showTaskPreview(data) {
-  $('matchesHeading').innerHTML = '<h3>来源覆盖</h3>';
-  $('matches').innerHTML = data.providers.map(p =>
-    `<div class="match"><strong>${sourceNames[p.source]}</strong> · ${coverageNames[p.state] || esc(p.state)}
-    <div class="meta">入选 ${p.selected} / ${p.candidates} · 预算省略 ${p.budget_omitted}</div></div>`).join('');
-  $('result').innerHTML = `<div class="hero"><button class="mobile" id="taskBack">返回</button>
-    <h2>任务上下文</h2><div class="meta">${esc(data.intent)} · ${data.used_bytes} / ${data.limit_bytes} B · 词项检索</div></div>
-    <section class="articleBody scroll">${data.evidence.map(item => {
-      const file = data.code_sources[item.file];
-      const title = file ? file.path + ':' + item.lines.join('–') : (sourceNames[item.ref.provider] || item.kind) + ' · ' + item.ref.record;
-      const body = typeof item.excerpt === 'string' ? item.excerpt : item.excerpt.content || JSON.stringify(item.excerpt, null, 2);
-      return `<details open><summary>${esc(title)}</summary><pre class="preview">${esc(body)}</pre>
-        ${item.kind === 'approved_memory' ? `<button data-memory="${Number(item.ref.record)}">查看记忆</button>` : ''}</details>`;
-    }).join('') || '<p>没有可交付的片段。请检查来源和预算。</p>'}</section>`;
-  $('taskBack').onclick = () => $('lab').classList.remove('reading');
-  $('result').querySelectorAll('[data-memory]').forEach(b => b.onclick = () => inspectMemory(+b.dataset.memory).catch(showError));
-}
-$('labMode').onchange = () => {
-  const taskMode = $('labMode').value === 'task';
-  ++labSeq;
-  trial.clear();
-  clearTimeout(labTimer);
-  $('taskInputs').hidden = !taskMode;
-  $('experiment').querySelector('button').textContent = taskMode ? '预览任务上下文' : '模拟召回';
-  $('budget').min = $('slider').min = taskMode ? 1024 : 1;
-  if (taskMode && +$('budget').value < 1024) $('budget').value = $('slider').value = 1024;
-  labStart();
-};
-$('taskInputs').onchange = () => { ++labSeq; labStart(); };
 function labStart() {
-  if ($('labMode').value === 'task') {
-    $('matches').innerHTML = $('matchesHeading').innerHTML = '';
-    $('result').innerHTML = empty('flask', '任务上下文', '选择输入和预算，查看实际选入的片段。非 Git 项目可单选记忆。预览不会记录送达。');
-    return;
-  }
   $('result').innerHTML =
-    `<div class="hero">${orbit(3)}<span class="badge">${icon('flask')} 记忆召回预览</span><h2>上下文预览</h2><div class="meta">与 MCP 共用召回规则</div></div>` +
+    `<div class="hero">${orbit(3)}<span class="badge">${icon('flask')} 记忆召回预览</span><h2>上下文预览</h2><div class="meta">本地测试，不会发送给 Agent</div></div>` +
     empty(
       'flask',
       '哪些记忆会被带入任务？',
@@ -596,14 +571,6 @@ async function runLab() {
   if (task !== lastTask) {
     trial.clear();
     lastTask = task;
-  }
-  if ($('labMode').value === 'task') {
-    const sources = [...$('taskInputs').querySelectorAll('input:checked')].map(el => el.value);
-    if (!sources.length) throw Error('请至少选择一种输入');
-    labStart();
-    const result = await api('task_preview', { task, budget, sources, intent: $('taskIntent').value });
-    if (seq === labSeq) showTaskPreview(result);
-    return;
   }
   const r = await api('lab', { task, budget, trial: [...trial] });
   if (seq !== labSeq) return;
@@ -643,15 +610,15 @@ async function runLab() {
   $('matches').scrollTop = pos;
   const meterCount = Math.ceil((output.bytes / budget) * 48);
   $('result').innerHTML = `<div class="hero">${orbit(10)}
-   <div class="meta"><button class="mobile iconBtn" id="returnMatches" aria-label="返回匹配列表">${icon('left')}</button><span class="badge ${preview ? 'pending' : 'active'}">${preview ? '假设采纳 · 仅本次预览' : '当前 MCP 结果'}</span></div>
+   <div class="meta"><button class="mobile iconBtn" id="returnMatches" aria-label="返回匹配列表">${icon('left')}</button><span class="badge ${preview ? 'pending' : 'active'}">${preview ? '假设采纳 · 仅本次预览' : '已采纳 · 本地测试'}</span></div>
    <h2>上下文预览</h2>
    <div class="meta">选入 ${output.selected.length} 条 · 超出预算 ${output.over_budget.length} 条</div></div>
    <section class="articleBody scroll">
    <div class="line"><h3>预算使用</h3><span class="id">${fmt(output.bytes)} / ${fmt(budget)} B</span></div>
    <div class="meter" aria-hidden="true">${Array.from({ length: 48 }, (_, i) => `<span class="${i < meterCount ? 'used' : ''}"></span>`).join('')}</div>
-   <div class="line"><h3>${preview ? '模拟注入文本' : '实际注入文本'}</h3><button class="iconBtn" id="copyResult" aria-label="复制注入文本" ${output.text ? '' : 'disabled'}>${icon('copy')}</button></div>
-   ${output.text ? `<pre class="preview">${esc(output.text)}</pre>` : empty('inbox', '本次没有可注入的记忆', output.over_budget.length ? '请增加预算，系统只会选入完整条目。' : '仅当前有效的已采纳内容会进入 MCP。可在匹配列表勾选待审条目进行试算。')}
-   ${preview ? `<details class="sourceBlock"><summary>当前实际结果 · ${r.actual.bytes} B ${icon('right')}</summary><pre class="preview">${esc(r.actual.text) || '空'}</pre></details>` : ''}
+   <div class="line"><h3>${preview ? '试算内容' : '召回内容'}</h3><button class="iconBtn" id="copyResult" aria-label="复制召回内容" ${output.text ? '' : 'disabled'}>${icon('copy')}</button></div>
+   ${output.text ? `<pre class="preview">${esc(output.text)}</pre>` : empty('inbox', '本次没有匹配的记忆', output.over_budget.length ? '请增加预算，系统只会选入完整条目。' : '仅当前有效的已采纳内容会进入 MCP。可在匹配列表勾选待审条目进行试算。')}
+   ${preview ? `<details class="sourceBlock"><summary>当前召回结果 · ${r.actual.bytes} B ${icon('right')}</summary><pre class="preview">${esc(r.actual.text) || '空'}</pre></details>` : ''}
    </section>
    <div class="actions"><span class="push">按相关性选入 · 字节预算 · 每组最多 100 条</span><button class="secondary mobile" id="seeMatches">查看匹配</button></div>`;
   $('copyResult').onclick = () => copy(output.text);
@@ -692,7 +659,6 @@ for (const id of ['slider', 'budget'])
   $(id).oninput = () => {
     $(id === 'budget' ? 'slider' : 'budget').value = $(id).value;
     clearTimeout(labTimer);
-    if ($('labMode').value === 'task') { ++labSeq; labStart(); return; }
     labTimer = setTimeout(() => runLab().catch(showError), 135);
   };
 document.addEventListener('keydown', (e) => {

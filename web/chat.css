@@ -145,9 +145,64 @@ body:not([data-dock]) #shell {
   color: var(--strong);
   background: var(--wash);
   font-size: 12px;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.externalAgent .askNote {
-  display: none;
+#toast .askNote {
+  display: inline-flex;
+  pointer-events: auto;
+  margin-left: 8px;
+  text-decoration: underline;
+}
+#detail .askNote,
+.noteTools .askNote,
+#dock #previewChat {
+  color: var(--strong);
+  background: var(--wash);
+}
+#chatContext {
+  grid-column: 1/-1;
+  font-size: 12px;
+  color: var(--strong);
+  max-height: min(30vh, 175px);
+  overflow: auto;
+}
+#contextLabel {
+  cursor: pointer;
+  padding: 4px 2px;
+}
+#taskInputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  margin: 4px 0;
+  border: 0;
+  min-width: 0;
+  padding: 0;
+}
+#taskInputs legend {
+  color: var(--muted);
+}
+#taskInputs label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#taskInputs :is(input[type=number], select) {
+  padding: 4px;
+  border-radius: 6px;
+  background: var(--sheet);
+}
+#chatBudget {
+  width: 76px;
+}
+#dialog .preview {
+  max-height: 48vh;
+  overflow: auto;
 }
 .externalAgent #agentName {
   color: var(--warn);
