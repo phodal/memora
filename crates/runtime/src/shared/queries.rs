@@ -180,6 +180,66 @@ fn clauses(mut s: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+// An explicit change of subject moves the scope of both literal and
+// semantic lookup. Only discard a declarative lead-in. Keep requests
+// for both actions, quoted material and ambiguous continuations intact.
+pub(super) fn requested(task: &str) -> &str {
+    if task.len() > 512 || task.contains(['「', '」', '“', '”', '"', '`', '（', '(']) {
+        return task;
+    }
+    let q = question(task);
+    let Some((lead, tail)) = q.split_once(['，', '。', ',', '.']) else {
+        return task;
+    };
+    let tail = tail.trim();
+    if lead.is_empty()
+        || lead.contains(['?', '？', ';', '；', '\n'])
+        || !tail.ends_with(['?', '？'])
+        || tail.matches(['?', '？']).count() != 1
+    {
+        return task;
+    }
+    if script(lead) == Script::Han {
+        let parallel = asks_separately(q);
+        // A leading purpose is background only when the remaining
+        // question names multiple actions of its own.
+        if lead.starts_with("为了") && parallel && clauses(tail).nth(1).is_some() {
+            return tail;
+        }
+        if !parallel
+            && super::actions::completed(lead)
+            && (tail.starts_with("另一个")
+                || tail.starts_with("另一项")
+                || tail.contains("只问")
+                || tail.contains("只想问"))
+        {
+            return tail;
+        }
+    } else if super::english::past_action(lead)
+        && tail.to_ascii_lowercase().starts_with("separately, ")
+    {
+        return tail;
+    }
+    task
+}
+
+pub(super) fn explicit_pair(task: &str) -> bool {
+    let mut parts = clauses(task).map(str::trim).filter(|s| !s.is_empty());
+    let (Some(first), Some(second), Some(ask), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    script(first) == Script::Han
+        && script(second) == Script::Han
+        && !first.contains(['?', '？', '。', '；', ';', '\n'])
+        && !second.contains(['?', '？', '。', '；', ';', '\n'])
+        && (ask.starts_with("分别") || ask.starts_with("各有"))
+        && ask.ends_with('？')
+        && ask.matches(['?', '？']).count() == 1
+        && !ask.contains(['。', '；', ';', '\n'])
+}
+
 // A single result may cover several requests. Use this only as a
 // follow-up hint for explicitly parallel questions, never as a match.
 pub(crate) fn asks_separately(task: &str) -> bool {
@@ -487,5 +547,28 @@ mod tests {
         ] {
             assert_eq!(clauses(text).count(), 1, "{text}");
         }
+    }
+
+    #[test]
+    fn scope_follows_an_explicit_switch_but_keeps_joint_requests() {
+        assert_eq!(
+            requested("刚处理完一次迁移，另一个应用有什么要求？"),
+            "另一个应用有什么要求？"
+        );
+        assert_eq!(
+            requested("We updated the server. Separately, what about the client?"),
+            "Separately, what about the client?"
+        );
+        for text in [
+            "刚处理完一次迁移，另一个应用也要改，各有什么要求？",
+            "刚处理完一次迁移，还要做什么？",
+            "刚处理完“迁移”，另一个应用有什么要求？",
+        ] {
+            assert_eq!(requested(text), text);
+        }
+        assert!(explicit_pair("升级系统，整理文档，分别有什么要求？"));
+        assert!(!explicit_pair(
+            "升级系统，整理文档，重启服务，分别有什么要求？"
+        ));
     }
 }

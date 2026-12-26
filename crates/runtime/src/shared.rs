@@ -170,6 +170,7 @@ pub(crate) struct Selection {
     channel: Channel,
     candidates: Vec<Rule>,
     pub chosen: Vec<Rule>,
+    checked_pair: bool,
 }
 
 impl MemoraService {
@@ -196,10 +197,15 @@ impl MemoraService {
         let Ok(candidates) = eligible(self.connection(), self.project(), channel, now) else {
             return (None, false);
         };
-        let (chosen, complete) = matching::choose(self, channel, &candidates, task, semantic);
+        let matching::Matches {
+            chosen,
+            complete,
+            checked_pair,
+        } = matching::choose(self, channel, &candidates, task, semantic);
         let plan = (!chosen.is_empty()).then_some(Selection {
             channel,
             candidates,
+            checked_pair,
             chosen,
         });
         (plan, complete)
@@ -214,17 +220,29 @@ impl MemoraService {
         surface: &str,
         now: i64,
     ) -> bool {
+        self.confirm_delivery(plan, ids, surface, now).is_some()
+    }
+
+    // None means delivery was cancelled. Some(true) also certifies that
+    // a split miss can be reported without suppressing an independent lookup.
+    pub(crate) fn confirm_delivery(
+        &self,
+        plan: &Selection,
+        ids: &[String],
+        surface: &str,
+        now: i64,
+    ) -> Option<bool> {
         if ids.is_empty() {
-            return false;
+            return None;
         }
-        let attempt = || -> Result<bool> {
+        let attempt = || -> Result<Option<bool>> {
             let tx = rusqlite::Transaction::new_unchecked(
                 self.connection(),
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             let now = now.max(memora_storage::unix_now());
             if eligible(&tx, self.project(), plan.channel, now)? != plan.candidates {
-                return Ok(false);
+                return Ok(None);
             }
             let mut count = 0;
             for rule in &plan.chosen {
@@ -237,12 +255,38 @@ impl MemoraService {
                 }
             }
             if count != ids.len() {
-                return Ok(false);
+                return Ok(None);
             }
+            let checked = matches!(plan.channel, Channel::Hook)
+                && plan.checked_pair
+                && ids.len() == plan.chosen.len()
+                && self.can_reuse_split(plan, now).unwrap_or(false);
             tx.commit()?;
-            Ok(true)
+            Ok(Some(checked))
         };
-        attempt().unwrap_or(false)
+        attempt().ok().flatten()
+    }
+
+    // This runs in the receipt transaction. Compare policies inside SQLite:
+    // no MCP-only text, references or counts are returned to the hook.
+    fn can_reuse_split(&self, plan: &Selection, now: i64) -> Result<bool> {
+        if self.has_other_recall_sources(now)? {
+            return Ok(false);
+        }
+        const NO_EXTRA_GRANTS: &str = "SELECT (SELECT count(*) FROM shared_grant WHERE target=?1 AND channel='hook' AND revoked IS NULL)=?2
+            AND NOT EXISTS (
+              SELECT g.review,g.member,g.trigger_text,g.summary,p.semantic,p.topic
+                FROM shared_grant g LEFT JOIN shared_policy p ON p.grant_id=g.id
+                WHERE g.target=?1 AND g.channel='mcp' AND g.revoked IS NULL
+              EXCEPT
+              SELECT g.review,g.member,g.trigger_text,g.summary,p.semantic,p.topic
+                FROM shared_grant g LEFT JOIN shared_policy p ON p.grant_id=g.id
+                WHERE g.target=?1 AND g.channel='hook' AND g.revoked IS NULL)";
+        Ok(self.connection().query_row(
+            NO_EXTRA_GRANTS,
+            params![self.project(), i64::try_from(plan.candidates.len())?],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn recall_for(

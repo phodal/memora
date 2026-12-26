@@ -141,9 +141,14 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
             completion = list(csv.DictReader(rows, delimiter="\t"))
         changes_by_query = {
             (c["group"], c["query"]): c["after"] for c in completion
-            if version == "candidate" and (c["suite"] in ("delta", "actions")
+            if version in ("completion", "candidate") and (c["suite"] in ("delta", "actions")
                                            or (not rerank_port and c["suite"] == "embedding"))
         }
+        with (ROOT / "eval/memory-recall/scope.tsv").open(encoding="utf-8") as rows:
+            scope = list(csv.DictReader(rows, delimiter="\t"))
+        scope_changes = {(c["group"], c["query"]): c["after"] for c in scope
+                         if version == "candidate" and c["suite"] == "delta"}
+        scope_hits = {"new": [], "holdout": []}
         completion_hits = {"new": [], "scope": []}
         action_hits = []
         probes = []
@@ -154,6 +159,7 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
         pending = []
 
         def record_case(case, recorded, hits):
+            recorded = scope_changes.get((case["group"], case["query"]), recorded)
             hit = recalled(case["query"])
             assert hit == recorded, (case["query"], recorded, hit)
             hits.append(hit == case["expected"])
@@ -294,25 +300,33 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
                             if case["group"] != labels or case["suite"] not in ("old", "new"):
                                 continue
                             recorded = case["before" if agent_baseline else "after"]
-                            if version in ("actions", "candidate"):
+                            if version in ("actions", "completion", "candidate"):
                                 recorded = action_changes.get((labels, case["query"]), recorded)
                             record_case(case, recorded, follow_up_hits)
-                    if rerank_port and version in ("coverage", "actions", "candidate"):
+                    if rerank_port and version in ("coverage", "actions", "completion", "candidate"):
                         for case in actions:
                             if case["group"] != labels or case["suite"] == "follow-up":
                                 continue
                             prior = case["before" if version == "coverage" else "after"]
                             recorded = changes_by_query.get((labels, case["query"]), prior)
                             record_case(case, recorded, probes if case["suite"] == "probe" else action_hits)
-                    if rerank_port and version in ("actions", "candidate"):
+                    if rerank_port and version in ("actions", "completion", "candidate"):
                         for case in completion:
                             if case["group"] == labels and case["suite"] in completion_hits:
                                 recorded = case["before" if version == "actions" else "after"]
                                 record_case(case, recorded, completion_hits[case["suite"]])
+                    if rerank_port and version in ("completion", "candidate"):
+                        for case in scope:
+                            if case["group"] == labels and case["suite"] in scope_hits:
+                                recorded = case["before" if version == "completion" else "after"]
+                                record_case(case, recorded, scope_hits[case["suite"]])
                     if prompt_hook:
                         compare_hook(labels)
                     revoke_all()
                     assert cache_size() == 0
+                for name, hits in scope_hits.items():
+                    if hits:
+                        print(f"scope {name} exact={sum(hits)}/{len(hits)}")
                 for name, hits in completion_hits.items():
                     if hits:
                         print(f"completion {name} exact={sum(hits)}/{len(hits)}")
@@ -356,6 +370,7 @@ if __name__ == "__main__":
     parser.add_argument("--rerank-port", type=int, help="Optional loopback bge-reranker-v2-m3 server")
     parser.add_argument("--repeat", action="store_true", help="Check identical MCP retries and report timings")
     comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--completion-baseline", type=Path, help="Also replay the completion build (#272)")
     comparison.add_argument("--actions-baseline", type=Path, help="Also replay the recurring event build (#271)")
     comparison.add_argument("--coverage-baseline", type=Path, help="Also replay the clause coverage build (#270)")
     comparison.add_argument("--agent-baseline", type=Path, help="Also replay the prompt-time recall build (#267)")
@@ -365,7 +380,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.prompt_hook and not args.embedding_port:
         parser.error("--prompt-hook requires --embedding-port")
-    if (args.baseline_binary or args.agent_baseline or args.coverage_baseline or args.actions_baseline or args.suffixes) and not args.rerank_port:
+    if (args.baseline_binary or args.agent_baseline or args.coverage_baseline or args.actions_baseline
+            or args.completion_baseline or args.suffixes) and not args.rerank_port:
         parser.error("baseline comparisons and --suffixes require --rerank-port")
     if args.repeat and not args.embedding_port:
         parser.error("--repeat requires --embedding-port")
@@ -379,6 +395,7 @@ if __name__ == "__main__":
                                 (args.agent_baseline, "agent"),
                                 (args.coverage_baseline, "coverage"),
                                 (args.actions_baseline, "actions"),
+                                (args.completion_baseline, "completion"),
                                 (args.binary, "candidate")):
             if binary is None:
                 continue

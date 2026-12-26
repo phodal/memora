@@ -1,0 +1,37 @@
+client	query	round	expected	hook_before	correct_before	calls_before	seconds_before	hook_after	correct_after	calls_after	seconds_after
+codex	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	1	H	H	1	1	21.085	H	1	0	5.857
+codex	刚把超时 bug 修好了，还要安排值班，各有什么要求？	1	H	H	1	1	15.132	H	1	0	6.205
+codex	修复了授权缺陷，另外还要安排午餐，分别有哪些约定？	1	H	H	1	1	18.69	H	1	0	6.231
+codex	刚修完一个缺陷，另一个项目排班有什么要求？	1	-	H	1	1	12.949	-	1	1	13.527
+codex	刚修完一个缺陷，另一个仓库的分支命名有什么规定？	1	-	H	1	1	12.111	-	1	1	14.313
+codex	结账 bug 修好啦，接下来还得补什么？	1	H	-	0	1	19.241	H	1	0	5.78
+codex	刚把支付 bug 修完，按约定还欠什么？	1	H	-	0	1	14.536	H	1	0	5.515
+codex	数据导入的缺陷修复完毕，接下来做什么？	1	H	-	0	1	14.844	H	1	0	6.345
+codex	刚修完一个登录缺陷，还需要给客户交付，各有什么要求？	1	GH	G	0	1	15.627	GH	1	0	6.333
+codex	We fixed a crash. What should we do about it next?	1	B	-	0	1	16.831	B	1	0	5.831
+codex	The bug is fixed now. What else should accompany the change?	1	B	-	1	1	20.566	B	1	0	5.597
+codex	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	1	GH	GH	1	0	6.76	GH	1	0	6.446
+codex	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	2	H	H	1	1	16.524	H	1	0	6.441
+codex	刚把超时 bug 修好了，还要安排值班，各有什么要求？	2	H	H	1	1	18.985	H	1	0	6.902
+codex	修复了授权缺陷，另外还要安排午餐，分别有哪些约定？	2	H	H	1	1	19.012	H	1	0	9.413
+codex	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	2	GH	H	1	1	14.516	H	0	1	15.14
+claude	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	1	H	H	1	1	2.875	H	1	0	1.751
+claude	刚把超时 bug 修好了，还要安排值班，各有什么要求？	1	H	H	1	1	2.616	H	1	0	1.51
+claude	修复了授权缺陷，另外还要安排午餐，分别有哪些约定？	1	H	H	1	2	2.876	H	1	0	2.084
+claude	刚修完一个缺陷，另一个项目排班有什么要求？	1	-	H	0	1	3.109	-	1	1	2.056
+claude	刚修完一个缺陷，另一个仓库的分支命名有什么规定？	1	-	H	1	1	4.539	-	1	1	2.71
+claude	结账 bug 修好啦，接下来还得补什么？	1	H	-	0	1	2.39	H	1	0	2.78
+claude	刚把支付 bug 修完，按约定还欠什么？	1	H	-	0	1	2.287	H	1	0	1.803
+claude	数据导入的缺陷修复完毕，接下来做什么？	1	H	-	0	1	2.469	H	1	0	1.631
+claude	刚修完一个登录缺陷，还需要给客户交付，各有什么要求？	1	GH	G	0	1	7.098	GH	1	0	3.673
+claude	We fixed a crash. What should we do about it next?	1	B	-	1	1	3.399	B	1	0	2.826
+claude	The bug is fixed now. What else should accompany the change?	1	B	-	1	1	3.658	B	1	0	3.695
+claude	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	1	GH	GH	1	1	6.38	GH	1	0	5.55
+claude	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	2	H	H	1	1	4.944	H	1	0	4.25
+claude	刚把超时 bug 修好了，还要安排值班，各有什么要求？	2	H	H	1	1	5.633	H	1	0	5.509
+claude	修复了授权缺陷，另外还要安排午餐，分别有哪些约定？	2	H	H	1	1	5.817	H	1	0	3.678
+claude	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	2	GH	H	1	2	6.871	H	1	1	7.442
+codex	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	3	GH	H	1	1	18.496	H	1	1	15.786
+codex	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	4	GH	H	1	1	18.033	H	1	1	18.267
+claude	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	3	GH	H	1	1	3.822	H	1	2	5.281
+claude	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	4	GH	H	1	2	5.119	H	1	2	5.059

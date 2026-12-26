@@ -14,6 +14,7 @@ struct Entry {
     key: blake3::Hash,
     created: Instant,
     scores: Vec<f32>,
+    checked_pair: bool,
 }
 
 #[derive(Default)]
@@ -50,7 +51,7 @@ pub(super) fn key(
 }
 
 impl ScoreCache {
-    pub(super) fn get(&self, key: blake3::Hash) -> Option<Vec<f32>> {
+    pub(super) fn get(&self, key: blake3::Hash) -> Option<(Vec<f32>, bool)> {
         let mut entries = self.0.borrow_mut();
         while entries.front().is_some_and(|e| e.created.elapsed() >= TTL) {
             entries.pop_front();
@@ -58,10 +59,10 @@ impl ScoreCache {
         entries
             .iter()
             .find(|e| e.key == key)
-            .map(|e| e.scores.clone())
+            .map(|e| (e.scores.clone(), e.checked_pair))
     }
 
-    pub(super) fn insert(&self, key: blake3::Hash, scores: &[f32]) {
+    pub(super) fn insert(&self, key: blake3::Hash, scores: &[f32], checked_pair: bool) {
         let mut entries = self.0.borrow_mut();
         if entries.len() == CAPACITY {
             entries.pop_front();
@@ -70,6 +71,7 @@ impl ScoreCache {
             key,
             created: Instant::now(),
             scores: scores.to_vec(),
+            checked_pair,
         });
     }
 }
@@ -83,16 +85,16 @@ mod tests {
     fn scores_are_bounded_and_hits_do_not_renew_the_deadline() {
         let cache = ScoreCache::default();
         let first = blake3::hash(&[0]);
-        cache.insert(first, &[0.]);
-        assert_eq!(cache.get(first), Some(vec![0.]));
+        cache.insert(first, &[0.], true);
+        assert_eq!(cache.get(first), Some((vec![0.], true)));
         cache.0.borrow_mut()[0].created -= TTL;
         assert!(cache.get(first).is_none());
         for i in 0..=CAPACITY {
-            cache.insert(blake3::hash(&[i as u8]), &[0.8]);
+            cache.insert(blake3::hash(&[i as u8]), &[0.8], false);
         }
         assert_eq!(cache.0.borrow().len(), CAPACITY);
         assert!(cache.get(first).is_none());
-        assert_eq!(cache.get(blake3::hash(&[1])), Some(vec![0.8]));
+        assert_eq!(cache.get(blake3::hash(&[1])), Some((vec![0.8], false)));
     }
 
     #[test]
