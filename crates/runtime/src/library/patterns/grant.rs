@@ -44,13 +44,18 @@ pub(super) fn list(db: &Connection, items: &[Pattern]) -> Result<Vec<Value>> {
             r["topic"].as_str().unwrap_or_default().to_lowercase(),
         )
     };
-    for r in &rows {
+    let suspended = |r: &Value| {
+        items
+            .iter()
+            .any(|i| r["key"] == i.key && i.state == "suspended")
+    };
+    for r in rows.iter().filter(|r| !suspended(r)) {
         topics
             .entry(bucket(r))
             .or_default()
             .consider(r["grouped"] == true, r["summary"].as_str().unwrap());
     }
-    for r in &mut rows {
+    for r in rows.iter_mut().filter(|r| !suspended(r)) {
         let decision = &topics[&bucket(r)];
         r["overridden"] = json!(decision.overridden(r["grouped"] == true));
         r["conflict"] = json!(decision.disputed());

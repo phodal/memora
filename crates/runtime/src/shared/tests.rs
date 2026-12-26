@@ -433,3 +433,67 @@ fn local_approved_record_keeps_an_independent_lookup_available() -> Result<()> {
     assert!(service.has_other_recall_sources(now)?);
     Ok(())
 }
+
+#[test]
+fn failed_legacy_replay_blocks_delivery_but_keeps_revocation() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let (host, keys) = approved(&home)?;
+    let target = home.join("consumer");
+    let service = MemoraService::open(home.join("local.db"), &target)?;
+    let db = service.connection();
+    let now = memora_storage::unix_now();
+    let grant = |key: &str, channel: &str| {
+        host.dispatch_json(&json!({"op":"grant_shared","grant":{
+       "target":target,"key":key,"channel":channel,"condition":"test trigger","summary":"Approved summary"
+    }}),None)
+    };
+    let key = keys[0].as_str().unwrap();
+    grant(key, "mcp")?;
+    let digest = key.strip_prefix("exact:").unwrap();
+    db.execute(
+        "UPDATE pattern_review SET fingerprint=? WHERE fingerprint=?",
+        params![digest, key],
+    )?;
+    let plan = service
+        .shared_selection(Channel::Mcp, "test trigger", now, false)
+        .expect("recoverable v1 approval");
+    let reference = plan.chosen[0].reference.clone();
+    let lost = "0".repeat(64);
+    db.execute(
+        "UPDATE pattern_review SET fingerprint=? WHERE fingerprint=?",
+        params![lost, digest],
+    )?;
+    assert!(
+        service
+            .shared_selection(Channel::Mcp, "test trigger", now, false)
+            .is_none()
+    );
+    assert!(!service.confirm_shared(
+        &plan,
+        std::slice::from_ref(&reference),
+        "memory.recall",
+        now
+    ));
+    let saved = host.dispatch_json(&json!({"op":"saved_patterns"}), None)?;
+    assert!(
+        saved["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["key"] == lost && i["state"] == "suspended")
+    );
+    assert_eq!(saved["grants"][0]["reference"], reference);
+    assert!(grant(&lost, "hook").is_err());
+    let after = host.dispatch_json(&json!({"op":"revoke_pattern","key":lost}), None)?;
+    assert_eq!(after["grants"], json!([]));
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM shared_grant WHERE revoked IS NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        0
+    );
+    Ok(())
+}

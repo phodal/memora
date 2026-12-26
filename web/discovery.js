@@ -366,7 +366,7 @@ async function showPatterns(picker, seq, paths) {
             <small>决策主题 · ${esc(g.topic)}${g.overridden ? ' · 项目组优先，已暂停' : ''}</small>
             ${g.conflict ? `<aside>已暂停 · 与“${esc(g.conflicting_summary)}”冲突</aside>` : ''}
             <button data-ungrant="${esc(g.reference)}">撤销授权</button></div>`).join('')}
-          <details><summary>授权给 Agent</summary>
+          <details ${item.state === 'suspended' ? 'hidden' : ''}><summary>授权给 Agent</summary>
           <label>目标项目<select name="target"><option value="">选择项目</option>${targets.map(t=>`<option>${esc(t)}</option>`).join('')}</select></label>
           <label>渠道<select name="channel"><option value="mcp">MCP · Codex / Claude Code</option><option value="cli">CLI</option><option value="hook">Hook</option></select></label>
           <label>任务关键词<input name="condition" maxlength="64" placeholder="例如，交付验收"></label>

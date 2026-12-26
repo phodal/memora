@@ -113,7 +113,8 @@ fn eligible(db: &Connection, target: &str, channel: Channel, now: i64) -> Result
         "(SELECT NULL AS grant_id,0 AS semantic,'' AS topic)"
     };
     let mut q=db.prepare_cached(&format!("SELECT g.id,g.reference,g.trigger_text,g.summary,
-            g.member IS NOT NULL,coalesce(opt.semantic,0),coalesce(opt.topic,'')
+            g.member IS NOT NULL,coalesce(opt.semantic,0),coalesce(opt.topic,''),
+            CASE WHEN instr(p.fingerprint,':')=0 THEN p.id END
         FROM shared_grant g JOIN pattern_review p ON p.id=g.review
         LEFT JOIN {policy} opt ON opt.grant_id=g.id
         WHERE g.target=?1 AND g.channel=?2 AND g.revoked IS NULL AND p.state='active'
@@ -142,6 +143,18 @@ fn eligible(db: &Connection, target: &str, channel: Channel, now: i64) -> Result
     // opens a fresh pass even when scores come from the query cache.
     let mut verified = std::collections::HashSet::new();
     while let Some(row) = rows.next()? {
+        if let Some(review) = row.get::<_, Option<i64>>(7)? {
+            #[cfg(feature = "workbench")]
+            if !crate::library::patterns::legacy_available(db, now, review).unwrap_or(false) {
+                continue;
+            }
+            #[cfg(not(feature = "workbench"))]
+            {
+                // This build cannot reconstruct V1 approval fingerprints.
+                let _ = review;
+                continue;
+            }
+        }
         let mut pinned = db.prepare_cached(
             "SELECT r.project,s.repository FROM shared_support s
              JOIN source_record r ON r.occurrence=s.occurrence WHERE s.grant_id=?",

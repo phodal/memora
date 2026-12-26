@@ -53,6 +53,30 @@ pub(super) fn matches(
     Ok(false)
 }
 
+pub(super) fn include_suspended(db: &Connection, items: &mut Vec<Pattern>) -> Result<()> {
+    let mut q = db.prepare(
+        "SELECT DISTINCT p.fingerprint FROM pattern_review p
+      JOIN shared_grant g ON g.review=p.id
+      WHERE instr(p.fingerprint,':')=0 AND p.state='active' AND g.revoked IS NULL
+      AND p.id=(SELECT max(id) FROM pattern_review WHERE fingerprint=p.fingerprint)",
+    )?;
+    for key in q.query_map([], |r| r.get::<_, String>(0))? {
+        let key = key?;
+        if !items.iter().any(|i| i.key == key) {
+            items.push(Pattern {
+                key,
+                semantic: false,
+                group: None,
+                kind: "procedural".into(),
+                content: "旧版证据无法核对，授权已暂停".into(),
+                evidence: vec![],
+                state: "suspended",
+            });
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
