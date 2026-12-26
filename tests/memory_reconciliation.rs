@@ -309,6 +309,14 @@ fn check_relation(first: &str, second: &str, query: &str, expected: Option<&str>
 
 #[test]
 fn fresh_and_original_actions_on_the_same_object_conflict() -> Result<()> {
+    for terminator in ["unchanged.", "intact!", "unchanged"] {
+        check_relation(
+            &format!("Keep the idempotency key {terminator}"),
+            "Generate a new idempotency key.",
+            "idempotency key",
+            Some("possible_conflict"),
+        )?;
+    }
     check_relation(
         "In payment.rs always reuse the original idempotency key on payment retries.",
         "In payment.rs always use a fresh idempotency key on payment retries.",

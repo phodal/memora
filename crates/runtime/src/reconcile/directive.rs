@@ -69,8 +69,12 @@ fn english(text: &str) -> Option<Directive> {
         let mut direction = action;
         let mut rest = words.clone();
         for word in rest.by_ref() {
+            let part = word.trim_matches(|c: char| !c.is_alphanumeric());
+            if part.is_empty() {
+                break;
+            }
             if target.is_empty() {
-                match word {
+                match part {
                     "a" | "an" | "the" | "its" | "our" | "that" | "brand" => continue,
                     "new" | "fresh" | "different" | "brand-new" => {
                         direction.get_or_insert(Replace);
@@ -87,7 +91,7 @@ fn english(text: &str) -> Option<Directive> {
                 break;
             }
             if matches!(
-                word,
+                part,
                 "in" | "at"
                     | "on"
                     | "to"
@@ -113,10 +117,6 @@ fn english(text: &str) -> Option<Directive> {
                     | "unchanged"
                     | "intact"
             ) {
-                break;
-            }
-            let part = word.trim_matches(|c: char| !c.is_alphanumeric());
-            if part.is_empty() {
                 break;
             }
             target.push(part);
