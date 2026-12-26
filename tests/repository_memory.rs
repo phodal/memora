@@ -74,14 +74,32 @@ fn linked_worktrees_share_only_opted_in_reviewed_rules() -> Result<()> {
     #[cfg(feature = "web")]
     {
         use memora::runtime::{Command as Action, Workbench};
-        let mut receiver = Workbench::open(db.clone(), root.into(), Some(linked.clone()))?;
-        let mut owner = Workbench::open(db.clone(), root.into(), Some(main.clone()))?;
+        // Use explicit workspace scopes so opening the test UI does not start
+        // two background code indexers writing to the same fixture database.
+        let mut bench = Workbench::open(db.clone(), root.into(), None)?;
+        let register = |project: &str| {
+            a.connection().query_row(
+                "INSERT INTO workspace(path) VALUES(?) RETURNING id",
+                [project],
+                |r| r.get::<_, i64>(0),
+            )
+        };
+        let owner = Some(register(a.project())?);
+        let receiver = Some(register(b.project())?);
         let pin = |pinned| Action::Pin { id: shared, pinned };
         let feedback = |value| Action::Feedback { id: shared, value };
-        owner.dispatch(pin(true), None, 6)?;
-        owner.dispatch(feedback(1), None, 6)?;
-        assert!(receiver.dispatch(pin(false), None, 6).is_err());
-        assert!(receiver.dispatch(feedback(-1), None, 6).is_err());
+        bench.dispatch(pin(true), owner, 6)?;
+        bench.dispatch(feedback(1), owner, 6)?;
+        for action in [pin(false), feedback(-1)] {
+            let denied = bench.dispatch(action, receiver, 6).unwrap_err();
+            assert!(
+                matches!(
+                    denied.downcast_ref::<rusqlite::Error>(),
+                    Some(rusqlite::Error::QueryReturnedNoRows)
+                ),
+                "{denied:?}"
+            );
+        }
         let saved: i64 = a.connection().query_row(
             "SELECT feedback FROM recall_hint JOIN personal_pin USING(memory_id) WHERE memory_id=?",
             [shared],
