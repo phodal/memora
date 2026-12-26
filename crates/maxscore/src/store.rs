@@ -100,7 +100,7 @@ pub fn refresh(tx: &Transaction<'_>) -> Result<Refresh> {
     }
     let workers = std::thread::available_parallelism()
         .map_or(1, usize::from)
-        .min(2);
+        .min(4);
     for chunk in parts.chunks(workers.max(1)) {
         let mut loaded = Vec::with_capacity(chunk.len());
         for &(kind, part) in chunk {

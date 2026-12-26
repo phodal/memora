@@ -14,8 +14,9 @@ for lexical readiness after `code-index`. Steady-state query P95 target is 80 ms
 on a warm MCP process. CLI P50/P95 still include process startup and are reported
 separately. RSS is the peak resident set of the indexer and the query process.
 
-`--live-project` indexes an existing Git checkout and measures the same CLI and
-MCP `code.search` calls against that tree.
+`--live-project` indexes a Memora checkout and measures the same CLI and MCP
+`code.search` calls against that tree. The live query set expects Memora
+identifiers, so it is not a generic checkout benchmark.
 
 Set `MEMORA_MAXSCORE=0` to measure the FTS5 fallback. Dense ANN is exercised
 only when a local embedding service is configured; this script stays lexical

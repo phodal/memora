@@ -293,6 +293,7 @@ impl CodeIndex<'_> {
                     continue;
                 }
                 let mut links = self.neighbors(id, verified, scores, intent)?;
+                ranked_links.insert(id, links.clone());
                 if from_test {
                     links.retain(|link| {
                         !link.incoming
@@ -308,7 +309,6 @@ impl CodeIndex<'_> {
                     test_budget -= 1;
                 }
                 timer.lap("expand.neighbors", links.len());
-                ranked_links.insert(id, links.clone());
                 let anchored = scores[&id].identifier.is_some() && intent != Intent::GENERAL;
                 let scale =
                     transition_scale(score, anchored, links.iter().map(|link| link.relevance));

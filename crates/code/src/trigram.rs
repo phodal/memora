@@ -33,12 +33,14 @@ fn pack(bodies: &[&str]) -> Result<Vec<u8>> {
     Ok(entries.into_flattened())
 }
 
-pub(crate) fn store(
-    db: &Connection,
-    repository: &[u8; 32],
-    blob: i64,
-    parsed: &ParsedFile,
-) -> Result<()> {
+pub(crate) struct PreparedSegment {
+    pub key: [u8; 32],
+    pub base: usize,
+    pub postings: Vec<u8>,
+}
+
+pub(crate) fn prepare(repository: &[u8; 32], parsed: &ParsedFile) -> Result<Vec<PreparedSegment>> {
+    let mut segments = Vec::new();
     let mut block = Vec::with_capacity(BLOCK);
     let mut base = 0;
     let mut chunks = parsed.symbols.iter().flat_map(|s| &s.chunks).peekable();
@@ -56,23 +58,37 @@ pub(crate) fn store(
             hash.update(&(body.len() as u64).to_le_bytes());
             hash.update(body.as_bytes());
         }
-        let key = *hash.finalize().as_bytes();
-        let segment = match db
+        segments.push(PreparedSegment {
+            key: *hash.finalize().as_bytes(),
+            base,
+            postings: pack(&block)?,
+        });
+        base += block.len();
+        block.clear();
+    }
+    Ok(segments)
+}
+
+pub(crate) fn store_prepared(
+    db: &Connection,
+    blob: i64,
+    segments: &[PreparedSegment],
+) -> Result<()> {
+    for segment in segments {
+        let id = match db
             .prepare_cached("SELECT id FROM code_trigram WHERE key=?")?
-            .query_row([key], |r| r.get::<_, i64>(0))
+            .query_row([segment.key], |r| r.get::<_, i64>(0))
             .optional()?
         {
             Some(id) => id,
             None => {
                 db.prepare_cached("INSERT INTO code_trigram(key,postings) VALUES(?,?)")?
-                    .execute(params![key, pack(&block)?])?;
+                    .execute(params![segment.key, segment.postings])?;
                 db.last_insert_rowid()
             }
         };
         db.prepare_cached("INSERT INTO code_trigram_ref(blob,base,segment) VALUES(?,?,?)")?
-            .execute(params![blob, base as i64, segment])?;
-        base += block.len();
-        block.clear();
+            .execute(params![blob, segment.base as i64, id])?;
     }
     Ok(())
 }

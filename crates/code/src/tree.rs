@@ -412,10 +412,18 @@ pub fn text_file(path: &Path) -> bool {
 }
 
 pub(super) enum Change {
-    Document { digest: String, src: String },
+    Document {
+        digest: String,
+        src: String,
+    },
     Skipped,
     Unchanged,
-    Updated(crate::blob::Key, ParsedFile),
+    Updated(
+        crate::blob::Key,
+        ParsedFile,
+        Vec<u8>,
+        Vec<crate::trigram::PreparedSegment>,
+    ),
     Cached(i64),
 }
 
@@ -450,16 +458,16 @@ impl TrackedTree {
             let parsed =
                 parse::extract_path_with(Path::new(path), &src, parse::ExtractMode::Index)?;
             timer.lap("file.parse", 1);
-            Ok(Change::Updated(
-                key,
-                ParsedFile {
-                    digest,
-                    symbols: parsed.symbols,
-                    imports: parsed.imports,
-                    impls: parsed.impls,
-                    package: parsed.package,
-                },
-            ))
+            let parsed = ParsedFile {
+                digest,
+                symbols: parsed.symbols,
+                imports: parsed.imports,
+                impls: parsed.impls,
+                package: parsed.package,
+            };
+            let payload = serde_json::to_vec(&parsed)?;
+            let segments = crate::trigram::prepare(&self.repository, &parsed)?;
+            Ok(Change::Updated(key, parsed, payload, segments))
         };
         let checks = checks.filter(|c| self.root == c.root && self.repository == c.repository);
         let mut pending = Vec::new();
@@ -488,7 +496,7 @@ impl TrackedTree {
             for i in 0..lanes {
                 // Bound read-ahead so parsed files cannot accumulate without
                 // limit while the single SQLite writer drains Git order.
-                let (tx, rx) = std::sync::mpsc::sync_channel(lanes.saturating_mul(2).max(2));
+                let (tx, rx) = std::sync::mpsc::sync_channel(lanes.saturating_mul(4).max(4));
                 receivers.push(rx);
                 let pending = &pending;
                 scope.spawn(move || {

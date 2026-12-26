@@ -919,7 +919,27 @@ fn live_files() -> &'static Mutex<HashMap<(PathBuf, String), ObservedFile>> {
     LIVE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn confined_path(root: &Path, path: &str) -> Result<bool> {
+    let rel = Path::new(path);
+    if !rel
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Ok(false);
+    }
+    let file = root.join(rel);
+    let meta = match file.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(meta.is_file() && meta.len() <= 1_048_576 && file.canonicalize()? == file)
+}
+
 fn cached_digest(root: &Path, path: &str) -> Result<Option<Option<String>>> {
+    if !confined_path(root, path)? {
+        return Ok(Some(None));
+    }
     let Some(stamp) = crate::tree::Stamp::of(&root.join(path))? else {
         return Ok(Some(None));
     };
@@ -935,10 +955,12 @@ fn cached_digest(root: &Path, path: &str) -> Result<Option<Option<String>>> {
         .map(|seen| seen.digest.clone()))
 }
 
-fn remember_digest(root: &Path, path: &str, digest: Option<String>) -> Result<()> {
-    let Some(stamp) = crate::tree::Stamp::of(&root.join(path))? else {
-        return Ok(());
-    };
+fn remember_digest(
+    root: &Path,
+    path: &str,
+    stamp: crate::tree::Stamp,
+    digest: Option<String>,
+) -> Result<()> {
     if !stamp.reusable() {
         return Ok(());
     }
@@ -985,21 +1007,28 @@ fn verified_source(
     }
     if let Some(observed) = cached_digest(root, path)? {
         let matched = observed.as_ref() == Some(&hash);
-        cache
-            .checked
-            .insert(path.into(), observed.filter(|_| matched));
         if !matched {
+            cache.checked.insert(path.into(), None);
             return Ok(None);
         }
         let mut timer = crate::IndexTimer::start();
         let src = read(root, path)?.filter(|s| digest(s) == hash);
         timer.lap("verify.read", 1);
+        cache
+            .checked
+            .insert(path.into(), src.as_ref().map(|_| hash.clone()));
         return Ok(src);
     }
     let mut timer = crate::IndexTimer::start();
+    let before = crate::tree::Stamp::of(&root.join(path))?;
     let src = read(root, path)?;
+    let after = crate::tree::Stamp::of(&root.join(path))?;
     let observed = src.as_ref().map(|s| digest(s));
-    remember_digest(root, path, observed.clone())?;
+    if before == after
+        && let Some(stamp) = before
+    {
+        remember_digest(root, path, stamp, observed.clone())?;
+    }
     let src = src.filter(|s| digest(s) == hash);
     timer.lap("verify.read", 1);
     cache

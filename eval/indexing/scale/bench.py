@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import resource
+import select
 import statistics
 import subprocess
 import tempfile
@@ -122,7 +123,13 @@ class McpClient:
         self.proc.stdin.flush()
         deadline = time.monotonic() + MCP_TIMEOUT
         while True:
-            if time.monotonic() > deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.close()
+                raise TimeoutError(f"MCP {method} exceeded {MCP_TIMEOUT}s")
+            ready, _, _ = select.select([self.proc.stdout], [], [], remaining)
+            if not ready:
+                self.close()
                 raise TimeoutError(f"MCP {method} exceeded {MCP_TIMEOUT}s")
             line = self.proc.stdout.readline()
             if not line:
@@ -141,11 +148,17 @@ class McpClient:
 
     def close(self) -> None:
         if self.proc.stdin:
-            self.proc.stdin.close()
-        try:
-            self.proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
+            try:
+                self.proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            self.proc.stdin = None
+        if self.proc.poll() is None:
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=2)
 
 
 def measure_cli(binary: Path, project: Path, db: Path, home: Path, queries: list[str], expect_hit) -> tuple[list[float], int]:
