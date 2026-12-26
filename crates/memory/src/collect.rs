@@ -13,6 +13,17 @@ impl MemoryStore {
     pub fn scan(&mut self, home: &Path, archives: bool, now: i64) -> Result<Scan> {
         self.source_store().scan(home, archives, now)
     }
+    pub fn scan_batch(
+        &mut self,
+        home: &Path,
+        archives: bool,
+        now: i64,
+        agents: &[String],
+        window: std::ops::Range<usize>,
+    ) -> Result<Scan> {
+        self.source_store()
+            .scan_batch(home, archives, now, agents, window)
+    }
     pub fn scan_selected(
         &mut self,
         home: &Path,

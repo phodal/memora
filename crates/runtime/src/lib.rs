@@ -379,6 +379,21 @@ impl MemoraService {
         distill::run(&mut self.store, &root, now)
     }
 
+    pub fn distill_batch(
+        &mut self,
+        now: i64,
+        window: std::ops::Range<usize>,
+    ) -> Result<(DistillReport, usize)> {
+        distill::run_batch(&mut self.store, now, window)
+    }
+    pub fn review_batch(
+        &self,
+        now: i64,
+        after: i64,
+        limit: u32,
+    ) -> Result<(LifecycleSweepReport, i64, usize)> {
+        lifecycle::sweep_batch(&self.store, now, after, limit)
+    }
     pub fn distill_candidates(&self, id: Option<i64>, now: i64) -> Result<Vec<DistillCandidate>> {
         distill::list(&self.store, id, now)
     }

@@ -142,16 +142,17 @@ fn revision(a: &Memory, b: &Memory, approvals: &BTreeMap<i64, i64>) -> Result<St
 /// A bounded inverted index avoids all-pairs comparison for common terms.
 /// Exact duplicates also have a dedicated key. Never compare raw sources.
 pub(crate) fn scan(store: &MemoryStore, now: i64) -> Result<()> {
-    compare_visible(store, now, None)?;
+    compare_visible(store, now, None, None)?;
     Ok(())
 }
 
 // Delivery checks live revisions even before the next sweep. Reads must not
 // enqueue reviews or write lifecycle data into another worktree.
-fn compare_visible(
+pub(crate) fn compare_visible(
     store: &MemoryStore,
     now: i64,
     query: Option<&BTreeSet<i64>>,
+    window: Option<&BTreeSet<i64>>,
 ) -> Result<Vec<(i64, i64)>> {
     let mut conflicts = Vec::new();
     let db = store.connection();
@@ -199,6 +200,9 @@ fn compare_visible(
             }
             rows.push_back(pos);
         }
+        if window.is_some_and(|w| !w.contains(&b.row.id)) {
+            continue;
+        }
         candidates.extend(neighbors.get(&pos).copied());
         for i in candidates {
             if i == pos {
@@ -240,7 +244,12 @@ fn compare_visible(
     if query.is_some() {
         return Ok(conflicts);
     }
-    for (_, (id, state)) in existing {
+    for ((_, rhs, _), (id, state)) in existing {
+        if window.is_some_and(|w| !w.contains(&rhs))
+            && claims.binary_search_by_key(&rhs, |c| c.row.id).is_ok()
+        {
+            continue;
+        }
         if state == "pending" {
             tx.execute(
                 "UPDATE memory_comparison SET state='resolved',updated_at=? WHERE id=?",
@@ -274,7 +283,7 @@ pub(crate) fn guard(
     if live.is_empty() {
         return Ok(excluded);
     }
-    for (a, b) in compare_visible(service.store(), now, Some(&live))? {
+    for (a, b) in compare_visible(service.store(), now, Some(&live), None)? {
         let mut stale = false;
         for key in [a, b] {
             if !live.contains(&key)

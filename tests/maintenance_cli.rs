@@ -146,3 +146,57 @@ fn idle_window_defers_background_passes_but_allows_explicit_refresh() -> Result<
     assert_eq!(read(root, &["daemon", "once"])["counts"]["live_records"], 1);
     Ok(())
 }
+
+#[test]
+fn bounded_passes_resume_and_a_stopped_plan_stays_stopped() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fs::write(root.join("AGENTS.md"), "Follow the build instructions.")?;
+    fs::write(root.join("CLAUDE.md"), "Verify releases before shipping.")?;
+    for claim in [
+        "Preserve the idempotency key on payment retries.",
+        "Generate a new idempotency key on payment retries.",
+    ] {
+        let id = read(root, &["store", claim]);
+        read(root, &["review", &id.to_string(), "approve"]);
+    }
+    let status = read(
+        root,
+        &[
+            "init",
+            "--sources",
+            "project,claude",
+            "--scan-limit",
+            "1",
+            "--review-limit",
+            "1",
+            "--pattern-limit",
+            "1",
+            "--project-chat-port",
+            "1",
+            "--model-limit",
+            "0",
+        ],
+    );
+    let pass = &status["maintenance"]["result"];
+    assert_eq!(pass["next"]["scan"], 1);
+    assert_eq!(pass["used"]["review"], 1);
+    assert_eq!(pass["used"]["model_requests"], 0);
+    assert_eq!(status["counts"]["live_records"], 1);
+    let second = read(root, &["daemon", "once"]);
+    assert_eq!(second["counts"]["live_records"], 2);
+    assert_eq!(second["counts"]["comparisons"], 1);
+    let third = read(root, &["daemon", "once"]);
+    assert_eq!(third["counts"], second["counts"]);
+    assert_eq!(read(root, &["daemon", "resume"])["running"], false);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let unit = read(root, &["daemon", "autostart"]);
+        let path = Path::new(unit["path"].as_str().unwrap());
+        assert!(path.starts_with(root.canonicalize()?));
+        assert!(fs::read_to_string(path)?.contains("resume"));
+        read(root, &["daemon", "autostart", "--remove"]);
+        assert!(!path.exists());
+    }
+    Ok(())
+}
