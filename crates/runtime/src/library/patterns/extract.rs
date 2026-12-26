@@ -76,8 +76,30 @@ pub(super) fn claims(text: &str) -> Vec<(&'static str, String, &str)> {
         }
         // Don't infer a positive convention from a negation or hypothetical.
         if has(&[
-            "不", "无须", "没", "禁止", "避免", "取消", "如果", "假如", "是否", "别", "无需",
-            "don't", "never ", "without ", "not ", "skip ", "avoid ", "disable ", "if ",
+            "不",
+            "无须",
+            "没",
+            "禁止",
+            "避免",
+            "取消",
+            "如果",
+            "假如",
+            "是否",
+            "别",
+            "无需",
+            "no ",
+            "don't",
+            "don’t",
+            "shouldn't",
+            "can't",
+            "won't",
+            "never ",
+            "without ",
+            "not ",
+            "skip ",
+            "avoid ",
+            "disable ",
+            "if ",
         ]) {
             continue;
         }
@@ -111,12 +133,18 @@ pub(super) fn claims(text: &str) -> Vec<(&'static str, String, &str)> {
             add("decision", "复用已有组件或渲染器");
         }
         if has(&[
-            "回归测试",
+            "补充回归测试",
+            "补回归测试",
+            "补对应回归测试",
+            "添加回归测试",
+            "增加回归测试",
+            "执行回归测试",
             "做回归",
             "跑回归",
             "run regression",
             "add regression",
-            "regression test",
+            "add a regression test",
+            "run the regression test",
         ]) {
             add("procedural", "用回归测试检查改动");
         }
@@ -144,4 +172,20 @@ pub(super) fn claims(text: &str) -> Vec<(&'static str, String, &str)> {
         }
     }
     out
+}
+
+#[test]
+fn regression_needs_an_action() {
+    for text in [
+        "No regression tests are needed",
+        "The regression tests are failing",
+        "Don't run regression tests",
+        "不要补回归测试",
+        "回归测试又挂了",
+    ] {
+        assert!(claims(text).is_empty(), "{text}");
+    }
+    for text in ["Please add a regression test", "请补充回归测试"] {
+        assert_eq!(claims(text).len(), 1);
+    }
 }

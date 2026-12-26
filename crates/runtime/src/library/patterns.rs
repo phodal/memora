@@ -95,18 +95,11 @@ impl Groups {
             return Ok(());
         }
         let text: String = row.get(5)?;
-        let Some(mut session) = row.get::<_, Option<String>>(8)? else {
+        let Some(session) = row.get::<_, Option<String>>(8)? else {
             return Ok(());
         };
         if session.is_empty() {
             return Ok(());
-        }
-        if session == path {
-            session = Path::new(&path)
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
         }
         for (kind, content, quote) in extract::claims(&text) {
             let occurrence: i64 = row.get(4)?;

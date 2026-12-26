@@ -260,7 +260,8 @@ fn cross_project_review_requires_independent_live_user_evidence() -> Result<()> 
     for (idx, path) in [&a, &linked, &b, &c].iter().enumerate() {
         fs::create_dir_all(path)?;
         let agent = if idx % 2 == 0 { "claude" } else { "qoder" };
-        let msg = |role: &str, s: &str| json!({"type":role,"cwd":path,"sessionId":format!("s{idx}"),"message":{"role":role,"content":s}});
+        // Same basename, no native ID. Separate paths must stay independent.
+        let msg = |role: &str, s: &str| json!({"type":role,"cwd":path,"message":{"role":role,"content":s}});
         write(
             &home.join(format!(".{agent}/projects/{idx}/x.jsonl")),
             &[
