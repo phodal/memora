@@ -476,6 +476,15 @@ impl Studio {
     }
 
     pub(crate) fn load_inbox(&mut self, preferred: Option<i64>, cx: &mut Context<Self>) {
+        self.load_inbox_page(preferred, false, cx)
+    }
+
+    pub(super) fn load_inbox_page(
+        &mut self,
+        preferred: Option<i64>,
+        exact: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.inbox_seq += 1;
         let seq = self.inbox_seq;
         self.detail_seq += 1;
@@ -511,6 +520,10 @@ impl Studio {
             this.metric = data["metric"].as_str().unwrap_or("").to_string();
             this.sources = data["agents"].as_array().cloned().unwrap_or_default();
             this.items = items;
+            if exact && !this.items.iter().any(|row| row["id"].as_i64() == preferred) {
+                cx.notify();
+                return;
+            }
             let chosen = this
                 .items
                 .iter()
@@ -619,12 +632,22 @@ impl Studio {
         }
         self.lab_seq += 1;
         let seq = self.lab_seq;
-        let body = json!({
-            "op": "lab",
-            "task": task,
-            "budget": self.budget(cx),
-            "trial": self.trial,
-        });
+        self.lab = Value::Null;
+        let body = if self.task_preview {
+            if self.task_sources.is_empty() || self.budget(cx) < 1024 {
+                self.fail("请至少选择一种输入，任务预算至少为 1024 B".into(), cx);
+                return;
+            }
+            json!({"op":"task_preview","task":task,"sources":self.task_sources,
+                "intent":self.task_intent,"budget":self.budget(cx)})
+        } else {
+            json!({
+                "op": "lab",
+                "task": task,
+                "budget": self.budget(cx),
+                "trial": self.trial,
+            })
+        };
         self.call(body, cx, move |this, result, cx| {
             if this.lab_seq != seq {
                 return;
@@ -1071,7 +1094,7 @@ impl Studio {
                 let mut source_ids = Vec::new();
                 for detail in details {
                     let state = detail["memory"]["state"].as_str().unwrap_or("");
-                    if state != "active" && state != "pending" {
+                    if state != "active" && state != "pending" && state != "source" {
                         continue;
                     }
                     let observations = detail["observations"]

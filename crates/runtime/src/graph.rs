@@ -268,7 +268,7 @@ fn source_digest(
         (
             "evidence",
             "SELECT e.memory_id,e.agent,e.path,e.position,e.role,e.live
-             FROM evidence e JOIN memory m ON m.id=e.memory_id
+             FROM library_evidence e JOIN library_memory m ON m.id=e.memory_id
              WHERE m.project=? ORDER BY e.memory_id,e.agent,e.path,e.position,e.role",
         ),
         (
@@ -280,9 +280,9 @@ fn source_digest(
         (
             "support",
             "SELECT s.summary,s.observation,orig.state,
-                    EXISTS(SELECT 1 FROM evidence e WHERE e.memory_id=orig.id AND e.live)
-             FROM support s JOIN memory m ON m.id=s.summary
-             JOIN memory orig ON orig.id=s.observation
+                    EXISTS(SELECT 1 FROM library_evidence e WHERE e.memory_id=orig.id AND e.live)
+             FROM library_support s JOIN memory m ON m.id=s.summary
+             JOIN library_memory orig ON orig.id=s.observation
              WHERE m.project=? ORDER BY s.summary,s.observation",
         ),
         (

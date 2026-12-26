@@ -33,6 +33,7 @@ pub fn kind(name: &str) -> &'static str {
 
 pub fn state(name: &str) -> &'static str {
     match name {
+        "source" => "原始资料",
         "pending" => "待审核",
         "active" => "已采纳",
         "rejected" => "已拒绝",

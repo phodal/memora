@@ -74,7 +74,8 @@ fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyh
     );
     request.files = files.clone();
     request.symbols = symbols.clone();
-    let context = service.deliver(&request, now)?;
+    let (mut context, records) = service.deliver_with_sources(&request, now)?;
+    service.attach_applicability(&mut context, now, &Default::default())?;
     let selected_ids = context.selected.clone();
     let drift_by_id: std::collections::HashMap<_, _> = memory_hints(service, &selected_ids)?
         .into_iter()
@@ -86,9 +87,12 @@ fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyh
         .map(|item| (item.id, item))
         .collect();
     let mut lines = Vec::new();
+    let mut delivered = Vec::new();
     let mut used = 0usize;
     for id in selected_ids {
-        let memory = service.explain(id, now)?.memory;
+        let Some(memory) = records.iter().find(|m| m.id == id) else {
+            continue;
+        };
         if memory.state != State::Active {
             continue;
         }
@@ -96,13 +100,16 @@ fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyh
         if applicability.is_some_and(memora_memory::Applicability::withheld_from_default_recall) {
             continue;
         }
-        if matches!(mode, Mode::PostFailure) && !failure_kind(memory.kind, &memory.content) {
+        let Some(content) = context.memory_content(id, &memory.content) else {
+            continue;
+        };
+        if matches!(mode, Mode::PostFailure) && !failure_kind(memory.kind, &content) {
             continue;
         }
-        if !relevant(&memory.content, &files, &symbols, &task) {
+        if !relevant(&content, &files, &symbols, &task) {
             continue;
         }
-        let mut line = format!("[#{}] {}", memory.id, memory.content);
+        let mut line = format!("[#{}] {}", memory.id, content);
         if let Some(item) = drift_by_id.get(&id) {
             let kinds: Vec<_> = item
                 .hints
@@ -125,8 +132,12 @@ fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyh
         }
         used += tokens;
         lines.push(line);
-        let _ = service.record_vitality(
-            id,
+        delivered.push(id);
+    }
+    if !delivered.is_empty() {
+        service.validate_delivery(&delivered, &records, now)?;
+        service.record_delivery(
+            delivered,
             match mode {
                 Mode::PreEdit => "hook.pre-edit",
                 Mode::PostFailure => "hook.post-failure",

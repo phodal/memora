@@ -658,3 +658,21 @@ test("cache listing failures other than ENOENT are propagated", async (t) => {
   await assert.rejects(ctx.read(hit), { code: "EACCES" })
 })
 
+
+test("preview shares assembly but never grants read handles", async (t) => {
+  const { root } = fixture(t)
+  const ctx = await WorkspaceContext.open({ root, sources })
+  t.after(() => ctx.close())
+  const input = { query, sources: ["pr"], budgetBytes: 3500 }
+  const preview = await ctx.preview(input)
+  assert.ok(preview.evidence.length > 0)
+  await assert.rejects(ctx.read({ handle: preview.evidence[0].handle }), { code: "HANDLE_EXPIRED" })
+  const delivered = await ctx.assemble(input)
+  assert.deepEqual(preview.evidence.map(e => e.ref), delivered.evidence.map(e => e.ref))
+  assert.equal(preview.budget.usedBytes, Buffer.byteLength(JSON.stringify(preview)))
+  const local = { query, sources: ["local"], budgetBytes: 3500 }
+  const previous = (await ctx.assemble(local)).evidence[0].handle
+  const before = await ctx.read({ handle: previous })
+  await ctx.preview(local)
+  assert.deepEqual(await ctx.read({ handle: previous }), before)
+})

@@ -637,18 +637,11 @@ pub fn distill_sources_ready(db: &Connection, memory_id: i64) -> Result<bool> {
     if !distilled {
         return Ok(true);
     }
-    let blocked: bool = db
+    Ok(db
         .prepare(
-            "SELECT EXISTS (
-               SELECT 1 FROM support s JOIN memory orig ON orig.id=s.observation
-               WHERE s.summary=? AND (
-                 orig.state != 'active'
-                 OR NOT EXISTS (SELECT 1 FROM evidence e WHERE e.memory_id=orig.id AND e.live)
-               )
-             )",
+            "SELECT 1 FROM supported_memory_v2 WHERE id=? AND sources>0 AND NOT missing_support",
         )?
-        .query_row([memory_id], |row| row.get(0))?;
-    Ok(!blocked)
+        .exists([memory_id])?)
 }
 
 #[cfg(test)]

@@ -251,11 +251,19 @@ fn main() -> Result<()> {
             _ => {}
         }
     }
+    if matches!(args.command, Command::SourceInventory) {
+        return output(memora::MemoryStore::source_inventory(
+            &db,
+            args.project.as_deref().unwrap_or(Path::new(".")),
+        )?);
+    }
     let mut service = MemoraService::open(&db, args.project.unwrap_or_else(|| PathBuf::from(".")))?;
     let t = now();
     match args.command {
         Command::Memory { .. } => unreachable!("agent guidance runs before opening the workspace"),
+        Command::SourceInventory => unreachable!("inventory runs before opening the workspace"),
         Command::Discover { archives } => output(service.discover(&home, archives)),
+        Command::ProposeSource { id } => output(service.propose_source(id, "local", t)?),
         Command::Scan { archives } => {
             let report = service.scan(&home, archives, t)?;
             output(&report)?;

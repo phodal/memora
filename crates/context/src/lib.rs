@@ -1,15 +1,22 @@
 //! Read-only task context across memory, optional code search, and decision ranking.
 //! No workspace discovery or model lifecycle.
+#[cfg(feature = "code")]
+pub mod budget;
 mod context;
 pub mod evidence;
 mod pack;
 mod passages;
 #[cfg(feature = "local-model")]
 pub mod rerank;
-pub mod retrieval;
+#[cfg(feature = "code")]
+pub mod task;
+pub use memora_memory::retrieval;
 pub mod session;
 use anyhow::{Result, ensure};
-pub use context::{Context, MemoryExcerpt, RecallDemotion};
+pub use context::{MemoryExcerpt, MemoryRecallResult, RecallDemotion};
+// Compatibility names for the original memory-only API.
+pub use MemoryRecallRequest as ContextRequest;
+pub use MemoryRecallResult as Context;
 pub use memora_memory::{Applicability, CheckedLocus, MemoryApplicability};
 use memora_memory::{Memory, State};
 pub use pack::{ContextPack, MemoryProvenance, PackRequest};
@@ -17,36 +24,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use std::collections::HashMap;
 
-#[derive(Debug, Default)]
-pub struct ContextRequest {
-    pub task: String,
-    /// Exact relative paths and identifiers. Never opened or mixed into lexical terms.
-    pub files: Vec<String>,
-    pub symbols: Vec<String>,
-    pub budget: usize,
-    pub limit: Option<usize>,
-}
-impl ContextRequest {
-    // The ranker should see the same hints that nominated a candidate.
-    // Use the same sensitivity check on the full query before any inference.
-    #[cfg(feature = "local-model")]
-    fn model_query(&self) -> String {
-        let mut task = self.task.clone();
-        for hint in self.files.iter().chain(&self.symbols) {
-            task.push(' ');
-            task.push_str(hint);
-        }
-        task
-    }
-    pub fn new(task: impl Into<String>, budget: usize) -> Self {
-        Self {
-            task: task.into(),
-            budget,
-            ..Default::default()
-        }
-    }
-}
-
+pub use memora_memory::MemoryRecallRequest;
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {

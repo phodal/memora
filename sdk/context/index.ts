@@ -22,6 +22,8 @@ import {
 export { ContextError } from "./native.js"
 export type {
   ContextSource,
+  SourceRef,
+  ContextItem,
   Evidence,
   Query,
   Snapshot,
@@ -373,7 +375,7 @@ export class WorkspaceContext {
       const additions = scoped.map((pair) => ({ pair, score: match(pair[1], keys) }))
         .sort((a, b) => b.score - a.score).slice(0, 32).map((c) => c.pair)
       const text = [query.query, ...query.symbols ?? [], ...query.files ?? []].join(" ")
-      const result = await repo.engine.request<LocalResult>("query", { query: text, additions })
+      const result = await repo.engine.request<LocalResult>("query", { query: text, additions, stage: intent !== undefined })
       if (result.head !== snapshot[alias].head) {
         throw new ContextError("STALE_VERSION", "HEAD changed", alias)
       }
@@ -421,7 +423,16 @@ export class WorkspaceContext {
     })
   }
 
-  async assemble(input: string | TaskQuery) {
+  assemble(input: string | TaskQuery) {
+    return this.#task(input, true)
+  }
+
+  /** Same selection and metering. Preview handles are deliberately not issued. */
+  preview(input: string | TaskQuery) {
+    return this.#task(input, false)
+  }
+
+  async #task(input: string | TaskQuery, deliver: boolean) {
     const query = normalize(input)
     let intent = query.intent ?? "auto"
     if (!["auto", "what", "why", "should"].includes(intent)) fail("Invalid intent")
@@ -435,7 +446,27 @@ export class WorkspaceContext {
     return this.#serial(async () => {
       const { snapshot, candidates, limited } = await this.#retrieve(query, intent)
       const task = await assemble(this.#engine, candidates, query, intent, snapshot, limited)
-      this.#issue(candidates, task.evidence.length)
+      // External authorization can change while the native engine prices excerpts.
+      const current = await this.#snapshot(Object.keys(snapshot))
+      for (const [name, version] of Object.entries(current)) {
+        if (version.sourceId !== snapshot[name].sourceId ||
+          (this.#repos.has(name) ? version.head !== snapshot[name].head :
+            version.generation !== snapshot[name].generation)) {
+          throw new ContextError("STALE_VERSION", "Source changed during assembly", name)
+        }
+      }
+      // Native queries stay isolated until the final selection has been priced.
+      for (const [alias, repo] of this.#repos) {
+        if (!snapshot[alias]) continue
+        const handles = candidates.slice(0, task.evidence.length).flatMap(({ item, locator }) =>
+          item.sourceAlias === alias && "native" in locator ? [locator.native] : [])
+        try {
+          await repo.engine.request("finish", { handles, deliver })
+        } catch {
+          throw new ContextError("STALE_VERSION", "Selected source changed", alias)
+        }
+      }
+      if (deliver) this.#issue(candidates, task.evidence.length)
       return task
     })
   }

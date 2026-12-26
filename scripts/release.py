@@ -57,8 +57,12 @@ def cli(target):
         (project / "AGENTS.md").write_text("Run tests before shipping.\n")
         cmd = [str(binary), "--home", folder, "--project", str(project)]
         subprocess.run([*cmd, "scan"], check=True)
+        sources = json.loads(subprocess.check_output([*cmd, "search", "shipping"]))
+        check(len(sources) == 1 and sources[0]["state"] == "source", "Synthetic scan failed")
+        check(not json.loads(subprocess.check_output([*cmd, "inbox"])), "Unexpected scan proposal")
+        subprocess.check_output([*cmd, "propose-source", str(sources[0]["id"])])
         check(len(json.loads(subprocess.check_output([*cmd, "inbox"]))) == 1,
-              "Synthetic scan failed")
+              "Synthetic proposal failed")
     output = DIST / archive(target)
     if output.suffix == ".zip":
         with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED) as z:

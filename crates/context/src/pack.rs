@@ -271,7 +271,14 @@ pub fn assemble_with_filter(
     if request.include_domain {
         seeds.extend(
             engine
-                .domain_matches(request, now)?
+                // Approved memory has its own passage selection and applicability gate.
+                .domain_matches(
+                    &PackRequest {
+                        include_memory: false,
+                        ..request.clone()
+                    },
+                    now,
+                )?
                 .into_iter()
                 .map(|node| node.id),
         );
@@ -340,7 +347,7 @@ pub fn assemble_with_filter(
             include_candidates,
             now,
             |node| {
-                (request.include_memory || node.memory_id.is_none())
+                node.memory_id.is_none()
                     && (request.include_code || node.kind != NodeKind::CodeSymbol)
             },
         )?
@@ -672,7 +679,7 @@ fn truncate_utf8(text: &mut String, max: usize) {
 
 fn memory_provenance(engine: &ContextEngine<'_>, id: i64) -> Result<Vec<MemoryProvenance>> {
     let mut stmt = engine.db.prepare(
-        "SELECT agent, path, position, role FROM evidence WHERE memory_id=? AND live=1
+        "SELECT agent, path, position, role FROM support_evidence WHERE owner=?1 AND memory_id=?1 AND live=1
          ORDER BY agent, path, position",
     )?;
     let rows = stmt.query_map([id], |r| {

@@ -313,7 +313,7 @@ async function draftRule(turn) {
   const sources = new Set();
   const targets = [];
   for (const d of details) {
-    if (!['active', 'pending'].includes(d.memory.state)) continue;
+    if (!['active', 'pending', 'source'].includes(d.memory.state)) continue;
     if (d.observations.length) {
       for (const id of d.observations) sources.add(id);
       if (d.memory.state === 'active') targets.push(d.memory);

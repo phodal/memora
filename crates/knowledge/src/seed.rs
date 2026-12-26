@@ -165,12 +165,12 @@ pub fn memory_governance() -> DomainIrDocument {
         ),
         evidence(
             "ev.schema.supported",
-            "crates/memory/src/schema.sql",
+            "crates/memory/src/sources.sql",
             Some("supported_memory"),
         ),
         evidence(
             "ev.context.active",
-            "crates/context/src/retrieval.rs",
+            "crates/memory/src/retrieval.rs",
             Some("blend"),
         ),
         evidence(

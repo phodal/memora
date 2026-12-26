@@ -95,7 +95,7 @@ def check_sessions(root, server):
     matches = run("sessions", "human review", "--agent", "codex")
     assert matches["mode"] == "hybrid" and matches["total"] == 1
     hit = matches["items"][0]
-    assert hit["content"] == "保留人工审核" and hit["state"] == "pending"
+    assert hit["content"] == "保留人工审核" and hit["state"] == "source"
     window = run("session", str(hit["occurrence"]), "--after", "0")
     assert window["closing"][0]["content"] == "生成清单"
     assert not run("recall", "人工审核", "--trace")["context"]["selected"]

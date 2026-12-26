@@ -30,14 +30,16 @@ export interface ContextSource {
   sync?(signal: AbortSignal, previous: SourceSnapshot): Promise<SourceSnapshot | SourceDelta>
 }
 
-export interface Evidence {
-  sourceAlias: string
-  ref: {
+export interface SourceRef {
     sourceId: string
     recordId: string
     revision: string
     anchor?: { start: number; end: number }
-  }
+}
+
+export interface ContextItem {
+  sourceAlias: string
+  ref: SourceRef
   kind: string
   excerpt: string
   handle: string
@@ -45,6 +47,9 @@ export interface Evidence {
   metadata?: SourceRecord["metadata"]
   via: "worktree" | "matched_change" | "record"
 }
+
+/** Wire compatibility for consumers of the original SDK. */
+export type Evidence = ContextItem
 
 export interface Query {
   expectedVersion?: Record<string, { head: string | null } | { generation: string }>

@@ -70,11 +70,28 @@ fn apply_budget(content: &mut ContextPackContent, byte_limit: usize) -> Result<(
 fn pop_section(content: &mut ContextPackContent, section: &str) -> bool {
     let popped = match section {
         "code_context" => content.code_context.pop().is_some(),
-        "memory_context" => content.memory_context.pop().is_some(),
+        "memory_context" => content
+            .memory_context
+            .pop()
+            .map(|item| {
+                content.evidence.retain(|e| {
+                    e.kind != "memory"
+                        || e.relation.as_deref() != Some("supports")
+                        || e.locator["memory_id"] != item["memory_id"]
+                });
+            })
+            .is_some(),
         "domain_context" => content
             .domain_context
             .pop()
             .map(|item| {
+                if let Some(id) = item["source"]["memory_id"].as_i64() {
+                    content.evidence.retain(|e| {
+                        e.kind != "memory"
+                            || e.relation.as_deref() != Some("enforces")
+                            || e.locator["memory_id"] != id
+                    });
+                }
                 if let Some(id) = item["id"].as_str() {
                     content
                         .evidence

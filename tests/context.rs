@@ -17,6 +17,7 @@ fn task_anchors_are_exact_and_trial_cannot_change_the_real_context() -> Result<(
     let first = id("before");
     let second = id("RecallPreview");
     let pending = id("suggestion");
+    center.propose_source(pending, "test", 1)?;
     for key in [first, second] {
         center.review(key, Review::Approve, "test", 2)?;
     }

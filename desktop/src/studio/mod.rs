@@ -135,6 +135,9 @@ pub struct Studio {
     kind_filter: String,
     source_filter: String,
     reading: bool,
+    task_preview: bool,
+    task_sources: Vec<&'static str>,
+    task_intent: &'static str,
     trial: Vec<i64>,
     lab: Value,
     lab_reading: bool,
@@ -308,7 +311,7 @@ impl Studio {
             sync: json!({"minutes": 0}),
             seen_check: None,
             seen_organized: None,
-            inbox_state: "pending".into(),
+            inbox_state: "source".into(),
             offset: 0,
             items: Vec::new(),
             total: 0,
@@ -325,6 +328,9 @@ impl Studio {
             kind_filter: String::new(),
             source_filter: String::new(),
             reading: false,
+            task_preview: false,
+            task_sources: vec!["code", "approved_memory"],
+            task_intent: "auto",
             trial: Vec::new(),
             lab: Value::Null,
             lab_reading: false,
@@ -411,10 +417,21 @@ impl Studio {
         cx.notify();
     }
 
+    fn reset_project_views(&mut self, cx: &mut Context<Self>) {
+        self.inbox_seq += 1;
+        self.detail_seq += 1;
+        self.selected = None;
+        self.detail = Value::Null;
+        self.reading = false;
+        self.items.clear();
+        self.clear_preview(cx);
+    }
+
     pub fn go_home(&mut self, cx: &mut Context<Self>) {
         if self.dialog.is_some() {
             return;
         }
+        self.reset_project_views(cx);
         self.project = 0;
         self.code_seq += 1;
         self.code_status.clear();
@@ -424,10 +441,17 @@ impl Studio {
     }
 
     pub fn inspect(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.inbox_seq += 1;
+        self.detail_seq += 1;
+        let seq = self.detail_seq;
+        let project = self.project;
         self.call(
             json!({"op": "detail", "id": id}),
             cx,
             move |this, result, cx| {
+                if this.project != project || this.detail_seq != seq {
+                    return;
+                }
                 let detail = match result {
                     Ok(detail) => detail,
                     Err(error) => {
@@ -447,7 +471,7 @@ impl Studio {
                 this.detail = detail;
                 this.reading = true;
                 this.emit_page(cx);
-                this.load_inbox(Some(id), cx);
+                this.load_inbox_page(Some(id), true, cx);
             },
         );
     }
@@ -607,6 +631,7 @@ impl Studio {
         if self.dialog.is_some() {
             return;
         }
+        self.reset_project_views(cx);
         self.project = id;
         self.watch_code(true, cx);
         self.page = Page::Brief;

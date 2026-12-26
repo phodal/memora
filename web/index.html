@@ -130,7 +130,8 @@
               <select id="kind" aria-label="记忆类型"></select>
             </div>
             <div id="states" class="line">
-              <button data-state="pending" aria-pressed="true">未采纳</button>
+              <button data-state="source" aria-pressed="true">原始资料</button>
+              <button data-state="pending">待审</button>
               <button data-state="active">已采纳</button>
               <button data-state="sessions">历史会话</button>
               <select id="reviewState" aria-label="其他状态"></select>
@@ -151,10 +152,23 @@
         <section class="glass pane">
           <div class="controls">
             <div class="line">
-              <h1>上下文实验室</h1>
+              <select id="labMode" aria-label="预览类型">
+                <option value="recall">记忆召回预览</option>
+                <option value="task">任务上下文</option>
+              </select>
               <span class="badge"><i data-icon="lock"></i>本地试算</span>
             </div>
             <form id="experiment">
+              <div id="taskInputs" hidden>
+                <select id="taskIntent" aria-label="任务意图">
+                  <option value="auto">自动识别</option><option value="what">当前实现</option>
+                  <option value="why">变更原因</option><option value="should">项目约定</option>
+                </select>
+                <label><input type="checkbox" value="code" checked />代码</label>
+                <label><input type="checkbox" value="history" />提交</label>
+                <label><input type="checkbox" value="knowledge" />知识</label>
+                <label><input type="checkbox" value="approved_memory" checked />记忆</label>
+              </div>
               <label for="task">当前任务</label>
               <textarea
                 rows="3"

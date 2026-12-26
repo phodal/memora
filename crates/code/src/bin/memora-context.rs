@@ -28,7 +28,13 @@ enum Request {
     Query {
         query: String,
         #[serde(default)]
+        stage: bool,
+        #[serde(default)]
         additions: Vec<(String, String)>,
+    },
+    Finish {
+        handles: std::collections::HashSet<String>,
+        deliver: bool,
     },
     Read {
         handle: String,
@@ -47,6 +53,7 @@ fn dispatch(
     root: &str,
     db: &memora_storage::Connection,
     nav: &mut NavigationSession,
+    staged: &mut NavigationSession,
 ) -> Result<Value> {
     let index = CodeIndex::new(db, root);
     let publish = |head: Option<String>, report: memora_code::Report| -> Result<String> {
@@ -94,7 +101,25 @@ fn dispatch(
                 nav.read(&index, &handle, offset, bytes)?,
             )?)
         }
-        Request::Query { query, additions } => {
+        Request::Finish { handles, deliver } => {
+            let page = std::mem::take(staged);
+            page.verify_selected(root, &handles)?;
+            if deliver {
+                nav.adopt_task(page, &handles);
+            }
+            Ok(Value::Null)
+        }
+        Request::Query {
+            query,
+            additions,
+            stage,
+        } => {
+            let nav = if stage {
+                *staged = NavigationSession::default();
+                staged
+            } else {
+                nav
+            };
             let q = query.trim();
             let plan = nav.prepare_local_task(CodeIndex::new(db, root), q, progress)?;
             // Bound candidate transfer independently from the final joint budget.
@@ -182,6 +207,7 @@ fn main() -> Result<()> {
     std::thread::scope(|scope| -> Result<()> {
         let worker = scope.spawn(move || -> Result<()> {
             let mut nav = NavigationSession::default();
+            let mut staged = NavigationSession::default();
             for (id, request) in rx {
                 if let Request::Query { query, .. } = &request {
                     let q = query.trim();
@@ -195,7 +221,7 @@ fn main() -> Result<()> {
                     control.progress.lock().unwrap().begin();
                 }
                 let cancellable = matches!(request, Request::Prepare);
-                let result = dispatch(id, request, control, root, &store.db, &mut nav);
+                let result = dispatch(id, request, control, root, &store.db, &mut nav, &mut staged);
                 if refresh && result.is_err() {
                     let mut progress = control.progress.lock().unwrap();
                     progress.refreshing = false;

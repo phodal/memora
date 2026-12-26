@@ -13,15 +13,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::ops::Range;
 
-pub struct TaskRequest<'a> {
-    pub query: &'a str,
-    pub intent: &'a str,
-    pub budget: usize,
-    pub sessions: bool,
-    pub semantic: bool,
-    pub workspace: &'a str,
+pub use memora_context::task::TaskRequest;
+pub(crate) fn intent(hint: &str, q: &str) -> Result<memora_context::task::TaskIntent> {
+    memora_context::task::intent(hint, q, include_str!("../data/task-roles.tsv"))
 }
-
 #[derive(Serialize, Debug)]
 pub struct TaskContext {
     pub workspace: String,
@@ -40,65 +35,6 @@ pub struct TaskContext {
     /// instead of treating every non-empty pack as equally grounded.
     pub coverage: String,
     pub evidence: Vec<Value>,
-}
-
-pub(crate) struct TaskIntent {
-    history: bool,
-    rules: bool,
-}
-
-impl TaskIntent {
-    pub(crate) fn wants_history(&self) -> bool {
-        self.history
-    }
-
-    // The protocol exposes one mode. Keep both requests for allocation
-    // even when neither has exclusive priority in the response.
-    pub(crate) fn mode(&self) -> &'static str {
-        match (self.history, self.rules) {
-            (true, false) => "why",
-            (false, true) => "should",
-            _ => "what",
-        }
-    }
-}
-
-pub(crate) fn intent(hint: &str, q: &str) -> Result<TaskIntent> {
-    match hint {
-        "what" | "why" | "should" => {
-            return Ok(TaskIntent {
-                history: hint == "why",
-                rules: hint == "should",
-            });
-        }
-        "auto" => {}
-        _ => anyhow::bail!("expected auto, what, why or should"),
-    }
-    let prose = TaskPlan::intent_prose(q);
-    let mut history = false;
-    let mut rules = false;
-    for row in include_str!("../data/task-roles.tsv").lines() {
-        let mut fields = row.split('\t');
-        let (Some(form), Some(role), Some(kind)) = (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-        for (start, _) in prose.match_indices(form) {
-            let tail = &prose[start + form.len()..];
-            if form.is_ascii()
-                && (prose[..start].ends_with(|c: char| c.is_ascii_alphanumeric())
-                    || tail.starts_with(|c: char| c.is_ascii_alphanumeric()))
-            {
-                continue;
-            }
-            if kind == "noun" && !TaskPlan::task_head(tail) {
-                continue;
-            }
-            history |= role == "why";
-            rules |= role == "should";
-        }
-    }
-    Ok(TaskIntent { history, rules })
 }
 
 pub(crate) fn history_hits(commits: Vec<Lineage>, q: &str, files: &[String]) -> Vec<Value> {
@@ -484,6 +420,49 @@ impl TaskContext {
     }
 }
 
+/// The runtime retains exact versions until the outer wire budget is final.
+/// This object is never serialized as part of a task response.
+pub struct TaskDelivery {
+    project: String,
+    versions: std::collections::HashMap<i64, String>,
+}
+impl TaskDelivery {
+    pub fn verify(&self, service: &MemoraService, page: &TaskContext, now: i64) -> Result<()> {
+        ensure!(service.project() == self.project, "task workspace changed");
+        for id in page.memory_ids() {
+            let content = self
+                .versions
+                .get(&id)
+                .ok_or_else(|| anyhow::anyhow!("missing memory version"))?;
+            ensure!(
+                service.matches_delivery(id, content, now)?,
+                "approved memory changed during retrieval"
+            );
+        }
+        Ok(())
+    }
+    pub fn record(self, service: &MemoraService, page: &TaskContext, query: &str, now: i64) {
+        if self.project == service.project() {
+            service.record_delivery(
+                page.memory_ids()
+                    .filter(|id| self.versions.contains_key(id)),
+                "memory.recall",
+                page.head.as_deref(),
+                query.trim(),
+                now,
+            );
+        }
+    }
+}
+impl TaskContext {
+    fn memory_ids(&self) -> impl Iterator<Item = i64> + '_ {
+        self.evidence
+            .iter()
+            .filter(|item| item["source"] == "approved_memory")
+            .filter_map(|item| item["id"].as_i64())
+    }
+}
+
 impl MemoraService {
     pub fn task_context(
         &self,
@@ -500,6 +479,18 @@ impl MemoraService {
         now: i64,
         limit_tokens: Option<usize>,
     ) -> Result<TaskContext> {
+        let (page, delivery) = self.prepare_task_context(request, nav, now, limit_tokens)?;
+        delivery.record(self, &page, request.query, now);
+        Ok(page)
+    }
+
+    pub fn prepare_task_context(
+        &self,
+        request: TaskRequest<'_>,
+        nav: &mut NavigationSession,
+        now: i64,
+        limit_tokens: Option<usize>,
+    ) -> Result<(TaskContext, TaskDelivery)> {
         let limits = BudgetLimits::new(request.budget, limit_tokens)?;
         let q = request.query.trim();
         let budget = limits.bytes;
@@ -534,6 +525,10 @@ impl MemoraService {
             now,
         )?;
         let approved_ids: Vec<i64> = memory_hits.iter().map(|hit| hit.record.id).collect();
+        let versions: std::collections::HashMap<_, _> = memory_hits
+            .iter()
+            .map(|hit| (hit.record.id, hit.record.content.clone()))
+            .collect();
         let approved: Vec<Value> = memory_hits
             .into_iter()
             .map(|hit| {
@@ -595,15 +590,13 @@ impl MemoraService {
             "evidence".into()
         };
         output.measure()?;
+        let delivery = TaskDelivery {
+            project: self.project().to_owned(),
+            versions,
+        };
+        delivery.verify(self, &output, now)?;
         plan.issue(nav, selected)?;
-        for item in &output.evidence {
-            if item["source"] == "approved_memory"
-                && let Some(id) = item["id"].as_i64()
-            {
-                let _ = self.record_vitality(id, "memory.recall", output.head.as_deref(), q, now);
-            }
-        }
-        Ok(output)
+        Ok((output, delivery))
     }
 }
 

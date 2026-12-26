@@ -57,6 +57,7 @@ const kinds = {
 const states = {
   pending: '待审核',
   active: '已采纳',
+  source: '原始资料',
   rejected: '已拒绝',
   revoked: '已撤回',
   superseded: '已替代',
@@ -176,7 +177,7 @@ $('theme').onclick = () => {
   theme(next);
   localStorage.setItem('appearance', next);
 };
-let state = 'pending',
+let state = 'source',
   offset = 0,
   items = [],
   total = 0,
@@ -212,7 +213,7 @@ $('reviewState').innerHTML =
   '<option disabled value="_">更多状态</option>' +
   opts({
     '': '全部状态',
-    ...Object.fromEntries(Object.entries(states).slice(2)),
+    ...Object.fromEntries(Object.entries(states).slice(3)),
   });
 $('filters').onclick = () => {
   $('filterBar').hidden = !$('filterBar').hidden;
@@ -227,7 +228,7 @@ function row(m) {
       <small class="sessionName">${esc(m.session)}</small></button></div>`;
   }
   const a = m.agents[0] || 'local';
-  const checkable = multiple && m.imported && ['pending', 'active'].includes(m.state);
+  const checkable = multiple && m.imported && ['source', 'pending', 'active'].includes(m.state);
   return `<div class="choice">${checkable ? `<input aria-label="选择记忆 #${m.id}" type="checkbox" value="${m.id}" ${picked.has(m.id) ? 'checked' : ''}>` : ''}<button class="row" aria-current="${m.id === selected}" data-id="${m.id}">
    <span class="rowtop"><span class="meta">${agentIcon(a)}<strong>${m.summary ? '提炼摘要' : actor(a)}</strong><span class="tag ${m.kind}">${kinds[m.kind]}</span></span>
     ${state ? `<time title="${m.event_time ? '来源时间' : '收录时间'}">${time(m.event_time || m.observed_at, true)}</time>` : badge(m.state)}</span>
@@ -264,7 +265,7 @@ async function load(preferred, keep = false) {
   $('states')
     .querySelectorAll('button')
     .forEach((b) => b.setAttribute('aria-pressed', b.dataset.state === state));
-  const other = !['pending', 'active', 'sessions'].includes(state);
+  const other = !['source', 'pending', 'active', 'sessions'].includes(state);
   $('reviewState').setAttribute('aria-pressed', other);
   $('reviewState').value = other ? state : '_';
   const pos = queue.scrollTop;
@@ -396,7 +397,7 @@ async function openDetail(id, focus, turn) {
    <div class="meta">${agentIcon(names[0])}${actor(names[0])}${names.length > 1 ? ` 等 ${names.length} 个来源` : ''} · ${time(m.observed_at)} 收录</div>
  </div>
  <section class="articleBody scroll">
-  <div class="line"><h3>${summary ? '提炼摘要' : '记忆内容'}</h3><button class="askNote" data-ask="${m.id}">${icon('star')}追问</button><button class="iconBtn" id="copyBody" aria-label="复制记忆" title="复制记忆">${icon('copy')}</button></div>
+  <div class="line"><h3>${summary ? '提炼摘要' : m.state === 'source' ? '资料原文' : '记忆内容'}</h3><button class="askNote" data-ask="${m.id}">${icon('star')}追问</button><button class="iconBtn" id="copyBody" aria-label="复制记忆" title="复制记忆">${icon('copy')}</button></div>
   ${d.session ? sessionView(d.session) : `<div class="bodyText">${esc(m.content).replace(/\x60([^\x60\n]+)\x60/g, '<code>$1</code>')}</div>`}
   ${m.topic ? `<p>主题 · ${esc(m.topic)}</p>` : ''}
   ${m.valid_until ? `<p>有效期至 ${time(m.valid_until)}</p>` : ''}
@@ -409,11 +410,12 @@ async function openDetail(id, focus, turn) {
  </section>
  <div class="actions">
    ${pending || active ? `<button class="danger push" id="decline">${icon('x')}${pending ? '拒绝' : '撤回'}</button>` : '<span class="push"></span>'}
-   ${(pending || active) && !summary && d.evidence.some((e) => e.path !== 'proposal') ? `<button class="secondary" id="distill">${icon('star')}提炼</button>` : ''}
+   ${(m.state === 'source' || pending || active) && !summary && d.evidence.some((e) => e.path !== 'proposal') ? `<button class="secondary" id="distill">${icon('star')}提炼</button>` : ''}
    ${
+     m.state === 'source' ? `<button class="primary" id="proposeSource">提议为记忆</button>` :
      pending
        ? `<button class="primary" id="approve" ${conflict ? 'disabled' : ''}>${icon('check')}采纳记忆</button>`
-       : `<button class="secondary" id="toLab">${icon('flask')}上下文实验室</button>`
+       : `<button class="secondary" id="toLab">${icon('flask')}记忆召回预览</button>`
    }
  </div>`;
   if (d.session) {
@@ -424,6 +426,13 @@ async function openDetail(id, focus, turn) {
   }
   $('copyBody').onclick = () => copy(m.content);
   if ($('back')) $('back').onclick = () => $('inbox').classList.remove('reading');
+  if ($('proposeSource')) $('proposeSource').onclick = async () => {
+    try {
+      await api('propose_source', { id: m.id });
+      await inspectMemory(m.id);
+      toast('已提议，采纳后才能召回');
+    } catch (error) { showError(error); }
+  };
   if ($('approve')) $('approve').onclick = () => confirmAction('approve', m);
   if ($('decline')) $('decline').onclick = () => confirmAction(pending ? 'reject' : 'revoke', m);
   if ($('distill')) $('distill').onclick = () => confirmAction('distill', m);
@@ -527,9 +536,45 @@ $('sync').onclick = () => {
   else if ($('task').value.trim()) runLab().catch(showError);
   else $('task').focus();
 };
+const sourceNames = { code: '代码', history: '提交', knowledge: '知识', approved_memory: '已采纳记忆' };
+const coverageNames = { available: '已选入', no_match: '无匹配', unavailable: '不可用', unverifiable: '无法核验', budget_limited: '预算不足' };
+function showTaskPreview(data) {
+  $('matchesHeading').innerHTML = '<h3>来源覆盖</h3>';
+  $('matches').innerHTML = data.providers.map(p =>
+    `<div class="match"><strong>${sourceNames[p.source]}</strong> · ${coverageNames[p.state] || esc(p.state)}
+    <div class="meta">入选 ${p.selected} / ${p.candidates} · 预算省略 ${p.budget_omitted}</div></div>`).join('');
+  $('result').innerHTML = `<div class="hero"><button class="mobile" id="taskBack">返回</button>
+    <h2>任务上下文</h2><div class="meta">${esc(data.intent)} · ${data.used_bytes} / ${data.limit_bytes} B · 词项检索</div></div>
+    <section class="articleBody scroll">${data.evidence.map(item => {
+      const file = data.code_sources[item.file];
+      const title = file ? file.path + ':' + item.lines.join('–') : (sourceNames[item.ref.provider] || item.kind) + ' · ' + item.ref.record;
+      const body = typeof item.excerpt === 'string' ? item.excerpt : item.excerpt.content || JSON.stringify(item.excerpt, null, 2);
+      return `<details open><summary>${esc(title)}</summary><pre class="preview">${esc(body)}</pre>
+        ${item.kind === 'approved_memory' ? `<button data-memory="${Number(item.ref.record)}">查看记忆</button>` : ''}</details>`;
+    }).join('') || '<p>没有可交付的片段。请检查来源和预算。</p>'}</section>`;
+  $('taskBack').onclick = () => $('lab').classList.remove('reading');
+  $('result').querySelectorAll('[data-memory]').forEach(b => b.onclick = () => inspectMemory(+b.dataset.memory).catch(showError));
+}
+$('labMode').onchange = () => {
+  const taskMode = $('labMode').value === 'task';
+  ++labSeq;
+  trial.clear();
+  clearTimeout(labTimer);
+  $('taskInputs').hidden = !taskMode;
+  $('experiment').querySelector('button').textContent = taskMode ? '预览任务上下文' : '模拟召回';
+  $('budget').min = $('slider').min = taskMode ? 1024 : 1;
+  if (taskMode && +$('budget').value < 1024) $('budget').value = $('slider').value = 1024;
+  labStart();
+};
+$('taskInputs').onchange = () => { ++labSeq; labStart(); };
 function labStart() {
+  if ($('labMode').value === 'task') {
+    $('matches').innerHTML = $('matchesHeading').innerHTML = '';
+    $('result').innerHTML = empty('flask', '任务上下文', '选择输入和预算，查看实际选入的片段。非 Git 项目可单选记忆。预览不会记录送达。');
+    return;
+  }
   $('result').innerHTML =
-    `<div class="hero">${orbit(3)}<span class="badge">${icon('flask')} 上下文实验室</span><h2>上下文预览</h2><div class="meta">与 MCP 共用召回规则</div></div>` +
+    `<div class="hero">${orbit(3)}<span class="badge">${icon('flask')} 记忆召回预览</span><h2>上下文预览</h2><div class="meta">与 MCP 共用召回规则</div></div>` +
     empty(
       'flask',
       '哪些记忆会被带入任务？',
@@ -551,6 +596,14 @@ async function runLab() {
   if (task !== lastTask) {
     trial.clear();
     lastTask = task;
+  }
+  if ($('labMode').value === 'task') {
+    const sources = [...$('taskInputs').querySelectorAll('input:checked')].map(el => el.value);
+    if (!sources.length) throw Error('请至少选择一种输入');
+    labStart();
+    const result = await api('task_preview', { task, budget, sources, intent: $('taskIntent').value });
+    if (seq === labSeq) showTaskPreview(result);
+    return;
   }
   const r = await api('lab', { task, budget, trial: [...trial] });
   if (seq !== labSeq) return;
@@ -639,6 +692,7 @@ for (const id of ['slider', 'budget'])
   $(id).oninput = () => {
     $(id === 'budget' ? 'slider' : 'budget').value = $(id).value;
     clearTimeout(labTimer);
+    if ($('labMode').value === 'task') { ++labSeq; labStart(); return; }
     labTimer = setTimeout(() => runLab().catch(showError), 135);
   };
 document.addEventListener('keydown', (e) => {

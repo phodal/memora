@@ -142,6 +142,29 @@ enum BlobKind {
 }
 
 impl GitRepo {
+    /// A memory-only task can run outside Git. Never treat a broken or
+    /// inaccessible repository as an ordinary directory.
+    pub fn optional(project: &str) -> Result<Option<Self>> {
+        let root = Path::new(project);
+        ensure!(
+            root.is_dir() && root.canonicalize()? == root,
+            "expected canonical project"
+        );
+        for dir in root.ancestors() {
+            for marker in [".git", "HEAD"] {
+                match dir.join(marker).symlink_metadata() {
+                    Ok(_) if marker == ".git" || dir.join("objects").try_exists()? => {
+                        return Self::open(project).map(Some);
+                    }
+                    Ok(_) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub fn open(project: &str) -> Result<Self> {
         let root = Path::new(project);
         ensure!(

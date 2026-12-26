@@ -21,19 +21,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(body);
 CREATE TABLE IF NOT EXISTS support(
  summary INTEGER REFERENCES memory, observation INTEGER REFERENCES memory,
  PRIMARY KEY(summary, observation));
-DROP VIEW IF EXISTS supported_memory;
-CREATE VIEW supported_memory AS
- SELECT m.*,
- (SELECT count(*) FROM evidence e WHERE e.memory_id=m.id AND e.live)
- + (SELECT count(*) FROM support s WHERE s.summary=m.id) AS sources,
- (EXISTS (SELECT 1 FROM support s JOIN memory orig ON orig.id=s.observation
-         WHERE s.summary=m.id AND (orig.state NOT IN ('active','pending')
-           OR NOT EXISTS (SELECT 1 FROM evidence e WHERE e.memory_id=orig.id AND e.live)))
-  OR (EXISTS (SELECT 1 FROM evidence d WHERE d.memory_id=m.id AND d.agent='distill' AND d.role='pattern' AND d.live)
-      AND EXISTS (SELECT 1 FROM support s JOIN memory orig ON orig.id=s.observation
-         WHERE s.summary=m.id AND (orig.state != 'active'
-           OR NOT EXISTS (SELECT 1 FROM evidence e WHERE e.memory_id=orig.id AND e.live))))) AS missing_support
- FROM memory m;
 CREATE TABLE IF NOT EXISTS model_cache(
  project TEXT NOT NULL, digest TEXT NOT NULL, response TEXT NOT NULL,
  PRIMARY KEY(project,digest));

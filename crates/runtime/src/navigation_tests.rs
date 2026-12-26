@@ -42,7 +42,8 @@ fn global_browse_keeps_same_named_projects_distinct_and_writes_scoped() -> Resul
         )?;
         let mut c = memora_memory::MemoryStore::open(&db, &dir)?;
         c.scan(&home, false, 1)?;
-        ids.push(c.inbox(1, 1)?[0].id);
+        assert!(c.inbox(1, 1)?.is_empty());
+        ids.push(c.search(None, Some(memora_memory::State::Source), 1, 1)?[0].id);
     }
     let mut app = Workbench::open(db.clone(), home.clone(), None)?;
     let list = app.dispatch(Command::Projects, None, 2)?;

@@ -3,7 +3,7 @@ use crate::{
     MemoryStore,
     domain::sensitive,
     passage::{self, Passage},
-    store::SCOPED,
+    store::{LIBRARY, SCOPED},
 };
 use anyhow::Result;
 use rusqlite::{Connection, params};
@@ -73,6 +73,7 @@ fn digest(content: &str) -> String {
 struct Pending {
     id: i64,
     digest: String,
+    source: bool,
     passages: Vec<Passage>,
     content: String,
 }
@@ -88,7 +89,7 @@ impl MemoryStore {
         let mut pending = Vec::new();
         let backend = current_backend(&self.db)?;
         {
-            let mut stmt=self.db.prepare(&format!("{SCOPED} SELECT s.id,s.content,e.digest FROM scoped s LEFT JOIN embedding e ON e.memory_id=s.id AND e.model=?3 AND e.backend=?5 WHERE s.status='active' OR (s.status='pending' AND (?4 OR s.id IN(SELECT id FROM brief_item WHERE rank IS NOT NULL))) ORDER BY s.id"))?;
+            let mut stmt=self.db.prepare(&format!("{LIBRARY} SELECT s.id,s.content,coalesce(e.digest,(SELECT digest FROM source_embedding WHERE document_id=s.id AND backend=?5 AND model=?3 AND s.status='source' LIMIT 1)),s.status='source' FROM scoped s LEFT JOIN embedding e ON e.memory_id=s.id AND e.model=?3 AND e.backend=?5 WHERE (?4 AND s.status='source') OR s.status='active' OR (s.status='pending' AND (?4 OR s.id IN(SELECT id FROM brief_item WHERE rank IS NOT NULL))) ORDER BY s.id"))?;
             let mut rows = stmt.query(params![self.project, now, MODEL, history, backend])?;
             while let Some(r) = rows.next()? {
                 let content: String = r.get(1)?;
@@ -103,6 +104,7 @@ impl MemoryStore {
                 }
                 pending.push(Pending {
                     id: r.get(0)?,
+                    source: r.get(3)?,
                     digest,
                     passages: passage::split(&content),
                     content,
@@ -139,6 +141,28 @@ impl MemoryStore {
                     vectors.len() == record.passages.len() && !vectors.is_empty(),
                     "incomplete memory embeddings"
                 );
+                if record.source {
+                    tx.execute(
+                        "DELETE FROM source_embedding WHERE document_id=? AND backend=?",
+                        params![record.id, backend],
+                    )?;
+                    for (span, vector) in record.passages.iter().zip(vectors) {
+                        tx.execute(
+                            "INSERT INTO source_embedding VALUES(?,?,?,?,?,?,?)",
+                            params![
+                                record.id,
+                                MODEL,
+                                backend,
+                                record.digest,
+                                span.start as i64,
+                                span.end as i64,
+                                vector.bytes()
+                            ],
+                        )?;
+                    }
+                    report.indexed += 1;
+                    continue;
+                }
                 tx.execute(
                     "DELETE FROM memory_passage_embedding WHERE memory_id=? AND backend=?",
                     params![record.id, backend],
@@ -208,7 +232,12 @@ fn matches_sql() -> String {
          FROM embedding e CROSS JOIN scoped s ON s.id=e.memory_id
          LEFT JOIN memory_passage_embedding p ON p.memory_id=e.memory_id AND p.digest=e.digest AND p.backend=e.backend
          WHERE e.model=?3 AND e.backend=?5 AND (s.state='active' OR ?4)
-           AND (s.status='active' OR (?4 AND s.status='pending'))"
+           AND (s.status='active' OR (?4 AND s.status IN ('pending','source')))
+         UNION ALL SELECT e.document_id,e.start_byte,e.end_byte,e.vector FROM source_embedding e
+         JOIN source_document d ON d.id=e.document_id
+         WHERE ?4 AND d.project=?1 AND e.model=?3 AND e.backend=?5
+         AND EXISTS(SELECT 1 FROM source_record r WHERE r.document_id=d.id AND r.live)
+         AND NOT EXISTS(SELECT 1 FROM memory m WHERE m.id=d.id AND m.state!='source')"
     )
 }
 

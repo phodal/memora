@@ -97,6 +97,7 @@ fn approved_memory_enters_pack_and_pending_does_not() -> Result<()> {
     service.review(approved, Review::Approve, "owner", 3)?;
     let prepared =
         service.work_handoff_prepare("claude", &prepare_request("memory-pack"), false, 4)?;
+    assert!(service.vitality(approved)?.is_empty());
     let page = service.work_handoff_context(
         &prepared.handoff_id,
         Some("memory_context"),
@@ -104,6 +105,7 @@ fn approved_memory_enters_pack_and_pending_does_not() -> Result<()> {
         None,
         5,
     )?;
+    assert_eq!(service.vitality(approved)?.len(), 1);
     let text = page.content.to_string();
     assert!(text.contains("Approved payment retry"));
     assert!(!text.contains("Pending payment retry"));
@@ -578,5 +580,74 @@ fn refresh_preserves_context_request_hints() -> Result<()> {
     let text = page.content.to_string();
     assert!(text.contains("retry.rs"));
     assert!(text.contains("PaymentState") || text.contains("session_evidence"));
+    Ok(())
+}
+
+#[test]
+fn imported_session_in_handoff_is_local_scoped_and_revocable() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().canonicalize()?;
+    let dir = path.join(".codex/sessions");
+    fs::create_dir_all(&dir)?;
+    let mut service = MemoraService::open(":memory:", &path)?;
+    for session in ["selected", "other"] {
+        let header = serde_json::json!({"type":"session_meta","payload":{"cwd":path}});
+        let msg = serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":format!("payment retry {session}")}});
+        fs::write(
+            dir.join(format!("{session}.jsonl")),
+            format!("{header}\n{msg}\n"),
+        )?;
+    }
+    service.scan(&path, false, 1)?;
+    let mut request = prepare_request("scope");
+    request.context_request.include_sessions = true;
+    request
+        .source_session
+        .as_mut()
+        .unwrap()
+        .imported_session_ref = Some(memora_handoff::imported_session_token(
+        "codex",
+        "selected.jsonl",
+    ));
+    let pack = service.work_handoff_prepare("owner", &request, false, 2)?;
+    let local = |db: &MemoraService| {
+        db.work_handoff_context(&pack.handoff_id, Some("progress"), None, None, 3)
+    };
+    let text = local(&service)?.content.to_string();
+    assert!(text.contains("payment retry selected"), "{text}");
+    assert!(!text.contains("payment retry other"));
+    assert!(
+        service
+            .agent_handoff_context(&pack.handoff_id, Some("progress"), None, None, false, 3)
+            .is_err()
+    );
+    fs::remove_file(dir.join("selected.jsonl"))?;
+    service.scan(&path, false, 3)?;
+    assert!(local(&service).is_err());
+    Ok(())
+}
+
+#[cfg(feature = "code")]
+#[test]
+fn agent_cannot_replay_a_code_pack_after_losing_code_access() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    init_repo(dir.path());
+    let service = MemoraService::open(":memory:", dir.path())?;
+    let mut request = prepare_request("code-scope");
+    request.context_request.query = Some("work".into());
+    let pack = service.work_handoff_prepare("owner", &request, true, 1)?;
+    let read = |section, code| {
+        service.agent_handoff_context(&pack.handoff_id, Some(section), None, None, code, 2)
+    };
+    assert!(
+        read("code_context", true)?
+            .content
+            .to_string()
+            .contains("fn work")
+    );
+    for section in ["code_context", "all", "evidence"] {
+        assert!(read(section, false).is_err());
+    }
+    assert!(read("task", false).is_ok());
     Ok(())
 }

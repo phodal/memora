@@ -13,7 +13,7 @@ pub struct MemoryExcerpt {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Context {
+pub struct MemoryRecallResult {
     pub text: String,
     pub selected: Vec<i64>,
     pub over_budget: Vec<i64>,
@@ -60,7 +60,7 @@ fn line(memory: &Memory, ranges: &[Passage]) -> Option<String> {
     ))
 }
 
-impl Context {
+impl MemoryRecallResult {
     pub fn passages_for(&self, id: i64) -> &[Passage] {
         self.excerpts
             .iter()

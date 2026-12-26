@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/memory",
+    "crates/source",
     "crates/context",
     "crates/code",
     "crates/maxscore",

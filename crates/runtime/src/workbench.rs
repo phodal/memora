@@ -140,6 +140,15 @@ pub enum Command {
         content: String,
         replaces: Option<i64>,
     },
+    ProposeSource {
+        id: i64,
+    },
+    TaskPreview {
+        task: String,
+        intent: String,
+        budget: usize,
+        sources: Vec<String>,
+    },
     Distill {
         ids: Vec<i64>,
         content: String,
@@ -207,7 +216,7 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             json!({})
         }
         Command::Timeline => {
-            let mut stmt=store.connection().prepare("SELECT a.memory_id,a.at,a.action,b.title,substr(m.content,1,160),m.replaces FROM audit a JOIN memory m ON m.id=a.memory_id LEFT JOIN brief_item b ON b.id=m.id WHERE m.project=? AND (a.action!='proposed' OR b.id IS NOT NULL OR EXISTS(SELECT 1 FROM support WHERE summary=m.id)) ORDER BY a.at DESC,a.rowid DESC LIMIT 120")?;
+            let mut stmt=store.connection().prepare("SELECT a.memory_id,a.at,a.action,b.title,substr(m.content,1,160),m.replaces FROM audit a JOIN memory m ON m.id=a.memory_id LEFT JOIN brief_item b ON b.id=m.id WHERE m.project=? AND (a.action!='proposed' OR b.id IS NOT NULL OR EXISTS(SELECT 1 FROM library_support WHERE summary=m.id)) ORDER BY a.at DESC,a.rowid DESC LIMIT 120")?;
             let events=stmt.query_map([store.project()],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"at":r.get::<_,i64>(1)?,"action":r.get::<_,String>(2)?,"title":r.get::<_,Option<String>>(3)?,"content":r.get::<_,String>(4)?,"replaces":r.get::<_,Option<i64>>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
             json!({"events":events})
         }
@@ -238,12 +247,13 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
                     LEFT JOIN recall_hint h ON h.memory_id=s.id
                     LEFT JOIN personal_pin p ON p.memory_id=s.id
                     WHERE b.rank IS NOT NULL OR s.state='active'
-                       OR (b.id IS NULL AND EXISTS(SELECT 1 FROM support WHERE summary=s.id))
+                       OR (s.state='pending' AND EXISTS(SELECT 1 FROM source_document WHERE id=s.id))
+                       OR (b.id IS NULL AND EXISTS(SELECT 1 FROM library_support WHERE summary=s.id))
                     ORDER BY b.rank IS NULL,b.rank,s.id DESC"
             ))?;
-            let mut sources = store
-                .connection()
-                .prepare("SELECT observation FROM support WHERE summary=? ORDER BY observation")?;
+            let mut sources = store.connection().prepare(
+                "SELECT observation FROM library_support WHERE summary=? ORDER BY observation",
+            )?;
             let mut rows = stmt.query(params![store.project(), now])?;
             while let Some(r) = rows.next()? {
                 let m = memory(r)?;
@@ -296,6 +306,7 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             search,
             offset,
         } => {
+            let library = memora_memory::store::LIBRARY;
             let (metric, scores) = search_scores(
                 store.connection(),
                 store.project(),
@@ -318,9 +329,9 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
                 .transpose()?;
             let filter="WHERE (?3 IS NULL OR status=?3)
                     AND (?4 IS NULL OR kind=?4)
-                    AND (?5 IS NULL OR EXISTS(SELECT 1 FROM evidence e WHERE e.agent=?5 AND
-                        (e.memory_id=scoped.id OR e.memory_id IN (SELECT observation FROM support WHERE summary=scoped.id))))
-                    AND (?6 IS NULL OR id IN (SELECT rowid FROM terms WHERE terms MATCH ?6) OR id IN (SELECT value FROM json_each(?7)))";
+                    AND (?5 IS NULL OR EXISTS(SELECT 1 FROM library_evidence e WHERE e.agent=?5 AND
+                        (e.memory_id=scoped.id OR e.memory_id IN (SELECT observation FROM library_support WHERE summary=scoped.id))))
+                    AND (?6 IS NULL OR id IN (SELECT rowid FROM terms WHERE terms MATCH ?6 UNION SELECT rowid FROM source_terms WHERE source_terms MATCH ?6) OR id IN (SELECT value FROM json_each(?7)))";
             let args = params![
                 store.project(),
                 now,
@@ -331,17 +342,17 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
                 neighbors
             ];
             let mut total: i64 = store.connection().query_row(
-                &format!("{SCOPED} SELECT count(*) FROM scoped {filter}"),
+                &format!("{library} SELECT count(*) FROM scoped {filter}"),
                 args,
                 |r| r.get(0),
             )?;
-            let sql=format!("{SCOPED}
+            let sql=format!("{library}
                     SELECT id,kind,content,topic,status,observed_at,valid_from,valid_until,replaces,sources,
-                    (SELECT group_concat(DISTINCT agent) FROM evidence e WHERE e.memory_id=scoped.id
-                       OR e.memory_id IN (SELECT observation FROM support WHERE summary=scoped.id)),
-                    (SELECT max(event_time) FROM evidence e WHERE e.memory_id=scoped.id),
-                    EXISTS(SELECT 1 FROM support WHERE summary=scoped.id) AS summary,
-                    EXISTS(SELECT 1 FROM evidence e WHERE e.memory_id=scoped.id AND path!='proposal' AND live)
+                    (SELECT group_concat(DISTINCT agent) FROM library_evidence e WHERE e.memory_id=scoped.id
+                       OR e.memory_id IN (SELECT observation FROM library_support WHERE summary=scoped.id)),
+                    (SELECT max(event_time) FROM library_evidence e WHERE e.memory_id=scoped.id),
+                    EXISTS(SELECT 1 FROM library_support WHERE summary=scoped.id) AS summary,
+                    EXISTS(SELECT 1 FROM library_evidence e WHERE e.memory_id=scoped.id AND path!='proposal' AND live)
                     FROM scoped {filter}
                     ORDER BY coalesce((SELECT key FROM json_each(?7) WHERE value=scoped.id),64),summary DESC,topic IS NOT NULL DESC,
                      row_number() OVER (PARTITION BY kind ORDER BY length(content) BETWEEN 48 AND 450 DESC,id DESC),
@@ -371,7 +382,9 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             } else if ranked_search && !scores.is_empty() {
                 let candidates = items
                     .iter()
-                    .filter(|e| matches!(e.item.state, State::Pending | State::Active))
+                    .filter(|e| {
+                        matches!(e.item.state, State::Source | State::Pending | State::Active)
+                    })
                     .map(|e| e.item.clone())
                     .collect();
                 let selected = rerank.select(store.connection(), &search, candidates);
@@ -422,6 +435,7 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
         }
         Command::Detail { id, occurrence } => {
             let mut detail = serde_json::to_value(store.explain(id, now)?)?;
+            detail["source_refs"] = json!(store.source_refs(id)?);
             if let Some(key) = occurrence {
                 let window = ContextEngine::for_store(store).session_window(key, 3, 4)?;
                 ensure!(
@@ -438,6 +452,8 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             content,
             replaces,
         } => json!({"id":store.suggest(ids,content,replaces,now)?}),
+        Command::ProposeSource { id } => json!({"id":store.propose_source(id,"local",now)?}),
+        Command::TaskPreview { .. } => unreachable!("handled by workbench"),
         Command::Distill { ids, content, kind } => {
             json!({"id":store.distill("local",ids,content,kind,now)?})
         }
@@ -520,8 +536,8 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             };
             let mut results = inspection.results;
             let mut sources = store.connection().prepare(
-                    "SELECT DISTINCT agent FROM evidence WHERE memory_id=?1
-                     OR memory_id IN (SELECT observation FROM support WHERE summary=?1) ORDER BY agent"
+                    "SELECT DISTINCT agent FROM library_evidence WHERE memory_id=?1
+                     OR memory_id IN (SELECT observation FROM library_support WHERE summary=?1) ORDER BY agent"
                 )?;
             let mut agents = std::collections::BTreeMap::new();
             let mut cost = std::collections::BTreeMap::new();
@@ -824,6 +840,47 @@ impl Workbench {
             }
             return Ok(data);
         }
+        if let Command::TaskPreview {
+            task,
+            intent,
+            budget,
+            sources,
+        } = cmd
+        {
+            let path = self
+                .library
+                .db
+                .path()
+                .filter(|p| !p.is_empty())
+                .context("需要本地数据库")?;
+            let service = crate::MemoraService::open(path, &project)?;
+            anyhow::ensure!(
+                service.project() == project,
+                "项目路径已变更，请重新选择项目"
+            );
+            let sources = sources
+                .iter()
+                .map(|s| crate::ContextInput::parse(s))
+                .collect::<Result<Vec<_>>>()?;
+            let result = service.preview_task(
+                crate::TaskRequest {
+                    query: &task,
+                    intent: &intent,
+                    budget,
+                    sessions: false,
+                    semantic: false,
+                    workspace: "default",
+                },
+                crate::TaskEvidenceOptions {
+                    sources: &sources,
+                    expected_head: None,
+                    review_base: None,
+                },
+                now,
+                None,
+            )?;
+            return Ok(serde_json::to_value(result)?);
+        }
         if let Command::CodeStatus { activate } = cmd {
             if activate {
                 if let Some(mt) = &mut self.translator {
@@ -918,7 +975,7 @@ impl Workbench {
                                         report.errors.len()
                                     );
                                     if !combined || (report.observations == 0 && !c.connection().query_row(
-                                        "SELECT EXISTS(SELECT 1 FROM memory m JOIN evidence e ON e.memory_id=m.id WHERE m.project=? AND e.live AND e.path!='proposal')",
+                                        "SELECT EXISTS(SELECT 1 FROM library_memory m JOIN library_evidence e ON e.memory_id=m.id WHERE m.project=? AND e.live AND e.path!='proposal')",
                                         [c.project()], |r| r.get::<_, bool>(0))?) {
                                         return Ok(());
                                     }
@@ -1035,6 +1092,33 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn preview_refuses_rebound_project_path() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        std::fs::create_dir(&a)?;
+        std::fs::create_dir(&b)?;
+        let mut bench = Workbench::open(
+            dir.path().join("local.db"),
+            dir.path().to_owned(),
+            Some(a.clone()),
+        )?;
+        let scope = bench.library.initial;
+        let preview = || Command::TaskPreview {
+            task: "sandbox".into(),
+            intent: "should".into(),
+            budget: 4096,
+            sources: vec!["approved_memory".into()],
+        };
+        bench.dispatch(preview(), scope, 1)?;
+        std::fs::remove_dir(&a)?;
+        std::os::unix::fs::symlink(&b, &a)?;
+        assert!(bench.dispatch(preview(), scope, 2).is_err());
+        Ok(())
+    }
+
     #[test]
     fn inbox_filters_and_summary_provenance_share_project_scope() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -1044,7 +1128,7 @@ mod tests {
         let mut db = MemoryStore::open(&path, dir.path())?;
         db.scan(dir.path(), false, 1)?;
         let inbox = || Command::Inbox {
-            state: Some(State::Pending),
+            state: None,
             kind: None,
             agent: Some("project".into()),
             search: "engine".into(),

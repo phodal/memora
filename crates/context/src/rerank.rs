@@ -5,9 +5,9 @@ use memora_memory::{Memory, domain::sensitive, passage};
 use memora_model::{LlamaRerank, Rerank as ModelRerank};
 use std::collections::HashMap;
 
-pub use memora_model::RERANK_MODEL as MODEL;
 /// Bound the number of documents sent to the cross-encoder, independently of the output budget.
-pub const POOL: usize = 16;
+pub use memora_memory::retrieval::RERANK_POOL as POOL;
+pub use memora_model::RERANK_MODEL as MODEL;
 const RRF_K: f32 = 60.;
 
 fn infer(

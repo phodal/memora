@@ -64,7 +64,7 @@ pub fn verify(service: &MemoraService, actor: &str, now: i64) -> Result<VerifyRe
     let mut memories = Vec::new();
     let mut stmt = service
         .connection()
-        .prepare("SELECT id FROM memory WHERE project=? ORDER BY id")?;
+        .prepare("SELECT id FROM memory WHERE project=? AND state!='source' ORDER BY id")?;
     let ids = stmt
         .query_map([service.project()], |r| r.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -130,7 +130,10 @@ fn verify_memory(service: &MemoraService, id: i64, now: i64) -> Result<MemoryVer
     }
 
     let mut saw_verified = false;
-    let mut stale = false;
+    let mut stale = explained.memory.state == memora_memory::State::Stale;
+    if stale {
+        reasons.push("memory support is stale".into());
+    }
     let mut orphaned = false;
     let mut unverifiable = false;
     for evidence in &explained.evidence {
@@ -162,7 +165,7 @@ fn verify_memory(service: &MemoraService, id: i64, now: i64) -> Result<MemoryVer
 
     for observation in &explained.observations {
         let exists: bool = service.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM memory WHERE id=?)",
+            "SELECT EXISTS(SELECT 1 FROM library_memory WHERE id=?)",
             [observation],
             |r| r.get(0),
         )?;
@@ -180,7 +183,10 @@ fn verify_memory(service: &MemoraService, id: i64, now: i64) -> Result<MemoryVer
             orphaned = true;
             reasons.push(format!("support {observation} has no live evidence"));
         }
-        if !matches!(observed.memory.state, State::Active | State::Pending) {
+        if !matches!(
+            observed.memory.state,
+            State::Source | State::Active | State::Pending
+        ) {
             stale = true;
             reasons.push(format!(
                 "support {observation} is {:?}",
@@ -237,14 +243,15 @@ fn evidence_owner_content(
     let owner: Option<i64> = service
         .connection()
         .query_row(
-            "SELECT memory_id FROM evidence
-             WHERE agent=? AND path=? AND position=? AND hash=?
+            "SELECT memory_id FROM library_evidence e JOIN library_memory m ON m.id=e.memory_id
+             WHERE agent=? AND path=? AND position=? AND hash=? AND m.project=?
              LIMIT 1",
             rusqlite::params![
                 evidence.agent,
                 evidence.path,
                 evidence.position,
-                evidence.hash
+                evidence.hash,
+                service.project()
             ],
             |r| r.get(0),
         )
@@ -338,7 +345,7 @@ fn session_resolves(service: &MemoraService, session: &str) -> Result<bool> {
     }
     if db
         .prepare(
-            "SELECT 1 FROM evidence e JOIN memory m ON m.id=e.memory_id
+            "SELECT 1 FROM library_evidence e JOIN library_memory m ON m.id=e.memory_id
              WHERE m.project=? AND e.live=1 AND e.agent!='distill'
                AND (
                  e.path LIKE '%/' || ? OR e.path LIKE '%\\' || ?
@@ -524,14 +531,14 @@ fn integrity(service: &MemoraService) -> Result<IntegrityReport> {
         |r| r.get(0),
     )?;
     let support_count: i64 = db.query_row(
-        "SELECT count(*) FROM support s JOIN memory m ON m.id=s.summary WHERE m.project=?",
+        "SELECT count(*) FROM library_support s JOIN memory m ON m.id=s.summary WHERE m.project=?",
         [project],
         |r| r.get(0),
     )?;
     let dangling_support: i64 = db.query_row(
-        "SELECT count(*) FROM support s
+        "SELECT count(*) FROM library_support s
          LEFT JOIN memory a ON a.id=s.summary
-         LEFT JOIN memory b ON b.id=s.observation
+         LEFT JOIN library_memory b ON b.id=s.observation
          WHERE a.id IS NULL OR b.id IS NULL",
         [],
         |r| r.get(0),

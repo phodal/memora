@@ -217,8 +217,8 @@ impl MemoryStore {
         let mut seen = BTreeMap::new();
         let mut aliases: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
         {
-            let mut stmt=self.db.prepare("SELECT m.id,m.content,min(e.role) FROM memory m JOIN evidence e ON e.memory_id=m.id
-                WHERE m.project=? AND m.state IN ('pending','active') AND e.live AND e.path!='proposal'
+            let mut stmt=self.db.prepare("SELECT m.id,m.content,min(e.role) FROM library_memory m JOIN library_evidence e ON e.memory_id=m.id
+                WHERE m.project=? AND m.state IN ('pending','active','source') AND e.live AND e.path!='proposal' AND e.agent!='distill' AND e.role IN ('user','assistant','document') AND NOT EXISTS(SELECT 1 FROM library_support WHERE summary=m.id)
                 GROUP BY m.id ORDER BY m.id")?;
             let mut rows = stmt.query([&self.project])?;
             while let Some(row) = rows.next()? {
@@ -852,7 +852,7 @@ mod tests {
         assert!(center.inbox(20, 10)?.is_empty());
         assert_eq!(active_ids(&center, "beta", 10)?, [right]);
         assert_eq!(active_ids(&center, "release", 10)?, [revised]);
-        assert_eq!(center.explain(t, 10)?.memory.state, State::Pending);
+        assert_eq!(center.explain(t, 10)?.memory.state, State::Source);
         Ok(())
     }
 }
