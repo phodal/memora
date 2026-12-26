@@ -336,16 +336,19 @@ fn score(
         // A runner-up in this clause is not an independent missing topic.
         pools[inputs.sentence_count + clause].covered = true;
     }
-    if allow_second && let Some(review) = second::Review::plan(task, &primary, &scores) {
-        return match review.check(task, pending, settings.rerank, start, &mut scores) {
-            Ok(()) => Ok((scores, true, false)),
-            Err(_) => Ok((scores, false, false)),
-        };
-    }
     if allow_second
         && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED
-        && let Some((query, pool)) = second::pick(task, &inputs, pools, &scores)
+        && let Some(pass) = second::plan(task, &inputs, pools, &primary, &scores)
     {
+        let (query, pool) = match pass {
+            second::Pass::Review(review) => {
+                return match review.check(task, pending, settings.rerank, start, &mut scores) {
+                    Ok(()) => Ok((scores, true, false)),
+                    Err(_) => Ok((scores, false, false)),
+                };
+            }
+            second::Pass::Recover(query, pool) => (query, pool),
+        };
         match pool.confirm(pending, query, settings.rerank, start) {
             Ok(Some(index)) => scores[index] = MIN_COSINE,
             Ok(None) => (),

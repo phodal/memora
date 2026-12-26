@@ -8,7 +8,7 @@ use super::{
     vectors,
 };
 use memora_model::{LlamaRerank, Rerank, client_with_timeout};
-pub(super) use review::Review;
+use review::Review;
 use std::time::{Duration, Instant};
 
 const MAX_CANDIDATES: usize = 3;
@@ -28,9 +28,32 @@ pub(super) struct Pool {
     candidates: Vec<Candidate>,
 }
 
+pub(super) enum Pass<'a> {
+    Review(Review),
+    Recover(&'a str, Pool),
+}
+
+pub(super) fn plan<'a>(
+    task: &'a str,
+    inputs: &Inputs<'a>,
+    pools: Vec<Pool>,
+    primary: &[[f32; 3]],
+    scores: &[f32],
+) -> Option<Pass<'a>> {
+    let recovery = pick(task, inputs, pools, scores).map(|(q, p)| Pass::Recover(q, p));
+    // An uncovered clause takes priority over rechecking the one known hit.
+    // With no hits, prefer a whole-question review over legacy recovery.
+    if recovery.is_some() && scores.iter().any(|s| *s >= MIN_COSINE) {
+        return recovery;
+    }
+    Review::plan(task, primary, scores)
+        .map(Pass::Review)
+        .or(recovery)
+}
+
 // Compare only documents and query text from the same embedding input.
 // A client sometimes appends output instructions after the question mark.
-pub(super) fn pick<'a>(
+fn pick<'a>(
     task: &'a str,
     inputs: &Inputs<'a>,
     mut pools: Vec<Pool>,
@@ -210,6 +233,25 @@ mod tests {
             semantic: true,
             group: false,
         }
+    }
+
+    #[test]
+    fn a_weak_hit_cannot_consume_the_pass_for_an_uncovered_action() {
+        let task = "Run the checks and review the docs";
+        let inputs = Inputs::new(task, true);
+        let mut pools: Vec<_> = inputs.raw.iter().map(|_| Pool::default()).collect();
+        let last = pools.last_mut().unwrap();
+        last.consider(1, [0.50, 0.59, 0.57], false);
+        let signals = [[0.55; 3]; 2];
+        let scores = [0.63, 0.0];
+        assert!(matches!(
+            Review::plan(task, &signals, &scores),
+            Some(Review::CheckHit(0))
+        ));
+        assert!(matches!(
+            plan(task, &inputs, pools, &signals, &scores),
+            Some(Pass::Recover("review the docs", _))
+        ));
     }
 
     #[test]
