@@ -38,6 +38,7 @@ pub(super) fn plan<'a>(
     inputs: &Inputs<'a>,
     pools: Vec<Pool>,
     primary: &[[f32; 3]],
+    rules: &[&Rule],
     scores: &[f32],
 ) -> Option<Pass<'a>> {
     let recovery = pick(task, inputs, pools, scores).map(|(q, p)| Pass::Recover(q, p));
@@ -46,7 +47,7 @@ pub(super) fn plan<'a>(
     if recovery.is_some() && scores.iter().any(|s| *s >= MIN_COSINE) {
         return recovery;
     }
-    Review::plan(task, primary, scores)
+    Review::for_rules(task, primary, scores, rules)
         .map(Pass::Review)
         .or(recovery)
 }
@@ -223,7 +224,7 @@ impl Pool {
 mod tests {
     use super::*;
 
-    fn rule(i: i64) -> Rule {
+    pub(super) fn rule(i: i64) -> Rule {
         Rule {
             id: i,
             condition: format!("topic {i}"),
@@ -249,7 +250,7 @@ mod tests {
             Some(Review::CheckHit(0))
         ));
         assert!(matches!(
-            plan(task, &inputs, pools, &signals, &scores),
+            plan(task, &inputs, pools, &signals, &[], &scores),
             Some(Pass::Recover("review the docs", _))
         ));
     }

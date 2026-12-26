@@ -338,7 +338,7 @@ fn score(
     }
     if allow_second
         && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED
-        && let Some(pass) = second::plan(task, &inputs, pools, &primary, &scores)
+        && let Some(pass) = second::plan(task, &inputs, pools, &primary, pending, &scores)
     {
         let (query, pool) = match pass {
             second::Pass::Review(review) => {
@@ -359,7 +359,7 @@ fn score(
     Ok((scores, true, coverage::checked_pair(task, &clauses)))
 }
 
-fn across_languages(query: &str, summary: &str) -> bool {
+pub(super) fn across_languages(query: &str, summary: &str) -> bool {
     matches!(
         (script(query), script(summary)),
         (Script::Han, Script::Latin) | (Script::Latin, Script::Han)
