@@ -216,6 +216,17 @@ fn score(
     } else {
         super::queries::asks_separately(task).then_some(inputs.sentence_count)
     };
+    let extend = allow_second && !super::queries::excluded(task);
+    let leading_action = extend && actions::asks_about_action(task);
+    let intents = if extend && pending.iter().any(|r| script(&r.content) == Script::Han) {
+        inputs
+            .raw
+            .iter()
+            .map(|text| super::english::Intent::classify(task, text))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let mut scores: Vec<_> = pending
         .iter()
         .zip(conditions)
@@ -228,6 +239,19 @@ fn score(
                 let signals = similarities(query, &terms.original);
                 let fragment = i >= inputs.sentence_count;
                 let mut score = standalone(signals, cross, fragment);
+                if score < MIN_COSINE
+                    && cross
+                    && intents.get(i).is_some_and(|intent| {
+                        intent.supports(signals, &rule.content, || {
+                            terms
+                                .event
+                                .as_ref()
+                                .map(|pair| pair.each_ref().map(|v| cosine(query, v)))
+                        })
+                    })
+                {
+                    score = MIN_COSINE;
+                }
                 let mut context = None;
                 if score < MIN_COSINE
                     && (cross || (fragment && !clauses.is_empty()))
@@ -239,15 +263,16 @@ fn score(
                         score = corroborated(signals, evidence[0], evidence[1], focus, fragment);
                     }
                     if cross
-                        && event_scope.is_some_and(|start| i >= start)
+                        && (event_scope.is_some_and(|start| i >= start)
+                            || (leading_action && i == inputs.sentence_count))
                         && score < MIN_COSINE
                         && let Some(event) = &terms.event
                         && actions::completed(text)
-                        && actions::supports(
-                            signals,
-                            evidence[1],
-                            event.each_ref().map(|v| cosine(query, v)),
-                        )
+                        && {
+                            let pair = event.each_ref().map(|v| cosine(query, v));
+                            actions::supports(signals, evidence[1], pair)
+                                || actions::supports_result(text, signals, evidence[1], pair)
+                        }
                     {
                         score = MIN_COSINE;
                     }

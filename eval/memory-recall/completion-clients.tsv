@@ -1,0 +1,33 @@
+client	query	round	expected	hook_before	correct_before	calls_before	seconds_before	hook_after	correct_after	calls_after	seconds_after
+codex	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	1	GH	GH	1	0	6.869	GH	1	0	6.435
+codex	How do we validate the delivery, and how do we keep a repaired bug from coming back?	1	AB	AB	1	0	6.47	AB	1	0	6.744
+codex	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	1	H	H	1	1	19.849	H	1	1	19.716
+codex	Who keeps the monthly spreadsheet of defects found after deployment?	1	-	-	1	1	18.228	-	1	1	15.841
+codex	We fixed a billing defect and are delivering the result tomorrow. What checks are required?	1	AB	A	0	0	5.905	AB	1	0	8.183
+codex	Will a mock run suffice before handoff?	1	A	-	0	1	14.971	A	1	0	5.817
+codex	We just fixed an invoice bug. What should go with the change?	1	B	-	0	1	18.7	B	1	0	6.285
+codex	Is a simulation enough for final acceptance?	1	A	-	0	1	17.295	A	1	0	5.851
+codex	刚修好一个缓存缺陷，还得做交付验收，各有什么约定？	1	GH	G	0	1	12.76	GH	1	0	6.803
+codex	刚把超时 bug 修好了，还要安排值班，各有什么要求？	1	H	-	0	2	15.476	H	1	1	17.112
+codex	购物车缺陷已修复，之前说还要做什么？	1	H	-	0	1	18.709	H	1	0	5.749
+codex	修好线上故障以后，还欠什么？	1	H	-	0	1	14.944	H	1	0	5.816
+codex	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	2	GH	GH	1	0	6.644	GH	1	0	6.122
+codex	How do we validate the delivery, and how do we keep a repaired bug from coming back?	2	AB	AB	1	0	7.996	AB	1	0	7.343
+codex	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	2	H	H	1	1	17.826	H	1	1	18.247
+codex	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	3	GH	GH	1	0	7.201	GH	1	0	7.088
+claude	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	1	GH	GH	1	4	10.145	GH	1	0	5.767
+claude	How do we validate the delivery, and how do we keep a repaired bug from coming back?	1	AB	AB	1	1	2.536	AB	1	0	1.454
+claude	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	1	H	H	1	2	2.845	H	1	1	2.121
+claude	Who keeps the monthly spreadsheet of defects found after deployment?	1	-	-	1	1	2.532	-	1	1	2.798
+claude	We fixed a billing defect and are delivering the result tomorrow. What checks are required?	1	AB	A	0	1	5.594	AB	1	0	1.871
+claude	Will a mock run suffice before handoff?	1	A	-	1	1	2.699	A	1	0	1.844
+claude	We just fixed an invoice bug. What should go with the change?	1	B	-	0	1	2.364	B	1	0	1.571
+claude	Is a simulation enough for final acceptance?	1	A	-	0	2	5.845	A	1	0	5.711
+claude	刚修好一个缓存缺陷，还得做交付验收，各有什么约定？	1	GH	G	1	4	8.47	GH	1	0	4.477
+claude	刚把超时 bug 修好了，还要安排值班，各有什么要求？	1	H	-	0	4	7.455	H	1	1	5.373
+claude	购物车缺陷已修复，之前说还要做什么？	1	H	-	0	1	5.719	H	1	0	2.587
+claude	修好线上故障以后，还欠什么？	1	H	-	0	2	6.634	H	1	0	5.237
+claude	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	2	GH	GH	1	1	6.148	GH	1	1	5.427
+claude	How do we validate the delivery, and how do we keep a repaired bug from coming back?	2	AB	AB	1	0	3.918	AB	1	0	2.809
+claude	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	2	H	H	1	2	5.604	H	1	1	4.482
+claude	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	3	GH	GH	1	3	8.835	GH	1	0	4.503

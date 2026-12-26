@@ -42,7 +42,9 @@ struct Entry {
 
 fn identity(port: u16, rule: &Rule, event: bool) -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
-    if event {
+    if event && !rule.english() {
+        hash.update(b"shared-v5-han-event");
+    } else if event {
         hash.update(b"shared-v4-event-pair");
     } else if rule.english() {
         hash.update(b"shared-v3-purpose");
@@ -217,8 +219,14 @@ fn batch(
                         focus(&r.content).text(),
                     ]
                 });
-                let event =
-                    recurring_event(r).map(|event| [event.to_owned(), format!("已完成：{event}")]);
+                let event = recurring_event(r).map(|event| {
+                    let completed = if r.english() {
+                        format!("已完成：{event}")
+                    } else {
+                        format!("We just finished {event}")
+                    };
+                    [event.to_owned(), completed]
+                });
                 (r, statement, contextual, event)
             })
             .collect::<Vec<_>>();
@@ -505,6 +513,24 @@ mod tests {
             encoded(texts, 0)
         })?;
         assert_eq!(count()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn cache_chinese_event_without_allocating_english_purpose_vectors() -> Result<()> {
+        let (db, mut rule) = fixture()?;
+        rule.content = "更新依赖时提交锁文件".into();
+        db.execute("UPDATE shared_grant SET summary=?1", [&rule.content])?;
+        batch(&db, 123, &["a"], &[&rule], |texts, _| {
+            assert_eq!(&texts[5..], ["更新依赖", "We just finished 更新依赖"]);
+            encoded(texts, 0)
+        })?;
+        let entry = read(&db, 123, &rule).unwrap();
+        assert!(entry.vectors.event.is_some());
+        assert!(entry.vectors.contextual.is_none());
+        assert!(read(&db, 124, &rule).is_none());
+        db.execute("UPDATE shared_grant SET revoked=1", [])?;
+        assert!(read(&db, 123, &rule).is_none());
         Ok(())
     }
 }

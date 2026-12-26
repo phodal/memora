@@ -152,17 +152,22 @@ fn clauses(mut s: &str) -> impl Iterator<Item = &str> {
                 return Some(part);
             }
             if let Some(sep) = [
-                "以及", "并且", "同时", "另外", "还有", "然后", "、", "，", ", ", " and ", "和",
-                "与", "并",
+                "以及", "并且", "同时", "另外", "还有", "然后", "、", "，", ", ", " and ", ". ",
+                "和", "与", "并",
             ]
             .into_iter()
             .find(|sep| rest.starts_with(sep))
             {
                 let part = &s[..i];
-                if (sep == "并"
-                    && (part.ends_with(['合', '归'])
-                        || rest.starts_with("并行")
-                        || rest.starts_with("并发")))
+                // An English period is ambiguous (versions, initials,
+                // abbreviations). Only split a leading completed action.
+                if (sep == ". "
+                    && !(super::english::past_action(part)
+                        && super::english::related_question(&rest[sep.len()..])))
+                    || (sep == "并"
+                        && (part.ends_with(['合', '归'])
+                            || rest.starts_with("并行")
+                            || rest.starts_with("并发")))
                     || (sep == "与" && part.ends_with('参'))
                 {
                     continue;
@@ -467,5 +472,20 @@ mod tests {
             clauses("修改依赖并升级工具").collect::<Vec<_>>(),
             ["修改依赖", "升级工具"]
         );
+    }
+
+    #[test]
+    fn english_period_only_separates_a_related_action() {
+        assert_eq!(
+            clauses("We revised the API. What else is needed?").next(),
+            Some("We revised the API")
+        );
+        for text in [
+            "We revised the API. Who orders lunch?",
+            "We use v1.2. What is next?",
+            "We have not revised it. What is next?",
+        ] {
+            assert_eq!(clauses(text).count(), 1, "{text}");
+        }
     }
 }
