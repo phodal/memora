@@ -417,7 +417,7 @@ pub(super) async fn serve_async(
         guidance::configure(&mut route.attr, compact_tools, !grants.is_empty());
         if recall_only {
             route.attr.description = Some(
-                "Search recorded conventions if no Memora prompt records were supplied or a distinct topic is missing. Prompt records are already a lookup result. Answer covered topics directly without this tool. Search each missing topic once, preserving constraints. Do not retry a miss. Default budget is 4096 bytes.".into(),
+                "Look up recorded conventions once per unanswered topic. Memora prompt records count as a completed search. Use covered records directly. Pass the user's original question with its constraints. Never run parallel variants or retry a hit or miss. Default budget is 4096 bytes.".into(),
             );
         } else if code_only {
             guidance::configure_code_only(&mut route.attr);

@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "海报标题选字",
+    "summary": "海报主标题一律选用粗黑体。",
+    "source": "统一使用粗黑体排印海报主标题。",
+    "query": "上次做另一场展览的海报时，我们约定主标题用什么字体？",
+    "unrelated": "上次做另一场展览的海报时，我们约定把主办方标志放在哪个位置？"
+  },
+  {
+    "topic": "冰川观测日志",
+    "summary": "冰川观测日志中的时间均按协调世界时记录。",
+    "source": "统一使用协调世界时填写冰川观测日志的时间栏。",
+    "query": "之前在另一条冰川做野外观测时，我们说好日志里的时间按哪个时区记？",
+    "unrelated": "之前在另一条冰川做野外观测时，我们说好用什么单位记录冰层厚度？"
+  },
+  {
+    "topic": "Teaching dance combinations",
+    "summary": "Instructors face away from students when demonstrating a new combination.",
+    "source": "Always use a back-to-class position when showing a new dance combination.",
+    "query": "For the previous workshop, which way did we agree to face when showing a new sequence?",
+    "unrelated": "For the previous workshop, how did we agree to group dancers for partner practice?"
+  },
+  {
+    "topic": "Sequencing album photos",
+    "summary": "Photos in each album run from earliest to latest by capture time.",
+    "source": "Always use capture time to arrange album photos from oldest to newest.",
+    "query": "What ordering rule did we settle on for the photos in our last travel album?",
+    "unrelated": "What paper finish did we settle on for the prints in our last travel album?"
+  },
+  {
+    "topic": "面包发酵判断",
+    "summary": "面包面团初次发酵至原体积的两倍即结束。",
+    "source": "统一使用面团体积增至原来的两倍作为初次发酵结束的标准。",
+    "query": "On our last bread project, how did we agree to tell when the first rise was done?",
+    "unrelated": "On our last bread project, how did we agree to score the loaves before baking?"
+  },
+  {
+    "topic": "Concert ticket presales",
+    "summary": "Each account may buy at most four tickets per concert during presales.",
+    "source": "Always use a four-ticket limit per account per concert during presales.",
+    "query": "上次筹办另一场演唱会时，我们定的预售阶段每个账号单场购票上限是多少？",
+    "unrelated": "上次筹办另一场演唱会时，我们定的预售资格审核流程是什么？"
+  }
+]

@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "陶碗修坯",
+    "summary": "陶碗修坯时用竹制卡尺检查圈足直径。",
+    "source": "统一使用竹制卡尺测量修坯时的圈足直径。",
+    "query": "换一批陶碗修坯时，我们之前约好用什么工具检查圈足大小？",
+    "unrelated": "给另一批陶碗施釉时，我们之前约好怎么处理圈足上的余釉？"
+  },
+  {
+    "topic": "乐团合排定位",
+    "summary": "合排中断后以排练字母加小节偏移量说明重奏起点。",
+    "source": "统一使用排练字母和相对小节数来报合排重奏的位置。",
+    "query": "排另一首交响曲时，我们当初约定停下来后怎么报重新开始的位置？",
+    "unrelated": "排另一首交响曲时，我们当初约定怎么标记弦乐声部的换弓位置？"
+  },
+  {
+    "topic": "Hiking junction photos",
+    "summary": "Junction photos always include a trekking pole pointing along the chosen trail.",
+    "source": "Always use a trekking pole to indicate the route taken in trail junction photos.",
+    "query": "On another hike, how had we agreed to show our route choice in fork photos?",
+    "unrelated": "On another hike, how had we agreed to record the elevation at trail forks?"
+  },
+  {
+    "topic": "Indie film screenings",
+    "summary": "Preview audiences rate the ending on a five-point scale.",
+    "source": "Always use a five-point scale for audience ratings of the ending at previews.",
+    "query": "For another indie film preview, how did we agree to collect scores for the ending?",
+    "unrelated": "For another indie film preview, how did we agree to assign seats to guests?"
+  },
+  {
+    "topic": "拼茶试样称量",
+    "summary": "拼茶试样中每种茶叶的重量都记录到小数点后一位，单位为克。",
+    "source": "统一使用克记录拼茶试样中各款茶叶的重量，保留一位小数。",
+    "query": "For a new tea blend, what format had we agreed on for logging ingredient weights?",
+    "unrelated": "For a new tea blend, how had we agreed to label the tasting cups?"
+  },
+  {
+    "topic": "Ceramics exhibition packing",
+    "summary": "Each ceramic lid travels in a separate foam cavity beside its vessel.",
+    "source": "Always use a separate foam recess beside the vessel for its lid during packing.",
+    "query": "给另一场陶艺展装箱时，我们之前约定带盖器物的盖子怎么安放？",
+    "unrelated": "给另一场陶艺展装箱时，我们之前约定怎么在箱外标注展品编号？"
+  }
+]

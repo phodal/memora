@@ -152,9 +152,13 @@ impl Server {
             let (mut result, confirmed_miss) = db.recall_with_status(
                 &request, crate::runtime::Channel::Mcp, p.shared, now(),
             )?;
-            if self.recall_only && request.budget >= 4096 && confirmed_miss {
+            if self.recall_only && result.get("shared_context").is_some() {
                 result["follow_up"] = serde_json::json!(
-                    "No match for this lookup. Do not retry the same topic. Keep earlier evidence and only check a distinct unanswered topic."
+                    "Use these authorized records now. Stop searching for covered topics, including paraphrases. Only check a separate unanswered request once. Do not infer missing details."
+                );
+            } else if self.recall_only && request.budget >= 4096 && confirmed_miss {
+                result["follow_up"] = serde_json::json!(
+                    "No match for this lookup. Stop here for this topic. Do not retry with synonyms, parallel searches or files. Keep earlier evidence. Only check a distinct unanswered topic."
                 );
             }
             Ok(result)

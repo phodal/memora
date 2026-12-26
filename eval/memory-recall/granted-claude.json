@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "可颂开酥",
+    "summary": "可颂开酥每次三折后冷藏松弛二十分钟再擀下一轮",
+    "source": "统一使用每次三折后冷藏二十分钟再继续擀压的开酥做法",
+    "query": "另一个烘焙项目里，可颂开酥时折叠之间的操作当时是怎么约定的？",
+    "unrelated": "另一个烘焙项目里，可颂出炉后晾凉架的选择当时是怎么约定的？"
+  },
+  {
+    "topic": "墙漆试色",
+    "summary": "墙漆试色须在自然光下观察满两小时再定色",
+    "source": "统一使用自然光下观察两小时再定色的墙漆试色流程",
+    "query": "另一个室内设计项目里，墙漆试色阶段当时约定按什么流程定色？",
+    "unrelated": "另一个室内设计项目里，窗帘轨道安装前当时约定在哪一步复尺？"
+  },
+  {
+    "topic": "Choir tour bus seating",
+    "summary": "On tour buses choir members sit by voice section with sopranos at front left.",
+    "source": "Always use voice-section seating on tour buses with sopranos at front left.",
+    "query": "For the previous choir tour, what had we agreed about bus seating for the singers?",
+    "unrelated": "For the previous choir tour, what had we agreed about room sharing for the singers?"
+  },
+  {
+    "topic": "Rain gauge logging",
+    "summary": "Rain gauge readings are logged at 09:00 local time and dated for the previous day.",
+    "source": "Always use 09:00 local time and the prior day when logging rain gauge readings.",
+    "query": "On an earlier weather station project, what had we agreed about rain gauge logging?",
+    "unrelated": "On an earlier weather station project, what had we agreed about wind vane calibration?"
+  },
+  {
+    "topic": "腊叶标本压制",
+    "summary": "腊叶标本上台纸前须在标本夹中压足七天并每天换吸水纸",
+    "source": "统一使用压足七天且每天换吸水纸的标本夹压制流程",
+    "query": "For the previous botany project, what had we agreed about pressing specimens?",
+    "unrelated": "For the previous botany project, what had we agreed about labeling herbarium sheets?"
+  },
+  {
+    "topic": "Character turnaround drawing",
+    "summary": "Character turnarounds share one eye line and put the three-quarter view second.",
+    "source": "Always use one eye line for all turnaround views with the three-quarter view second.",
+    "query": "上一个动画项目里，角色转面图各视角的排布当时是怎么约定的？",
+    "unrelated": "上一个动画项目里，背景上色时图层命名当时是怎么约定的？"
+  }
+]

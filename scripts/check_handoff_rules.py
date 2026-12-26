@@ -13,9 +13,9 @@ BIN = ROOT / "target/debug/memora"
 
 
 @contextmanager
-def client(project, db, actor, code=False, binary=None):
+def client(project, db, actor, code=False, binary=None, *, recall_only=False):
     p = subprocess.Popen([binary or BIN, "--db", db, "--project", project, "mcp", "--agent", actor,
-                          *(["--code"] if code else [])],
+                          *(["--code"] if code else []), *(["--recall-only"] if recall_only else [])],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     seq = 0
 

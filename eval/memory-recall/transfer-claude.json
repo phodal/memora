@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "彩绘玻璃拼接",
+    "summary": "每块玻璃切割后都在背面用铅笔标上图纸编号再送去镶嵌",
+    "source": "统一使用铅笔在每块切割玻璃背面标注图纸编号后送去镶嵌",
+    "query": "上周另一个教堂项目做彩窗拼接时，我们事先约定了怎样的标注做法？",
+    "unrelated": "上周另一个教堂项目做彩窗装箱运输时，我们事先约定了怎样的包装做法？"
+  },
+  {
+    "topic": "马拉松计时芯片佩戴",
+    "summary": "每位选手的计时芯片都系在鞋带最靠近鞋舌处且号码布朝外",
+    "source": "统一使用扎带把计时芯片固定在鞋带靠近鞋舌的位置并让号码布朝外",
+    "query": "另一场城市马拉松赛前，我们之前定过怎样的芯片佩戴要求？",
+    "unrelated": "另一场城市马拉松赛前，我们之前定过怎样的存包领取流程？"
+  },
+  {
+    "topic": "Island ferry timetable posting",
+    "summary": "All winter sailings appear on the harbor board in 24 hour clock order from midnight.",
+    "source": "Always use 24 hour clock times and list winter sailings from midnight on the board.",
+    "query": "On the old island route, what time format had we agreed on for posting winter sailings?",
+    "unrelated": "On the old island route, what labels did we agree on for the crew shift roster?"
+  },
+  {
+    "topic": "Zoning map color coding",
+    "summary": "Residential areas are pale yellow and commercial ones pale blue on every zoning map.",
+    "source": "Always use pale yellow for residential and pale blue for commercial areas on maps.",
+    "query": "In the earlier downtown plan, which color scheme had we agreed on for the zoning map?",
+    "unrelated": "In the earlier downtown plan, which font did we settle on for the map legend?"
+  },
+  {
+    "topic": "零售外箱条码贴放",
+    "summary": "每个零售外箱的条码标签都贴在右下角并距底边两厘米",
+    "source": "统一使用白色热敏标签把条码贴在外箱右下角并距底边两厘米",
+    "query": "On the last retail launch, what placement rule did we settle on for carton barcodes?",
+    "unrelated": "On the last retail launch, what recycling symbol did we agree on for the carton?"
+  },
+  {
+    "topic": "Vocabulary flashcard review sessions",
+    "summary": "Each new vocabulary card has the target word on front and an example sentence on back.",
+    "source": "Always use the target word on front and one example sentence on back of each card.",
+    "query": "上次另一个语言班做单词卡复习时，我们当时约定了怎样的卡片制作方式？",
+    "unrelated": "上次另一个语言班做单词卡复习时，我们当时约定了怎样的分组轮换顺序？"
+  }
+]

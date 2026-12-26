@@ -20,6 +20,9 @@ def sources(home, api, cases, target):
     extended = "once1" in cases[0]
     left = ("a", "decoy", "once1", "near1") if extended else ("a", "decoy")
     right = ("near2", "once2", "other", "b") if extended else ("other", "b")
+    if "source" in cases[0]:
+        # Identical independent sources isolate the effect of retrieval.
+        left = right = ("source",)
     one = [c[k] for c in cases for k in left]
     two = [c[k] for c in reversed(cases) for k in right]
     codex = [{"type": "session_meta", "payload": {"cwd": paths[0], "id": "first"}}]
@@ -75,7 +78,10 @@ def discover(binary, home, db, target, cases, embedding, rerank, semantic, chat=
             assert not report["discovery"].get("unavailable")
         def gold(k, l):
             return {tuple(sorted(c[t].strip("。！；; ") for t in (k, l))): i for i, c in enumerate(cases)}
-        expected, conflicts = gold("a", "b"), gold("decoy", "other")
+        if "source" in cases[0]:
+            expected, conflicts = gold("source", "source"), {}
+        else:
+            expected, conflicts = gold("a", "b"), gold("decoy", "other")
         found = {pair(item) for item in report["items"]}
         matches = sorted(expected[p] for p in found & expected.keys())
         print("discovery", semantic, matches, "conflicts", sorted(conflicts[p] for p in found & conflicts.keys()),
