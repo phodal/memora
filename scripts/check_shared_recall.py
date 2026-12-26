@@ -3,9 +3,9 @@ import argparse
 import csv
 import json
 import math
-import statistics
 import socket
 import sqlite3
+import statistics
 import subprocess
 import tempfile
 import time
