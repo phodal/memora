@@ -240,3 +240,49 @@ fn stale_selection_cannot_cross_revoke_regrant_or_expiry() -> Result<()> {
     assert_eq!(receipts()?, 4);
     Ok(())
 }
+
+#[test]
+fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let (host, keys) = approved(&home)?;
+    let target = home.join("consumer");
+    let service = MemoraService::open(home.join("local.db"), &target)?;
+    let db = service.connection();
+    host.dispatch_json(
+        &json!({"op":"grant_shared","grant":{
+            "target":target,"channel":"mcp","key":keys[0],
+            "condition":"release","summary":"Check the build"
+        }}),
+        None,
+    )?;
+    // Seed a completed semantic score without starting a model or a prewarm worker.
+    db.execute("UPDATE shared_policy SET semantic=1", [])?;
+    let now = memora_storage::unix_now();
+    let mut req = memora_context::ContextRequest::new("validate the build", 4096);
+    let candidates = eligible(db, service.project(), Channel::Mcp, now)?;
+    assert_eq!(candidates.len(), 1);
+    let key = cache::key(
+        service.project(),
+        Channel::Mcp,
+        &candidates,
+        &req.task,
+        &memora_model::Settings::read(db)?,
+    );
+    service.shared_scores.insert(key, &[0.9]);
+    let recall = |req: &memora_context::ContextRequest| service.recall_for(req, Channel::Mcp, now);
+    let reference = &candidates[0].reference;
+    assert_eq!(recall(&req)?["shared_context"], json!([reference]));
+    req.budget = 1;
+    assert!(!recall(&req)?["text"].as_str().unwrap().contains(reference));
+    req.budget = 4096;
+    assert_eq!(recall(&req)?["shared_context"], json!([reference]));
+    host.dispatch_json(&json!({"op":"ungrant_shared","reference":reference}), None)?;
+    assert!(!recall(&req)?["text"].as_str().unwrap().contains(reference));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM shared_receipt", [], |r| r
+            .get::<_, i64>(0))?,
+        2
+    );
+    Ok(())
+}

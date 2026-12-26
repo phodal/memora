@@ -1,7 +1,7 @@
 //! Only opted-in conditions and their approved wording may be scored on
 //! loopback. The model never decides conflicts or permissions.
 use super::{
-    Rule,
+    Channel, Rule, cache,
     queries::{Inputs, Script, script},
     second,
     vectors::{self, Focus},
@@ -76,10 +76,25 @@ pub(super) fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
     })
 }
 
-pub(super) fn choose(db: &Connection, rules: &[Rule], task: &str, semantic: bool) -> Vec<Rule> {
+pub(super) fn choose(
+    service: &crate::MemoraService,
+    channel: Channel,
+    rules: &[Rule],
+    task: &str,
+    semantic: bool,
+) -> Vec<Rule> {
     rank(rules, task, semantic, |pending, no_exact| {
+        let db = service.connection();
         let settings = memora_model::Settings::read(db)?;
-        score(db, &settings, task, pending, no_exact)
+        let key = cache::key(service.project(), channel, rules, task, &settings);
+        if let Some(scores) = service.shared_scores.get(key) {
+            return Ok(scores);
+        }
+        let (scores, complete) = score(db, &settings, task, pending, no_exact)?;
+        if complete {
+            service.shared_scores.insert(key, &scores);
+        }
+        Ok(scores)
     })
 }
 
@@ -143,7 +158,7 @@ fn score(
     task: &str,
     pending: &[&Rule],
     no_exact: bool,
-) -> anyhow::Result<Vec<f32>> {
+) -> anyhow::Result<(Vec<f32>, bool)> {
     let start = Instant::now();
     let allow_second = no_exact && task.len() <= 512;
     let english = pending.iter().any(|r| r.english());
@@ -203,11 +218,15 @@ fn score(
     if allow_second
         && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED
         && let Some((query, pool)) = second::pick(task, &inputs, pools, &scores)
-        && let Some(index) = pool.confirm(pending, query, settings.rerank, start)
     {
-        scores[index] = MIN_COSINE;
+        match pool.confirm(pending, query, settings.rerank, start) {
+            Ok(Some(index)) => scores[index] = MIN_COSINE,
+            Ok(None) => (),
+            // Keep first-pass results but retry a failed reranker next time.
+            Err(_) => return Ok((scores, false)),
+        }
     }
-    Ok(scores)
+    Ok((scores, true))
 }
 
 fn across_languages(query: &str, summary: &str) -> bool {
@@ -325,7 +344,6 @@ mod tests {
 
     #[test]
     fn precedence_is_independent_of_search_terms_and_grant_order() {
-        let db = Connection::open_in_memory().unwrap();
         let mut personal = rule(1, "signoff", "Use mock data");
         personal.topic = "Release".into();
         let mut team = rule(2, "release", "Use real data");
@@ -335,9 +353,9 @@ mod tests {
             vec![team.clone(), personal.clone()],
             vec![personal.clone(), team.clone()],
         ] {
-            assert!(choose(&db, &rules, "signoff", false).is_empty());
+            assert!(rank(&rules, "signoff", false, |_, _| panic!()).is_empty());
             assert_eq!(
-                choose(&db, &rules, "signoff release", false),
+                rank(&rules, "signoff release", false, |_, _| panic!()),
                 [team.clone()]
             );
             rules.push(Rule {
@@ -346,7 +364,7 @@ mod tests {
             });
             rules.push(independent.clone());
             assert_eq!(
-                choose(&db, &rules, "release review", true),
+                rank(&rules, "release review", true, |_, _| panic!()),
                 std::slice::from_ref(&independent)
             );
         }
@@ -354,7 +372,6 @@ mod tests {
 
     #[test]
     fn independent_rules_are_deduplicated_and_bounded() {
-        let db = Connection::open_in_memory().unwrap();
         let rules = [
             rule(1, "one", "A"),
             rule(2, "two", "A"),
@@ -362,7 +379,7 @@ mod tests {
             rule(4, "four", "C"),
             rule(5, "five", "D"),
         ];
-        let hits = choose(&db, &rules, "ONE two three four five", false);
+        let hits = rank(&rules, "ONE two three four five", false, |_, _| panic!());
         assert_eq!(hits.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 3, 4]);
     }
 
