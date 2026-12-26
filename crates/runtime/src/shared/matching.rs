@@ -1,7 +1,7 @@
 //! Only opted-in conditions and their approved wording may be scored on
 //! loopback. The model never decides conflicts or permissions.
 use super::{
-    Channel, Rule, cache,
+    Channel, Rule, cache, coverage,
     queries::{Inputs, Script, question, script},
     second,
     vectors::{self, Focus},
@@ -62,7 +62,7 @@ impl Decision {
     }
 }
 
-pub(super) fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
+pub(super) fn resolve(rules: &[Rule]) -> (impl Iterator<Item = &Rule>, bool) {
     let mut topics = BTreeMap::<String, Decision>::new();
     for rule in rules {
         topics
@@ -70,10 +70,12 @@ pub(super) fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
             .or_default()
             .consider(rule.group, &rule.content);
     }
-    rules.iter().filter(move |r| {
+    let disputed = topics.values().any(Decision::disputed);
+    let resolved = rules.iter().filter(move |r| {
         let decision = &topics[&topic(r)];
         !decision.disputed() && !decision.overridden(r.group)
-    })
+    });
+    (resolved, disputed)
 }
 
 pub(super) fn choose(
@@ -82,24 +84,39 @@ pub(super) fn choose(
     rules: &[Rule],
     task: &str,
     semantic: bool,
-) -> Vec<Rule> {
-    rank(rules, task, semantic, |pending, no_exact| {
+) -> (Vec<Rule>, bool) {
+    // rank deliberately keeps exact hits when inference is skipped or fails.
+    // A missing semantic result in that case is not a confirmed miss.
+    let mut completed = !semantic || !rules.iter().any(|r| r.semantic);
+    let (resolved, disputed) = resolve(rules);
+    let chosen = rank(resolved, task, semantic, |pending, no_exact| {
         let db = service.connection();
         let settings = memora_model::Settings::read(db)?;
-        let key = cache::key(service.project(), channel, rules, task, &settings);
+        // Only collapse response-only variants after exact matching,
+        // sensitivity and size checks. Exact hits change the pending set
+        // and disable reranking, so keep their full cache identity.
+        let score_key = if no_exact && task.len() <= 512 {
+            question(task)
+        } else {
+            task
+        };
+        let key = cache::key(service.project(), channel, rules, score_key, &settings);
         if let Some(scores) = service.shared_scores.get(key) {
+            completed = true;
             return Ok(scores);
         }
         let (scores, complete) = score(db, &settings, task, pending, no_exact)?;
+        completed = complete;
         if complete {
             service.shared_scores.insert(key, &scores);
         }
         Ok(scores)
-    })
+    });
+    (chosen, completed && !disputed)
 }
 
-fn rank(
-    rules: &[Rule],
+fn rank<'a>(
+    rules: impl Iterator<Item = &'a Rule>,
     task: &str,
     semantic: bool,
     infer: impl FnOnce(&[&Rule], bool) -> anyhow::Result<Vec<f32>>,
@@ -108,7 +125,7 @@ fn rank(
     let mut hits: Vec<(&Rule, f32)> = vec![];
     let mut pending = vec![];
     let mut exact = BTreeSet::new();
-    for rule in resolve(rules) {
+    for rule in rules {
         let term = rule.condition.to_lowercase();
         if lower.match_indices(&term).any(|(start, _)| {
             let boundary = |c: char| c.is_ascii_alphanumeric();
@@ -178,6 +195,18 @@ fn score(
     let (queries, conditions) = vectors::encode(db, settings.embedding, &texts, pending)?;
     let (raw, contextual) = queries.split_at(inputs.raw.len());
     let mut pools: Vec<_> = raw.iter().map(|_| second::Pool::default()).collect();
+    let mut clauses: Vec<_> = if allow_second
+        && pending.len() > 1
+        && raw.len() >= inputs.sentence_count + 2
+        && !super::queries::excluded(task)
+    {
+        raw.iter()
+            .skip(inputs.sentence_count)
+            .map(|_| coverage::Clause::default())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut scores: Vec<_> = pending
         .iter()
         .zip(conditions)
@@ -190,27 +219,34 @@ fn score(
                 let signals = similarities(query, &terms.original);
                 let fragment = i >= inputs.sentence_count;
                 let mut score = standalone(signals, cross, fragment);
-                if cross
-                    && score < MIN_COSINE
+                let mut context = None;
+                if score < MIN_COSINE
+                    && (cross || (fragment && !clauses.is_empty()))
                     && let Some([frame, purpose]) = &terms.contextual
                 {
-                    score = corroborated(
-                        signals,
-                        cosine(query, frame),
-                        cosine(query, purpose),
-                        focus,
-                        fragment,
-                    );
-                    if score < MIN_COSINE
+                    let evidence = [cosine(query, frame), cosine(query, purpose)];
+                    context = Some(evidence);
+                    if cross {
+                        score = corroborated(signals, evidence[0], evidence[1], focus, fragment);
+                    }
+                    if cross
+                        && score < MIN_COSINE
                         && i == 0
                         && let Some(other) = contextual.first()
                     {
                         score = mixed(
                             signals,
                             similarities(other, &terms.original),
-                            cosine(query, frame).min(cosine(other, frame)),
+                            evidence[0].min(cosine(other, frame)),
                         );
                     }
+                }
+                if fragment && !clauses.is_empty() {
+                    clauses[i - inputs.sentence_count].observe(
+                        signals,
+                        score >= MIN_COSINE,
+                        context,
+                    );
                 }
                 if allow_second {
                     pools[i].consider(index, signals, score >= MIN_COSINE);
@@ -220,6 +256,11 @@ fn score(
             best
         })
         .collect();
+    for (clause, rule) in coverage::promotions(&clauses) {
+        scores[rule] = scores[rule].max(MIN_COSINE);
+        // A runner-up in this clause is not an independent missing topic.
+        pools[inputs.sentence_count + clause].covered = true;
+    }
     if allow_second
         && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED
         && let Some((query, pool)) = second::pick(task, &inputs, pools, &scores)
@@ -358,9 +399,9 @@ mod tests {
             vec![team.clone(), personal.clone()],
             vec![personal.clone(), team.clone()],
         ] {
-            assert!(rank(&rules, "signoff", false, |_, _| panic!()).is_empty());
+            assert!(rank(resolve(&rules).0, "signoff", false, |_, _| panic!()).is_empty());
             assert_eq!(
-                rank(&rules, "signoff release", false, |_, _| panic!()),
+                rank(resolve(&rules).0, "signoff release", false, |_, _| panic!()),
                 [team.clone()]
             );
             rules.push(Rule {
@@ -369,7 +410,7 @@ mod tests {
             });
             rules.push(independent.clone());
             assert_eq!(
-                rank(&rules, "release review", true, |_, _| panic!()),
+                rank(resolve(&rules).0, "release review", true, |_, _| panic!()),
                 std::slice::from_ref(&independent)
             );
         }
@@ -384,7 +425,12 @@ mod tests {
             rule(4, "four", "C"),
             rule(5, "five", "D"),
         ];
-        let hits = rank(&rules, "ONE two three four five", false, |_, _| panic!());
+        let hits = rank(
+            resolve(&rules).0,
+            "ONE two three four five",
+            false,
+            |_, _| panic!(),
+        );
         assert_eq!(hits.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 3, 4]);
     }
 
@@ -406,7 +452,7 @@ mod tests {
             },
         ];
         let query = "release the update";
-        let results = rank(&rules, query, true, |candidates, no_exact| {
+        let results = rank(resolve(&rules).0, query, true, |candidates, no_exact| {
             assert!(!no_exact);
             assert_eq!(candidates.iter().map(|r| r.id).collect::<Vec<_>>(), [6]);
             Ok(vec![0.9])
@@ -414,12 +460,22 @@ mod tests {
         assert_eq!(results, [rules[4].clone(), rules[5].clone()]);
         let exact = &rules[4..5];
         assert_eq!(
-            rank(&rules, query, true, |_, _| anyhow::bail!("offline")),
+            rank(resolve(&rules).0, query, true, |_, _| anyhow::bail!(
+                "offline"
+            )),
             exact
         );
-        assert_eq!(rank(&rules, query, false, |_, _| panic!()), exact);
         assert_eq!(
-            rank(&rules, "release password=private", true, |_, _| panic!()),
+            rank(resolve(&rules).0, query, false, |_, _| panic!()),
+            exact
+        );
+        assert_eq!(
+            rank(
+                resolve(&rules).0,
+                "release password=private",
+                true,
+                |_, _| panic!()
+            ),
             exact
         );
         let mut full = rules.to_vec();
@@ -427,7 +483,10 @@ mod tests {
             rule(7, "the", "Conventional commits"),
             rule(8, "update", "Test on staging"),
         ]);
-        assert_eq!(rank(&full, query, true, |_, _| panic!()).len(), 3);
+        assert_eq!(
+            rank(resolve(&full).0, query, true, |_, _| panic!()).len(),
+            3
+        );
     }
 
     #[test]

@@ -101,7 +101,7 @@ def approve(home, target, api):
 
 
 def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, *,
-        baseline=False, suffixes=False, prompt_hook=False):
+        baseline=False, agent_baseline=False, suffixes=False, prompt_hook=False):
     target, db = home / "consumer", home / "test.db"
     target.mkdir()
     with workbench(binary, home, db) as api:
@@ -128,6 +128,11 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
             overrides = {(c["group"], c["query"]): c["after"]
                          for c in csv.DictReader(rows, delimiter="\t") if c["suite"] == "old"}
 
+        with (ROOT / "eval/memory-recall/follow-up.tsv").open(encoding="utf-8") as rows:
+            follow_up = list(csv.DictReader(rows, delimiter="\t"))
+        coverage = {(c["group"], c["query"]): c["after"] for c in follow_up
+                    if c["suite"] == "delta" or (not rerank_port and c["suite"] == "embedding")}
+        follow_up_hits = []
         timings = [[], []]
         hook_queries, hook_times = [], []
         formatted = {}
@@ -170,6 +175,8 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
                         expected = overrides.get((labels, case["query"]), expected)
                     if suffixes and filename != "first-query.tsv":
                         pending.append((labels, case, hit))
+                if not baseline and not agent_baseline and mode != "keywords":
+                    expected = coverage.get((labels, case["query"]), expected)
                 if expected != hit:
                     changes.append((case["query"], expected, hit))
             print(filename, group or suite or mode, exact, "/", len(cases), "changed results", changes)
@@ -259,10 +266,22 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
                         check_suffix(*item)
                     pending.clear()
                     assert cache_size() == len(labels)
+                    if rerank_port and not baseline:
+                        for case in follow_up:
+                            if case["group"] != labels or case["suite"] not in ("old", "new"):
+                                continue
+                            hit = recalled(case["query"])
+                            recorded = case["before" if agent_baseline else "after"]
+                            assert hit == recorded, (case["query"], recorded, hit)
+                            follow_up_hits.append(hit == case["expected"])
+                            if prompt_hook:
+                                hook_queries.append((case["query"], hit))
                     if prompt_hook:
                         compare_hook(labels)
                     revoke_all()
                     assert cache_size() == 0
+                if follow_up_hits:
+                    print(f"follow-up exact={sum(follow_up_hits)}/{len(follow_up_hits)}")
                 if hook_times:
                     p95 = sorted(hook_times)[math.ceil(len(hook_times) * 0.95) - 1]
                     print(f"hook n={len(hook_times)} p50={statistics.median(hook_times):.2f} ms p95={p95:.2f} ms")
@@ -296,14 +315,16 @@ if __name__ == "__main__":
     parser.add_argument("--embedding-port", type=int, help="Optional loopback Qwen3 embedding server")
     parser.add_argument("--rerank-port", type=int, help="Optional loopback bge-reranker-v2-m3 server")
     parser.add_argument("--repeat", action="store_true", help="Check identical MCP retries and report timings")
-    parser.add_argument("--baseline-binary", type=Path, help="Also check the pre-optimization query cache build")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--agent-baseline", type=Path, help="Also replay the prompt-time recall build (#267)")
+    comparison.add_argument("--baseline-binary", type=Path, help="Also check the pre-optimization query cache build")
     parser.add_argument("--suffixes", action="store_true", help="Append presentation instructions to earlier questions")
     parser.add_argument("--prompt-hook", action="store_true", help="Compare fresh prompt hooks with MCP results")
     args = parser.parse_args()
     if args.prompt_hook and not args.embedding_port:
         parser.error("--prompt-hook requires --embedding-port")
-    if (args.baseline_binary or args.suffixes) and not args.rerank_port:
-        parser.error("--baseline-binary and --suffixes require --rerank-port")
+    if (args.baseline_binary or args.agent_baseline or args.suffixes) and not args.rerank_port:
+        parser.error("baseline comparisons and --suffixes require --rerank-port")
     if args.repeat and not args.embedding_port:
         parser.error("--repeat requires --embedding-port")
     if args.rerank_port and not args.embedding_port:
@@ -312,14 +333,16 @@ if __name__ == "__main__":
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         results = []
-        for binary, baseline in ((args.baseline_binary, True), (args.binary, False)):
+        for binary, baseline, agent_baseline in ((args.baseline_binary, True, False),
+                                                  (args.agent_baseline, False, True),
+                                                  (args.binary, False, False)):
             if binary is None:
                 continue
             print("Checking", binary)
             with tempfile.TemporaryDirectory() as tmp:
                 results.append(run(Path(tmp).resolve(), binary.resolve(), args.embedding_port,
                                    args.rerank_port, unused.getsockname()[1], args.repeat,
-                                   baseline=baseline, suffixes=args.suffixes,
+                                   baseline=baseline, agent_baseline=agent_baseline, suffixes=args.suffixes,
                                    prompt_hook=args.prompt_hook and not baseline))
         if args.suffixes and len(results) == 2:
             before, after = results

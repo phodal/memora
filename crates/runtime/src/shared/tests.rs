@@ -202,6 +202,10 @@ fn stale_selection_cannot_cross_revoke_regrant_or_expiry() -> Result<()> {
             .all(|g| g["conflict"] == true)
     );
     assert!(!confirm(&second));
+    let request = memora_context::ContextRequest::new("release", 4096);
+    let (empty, confirmed) = service.recall_with_status(&request, Channel::Mcp, false, now)?;
+    assert_eq!(empty["text"], "");
+    assert!(!confirmed);
     assert!(
         service
             .shared_selection(Channel::Mcp, "release", now, false)
@@ -259,7 +263,18 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
     // Seed a completed semantic score without starting a model or a prewarm worker.
     db.execute("UPDATE shared_policy SET semantic=1", [])?;
     let now = memora_storage::unix_now();
-    let mut req = memora_context::ContextRequest::new("validate the build", 4096);
+    let mut req = memora_context::ContextRequest::new("How do we validate the build?", 4096);
+    // Keep the port open without answering until the model deadline.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    memora_model::Settings {
+        embedding: listener.local_addr()?.port(),
+        ..Default::default()
+    }
+    .save(db)?;
+    let (empty, confirmed) = service.recall_with_status(&req, Channel::Mcp, false, now)?;
+    assert_eq!(empty["text"], "");
+    assert!(!confirmed);
+    drop(listener);
     let candidates = eligible(db, service.project(), Channel::Mcp, now)?;
     assert_eq!(candidates.len(), 1);
     let key = cache::key(
@@ -273,6 +288,8 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
     let recall = |req: &memora_context::ContextRequest| service.recall_for(req, Channel::Mcp, now);
     let reference = &candidates[0].reference;
     assert_eq!(recall(&req)?["shared_context"], json!([reference]));
+    // Reuse the score, but recompute delivery even when only formatting changed.
+    req.task.push_str(" Please reply in English.");
     req.budget = 1;
     assert!(!recall(&req)?["text"].as_str().unwrap().contains(reference));
     req.budget = 4096;

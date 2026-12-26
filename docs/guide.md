@@ -433,6 +433,8 @@ To let the model answer from a reviewed summary on its first turn, grant the tar
 
 The client sends each prompt to the local command. Semantic matching uses the configured local models when enabled. The hook requires an exact working directory match. It stays silent for sensitive or oversized prompts, local memory candidates, conflicts or missing matches. Only approved shared summaries and their conditions and references can enter model context. An empty hook result leaves the normal tools available. MCP fallback requires its own grants. See the [paired measurements](../eval/memory-recall/agent-latency.md).
 
+With `--recall-only`, look up only the missing part of a request. Omit `budget` to use the default 4096 UTF-8 bytes. An empty result with sufficient budget and no reported conflicts or withheld records can include a `follow_up` hint to skip repeated searches for that topic. Clients decide whether to follow the hint. See [follow-up tests](../eval/memory-recall/follow-up.md).
+
 
 #### Tool discovery
 

@@ -68,7 +68,14 @@ impl<'a> Inputs<'a> {
             if script(sentence) == Script::Other || excluded(sentence) {
                 continue;
             }
-            for clause in clauses(sentence).map(str::trim) {
+            // A request can coordinate both the desired outputs and the
+            // underlying actions. Keep the complete sentence above, and
+            // reserve fragment slots for the coordinated actions.
+            let actions = sentence
+                .split_once(" when ")
+                .filter(|(prefix, tail)| prefix.contains(" and ") && tail.contains(" and "))
+                .map_or(sentence, |(_, tail)| tail);
+            for clause in clauses(actions).map(str::trim) {
                 if clause.len() > 512 || script(clause) == Script::Other || raw.contains(&clause) {
                     continue;
                 }
@@ -117,6 +124,18 @@ fn clauses(mut s: &str) -> impl Iterator<Item = &str> {
         }
         for (i, _) in s.char_indices() {
             let rest = &s[i..];
+            // Parallel completed actions ("…了…还…了…"). Keep the
+            // second verb intact and never split a bare 还原 or 归还.
+            if rest.starts_with('还')
+                && s[..i].contains('了')
+                && !rest.starts_with("还原")
+                && !s[..i].ends_with('归')
+                && rest.chars().take(5).any(|c| c == '了')
+            {
+                let part = &s[..i];
+                s = &rest['还'.len_utf8()..];
+                return Some(part);
+            }
             if let Some(sep) = [
                 "以及", "并且", "同时", "另外", "还有", "然后", "、", "，", ", ", " and ", "和",
                 "与", "并",
@@ -139,6 +158,16 @@ fn clauses(mut s: &str) -> impl Iterator<Item = &str> {
         }
         Some(std::mem::take(&mut s))
     })
+}
+
+// A single result may cover several requests. Use this only as a
+// follow-up hint for explicitly parallel questions, never as a match.
+pub(crate) fn asks_separately(task: &str) -> bool {
+    let q = question(task);
+    !excluded(q)
+        && (q.matches(['?', '？']).count() > 1
+            || (q.contains("分别") || q.contains("各有") || q.contains("respectively"))
+                && clauses(q).nth(1).is_some())
 }
 
 // Recognize a single leading question with an output-only suffix. An
@@ -276,6 +305,25 @@ fn sentences(task: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parallel_request_hints_require_separate_parts() {
+        assert!(asks_separately("准备发布和验收，分别需要什么？"));
+        assert!(!asks_separately("发版前需要什么？只列出已有约定。"));
+        assert!(!asks_separately("部署和发布分别需要什么？不要考虑部署。"));
+        assert_eq!(
+            clauses("改了配置还更新了文档").collect::<Vec<_>>(),
+            ["改了配置", "更新了文档"]
+        );
+        assert_eq!(clauses("执行了还原操作").count(), 1);
+        let q = "Which tests and docs apply when changing flags and updating help?";
+        let input = Inputs::new(q, true);
+        assert!(input.raw.contains(&q));
+        assert_eq!(
+            &input.raw[input.sentence_count..],
+            ["changing flags", "updating help"]
+        );
+    }
+
     #[test]
     fn isolate_a_single_question_only_with_a_presentation_suffix() {
         for (head, tail) in [

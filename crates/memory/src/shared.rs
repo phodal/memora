@@ -238,6 +238,21 @@ impl MemoryStore {
         budget: usize,
         cost: impl Fn(&str) -> usize,
     ) -> Result<Vec<String>> {
+        Ok(self
+            .shared_lines_with_status(request, channel, now, budget, cost)?
+            .0)
+    }
+
+    /// The second value is true only when no supported rule matched,
+    /// before conflicting topics and over-budget lines are withheld.
+    pub fn shared_lines_with_status(
+        &self,
+        request: &crate::MemoryRecallRequest,
+        channel: Channel,
+        now: i64,
+        budget: usize,
+        cost: impl Fn(&str) -> usize,
+    ) -> Result<(Vec<String>, bool)> {
         let key = target_key(Path::new(&self.project))?;
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let scope = repository::recall_scope(&tx, &self.project)?;
@@ -282,6 +297,7 @@ impl MemoryStore {
         }
         let mut remaining = budget;
         let mut lines = Vec::new();
+        let no_matches = candidates.is_empty();
         let mut topics: Vec<_> = candidates.into_values().collect();
         topics.sort_by_key(|topic| !topic.group);
         for Topic { choices, .. } in topics {
@@ -304,6 +320,6 @@ impl MemoryStore {
             lines.push(line);
         }
         tx.commit()?;
-        Ok(lines)
+        Ok((lines, no_matches))
     }
 }

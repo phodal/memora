@@ -190,6 +190,17 @@ fn local_rules_win_and_unresolved_group_conflicts_are_withheld() -> Result<()> {
     let conflict = rule(&owner, "contradiction", &["--group", "secret"]);
     grant(&conflict);
     assert_eq!(recall(&target), "");
+    let service = memora::MemoraService::open(temp.path().join("db.sqlite"), &target)?;
+    let miss = |task| {
+        service.recall_with_status(
+            &memora::ContextRequest::new(task, 4096),
+            memora::runtime::Channel::Cli,
+            true,
+            memora_storage::unix_now(),
+        )
+    };
+    assert!(!miss("release")?.1);
+    assert!(miss("unrelated")?.1);
     read(&owner, &["shared", "review", &conflict, "revoke"]);
     assert!(recall(&target).contains("group advice"));
     let local = read(

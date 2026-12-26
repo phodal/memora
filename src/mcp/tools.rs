@@ -417,7 +417,7 @@ pub(super) async fn serve_async(
         guidance::configure(&mut route.attr, compact_tools, !grants.is_empty());
         if recall_only {
             route.attr.description = Some(
-                "Recall approved project and authorized shared records only for topics missing from Memora prompt context. Query each missing topic separately. Preserve constraints. If empty, one focused paraphrase or translation may help.".into(),
+                "Use Memora prompt records directly. Look up each missing topic once, preserving constraints. Omit budget for the default 4096 bytes. A lookup checks individual clauses and authorized shared records. Avoid repeating a miss in other words.".into(),
             );
         } else if code_only {
             guidance::configure_code_only(&mut route.attr);
@@ -597,6 +597,7 @@ pub(super) async fn serve_async(
         search_index,
         feedback,
         profile: tool_profile,
+        recall_only,
     };
     server
         .serve(rmcp::transport::stdio())

@@ -78,6 +78,7 @@ def run(binary, root, server=None):
 
     def recall_only(catalog, call, find):
         assert set(catalog()) == {"memory.recall"}
+        assert "bytes" in catalog()["memory.recall"]["properties"]["budget"]["description"]
         for name, args in [("tool.search", {"query": "memory"}),
                            ("memory.search", {"query": "review"}),
                            ("memory.store", {"content": "no write", "kind": "decision"})]:
@@ -85,9 +86,19 @@ def run(binary, root, server=None):
             assert "code" in denied or denied.get("isError"), denied
         assert set(catalog()) == {"memory.recall"}
         result = call("memory.recall", task="review")
-        assert not result.get("isError") and "text" in json.loads(result["content"][0]["text"])
+        assert not result.get("isError")
+        empty = json.loads(result["content"][0]["text"])
+        assert empty["text"] == "" and "follow_up" in empty
+        tiny = call("memory.recall", task="review", budget=1)
+        assert "follow_up" not in json.loads(tiny["content"][0]["text"])
 
     configured(["--recall-only"], recall_only)
+
+    def ordinary_miss(catalog, call, find):
+        result = json.loads(call("memory.recall", task="review")["content"][0]["text"])
+        assert result["text"] == "" and "follow_up" not in result
+
+    configured([], ordinary_miss)
 
     with tempfile.TemporaryDirectory() as tmp:
         args = [binary, "--db", str(pathlib.Path(tmp) / "test.db"), "--project", tmp]
@@ -105,6 +116,12 @@ def run(binary, root, server=None):
             assert call("memory.recall", task="Refunds", shared="true")["isError"]
 
         configured(["--tool-profile", "lean"], lean_recall, args)
+
+        def recall_hit(catalog, call, find):
+            result = json.loads(call("memory.recall", task="Refunds")["content"][0]["text"])
+            assert "sandbox approval" in result["text"] and "follow_up" not in result
+
+        configured(["--recall-only"], recall_hit, args)
 
         def memory_only(catalog, call, find):
             result = call("code.task", query="Refunds", sources=["approved_memory"], lexical=True)
