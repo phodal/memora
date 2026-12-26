@@ -138,11 +138,19 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
             actions = list(csv.DictReader(rows, delimiter="\t"))
         action_changes = {(c["group"], c["query"]): c["after"] for c in actions if c["suite"] == "follow-up"}
         action_hits = []
+        probes = []
         follow_up_hits = []
         timings = [[], []]
         hook_queries, hook_times = [], []
         formatted = {}
         pending = []
+
+        def record_case(case, recorded, hits):
+            hit = recalled(case["query"])
+            assert hit == recorded, (case["query"], recorded, hit)
+            hits.append(hit == case["expected"])
+            if prompt_hook:
+                hook_queries.append((case["query"], hit))
 
         def check_suffix(group, case, original):
             query = case["query"]
@@ -276,28 +284,22 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
                         for case in follow_up:
                             if case["group"] != labels or case["suite"] not in ("old", "new"):
                                 continue
-                            hit = recalled(case["query"])
                             recorded = case["before" if agent_baseline else "after"]
                             if version == "candidate":
                                 recorded = action_changes.get((labels, case["query"]), recorded)
-                            assert hit == recorded, (case["query"], recorded, hit)
-                            follow_up_hits.append(hit == case["expected"])
-                            if prompt_hook:
-                                hook_queries.append((case["query"], hit))
+                            record_case(case, recorded, follow_up_hits)
                     if rerank_port and version in ("coverage", "candidate"):
                         for case in actions:
-                            if case["group"] != labels or case["suite"] != "new":
+                            if case["group"] != labels or case["suite"] == "follow-up":
                                 continue
-                            hit = recalled(case["query"])
                             recorded = case["after" if version == "candidate" else "before"]
-                            assert hit == recorded, (case["query"], recorded, hit)
-                            action_hits.append(hit == case["expected"])
-                            if prompt_hook:
-                                hook_queries.append((case["query"], hit))
+                            record_case(case, recorded, probes if case["suite"] == "probe" else action_hits)
                     if prompt_hook:
                         compare_hook(labels)
                     revoke_all()
                     assert cache_size() == 0
+                if probes:
+                    print(f"probes exact={sum(probes)}/{len(probes)}")
                 if action_hits:
                     print(f"actions exact={sum(action_hits)}/{len(action_hits)}")
                 if follow_up_hits:

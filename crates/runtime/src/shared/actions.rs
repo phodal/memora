@@ -51,22 +51,36 @@ fn event_in(text: &str) -> Option<&str> {
 // The auxiliary event can complete a separate, affirmative action. A
 // prospective task, a bare topic or a time reference alone is insufficient.
 pub(super) fn completed(clause: &str) -> bool {
-    let Some((verb, object)) = clause.split_once('了') else {
+    if clause.contains([
+        '没', '未', '不', '否', '吗', '？', '?', '的', '，', ',', '。', '；', ';',
+    ]) || ["如果", "假如", "为了"].iter().any(|w| clause.contains(w))
+    {
         return false;
-    };
-    !verb.is_empty()
-        && !verb.ends_with('为')
-        && !object.is_empty()
-        && !clause.contains(['没', '未', '不', '否', '吗', '？', '?', '的'])
-        && !clause.contains("如果")
-        && !clause.contains("假如")
+    }
+    clause
+        .split_once('了')
+        .is_some_and(|(verb, object)| !verb.is_empty() && !object.is_empty())
+        || clause
+            .split_once('已')
+            .is_some_and(|(_, action)| action.chars().count() >= 3)
 }
 
-pub(super) fn supports([trigger, combined, summary]: [f32; 3], focus: f32, event: f32) -> bool {
-    event >= 0.65
+// The completion prefix can match unrelated finished work. Require the
+// bare approved event to agree, and an improvement over the whole rule.
+pub(super) fn supports(
+    [trigger, combined, summary]: [f32; 3],
+    focus: f32,
+    [event, completed]: [f32; 2],
+) -> bool {
+    // The bare noun can describe something merely mentioned. For a weak
+    // noun match, adding the completion context must improve the match.
+    event >= 0.50
+        && (event >= 0.70 || completed - event >= 0.08)
+        && completed >= 0.65
+        && completed - combined.max(summary) >= 0.15
         && focus >= 0.50
-        && trigger.min(combined).min(summary) >= 0.40
-        && (trigger + combined + summary) / 3.0 >= 0.44
+        && trigger >= 0.35
+        && combined.min(summary) >= 0.40
 }
 
 #[cfg(test)]
@@ -99,6 +113,7 @@ mod tests {
     #[test]
     fn event_alone_or_a_conditional_clause_cannot_promote_a_rule() {
         assert!(completed("执行了数据库迁移"));
+        assert!(completed("已经同步配置"));
         for text in [
             "没有执行迁移",
             "为了执行迁移",
@@ -108,10 +123,12 @@ mod tests {
         ] {
             assert!(!completed(text));
         }
-        assert!(supports([0.48; 3], 0.53, 0.70));
-        assert!(!supports([0.38, 0.48, 0.50], 0.53, 0.90));
-        assert!(!supports([0.41; 3], 0.53, 0.90));
-        assert!(!supports([0.48; 3], 0.39, 0.90));
-        assert!(!supports([0.48; 3], 0.53, 0.52));
+        assert!(supports([0.48; 3], 0.53, [0.58, 0.70]));
+        assert!(!supports([0.32, 0.48, 0.50], 0.53, [0.58, 0.90]));
+        assert!(!supports([0.48; 3], 0.53, [0.42, 0.90]));
+        assert!(!supports([0.48; 3], 0.53, [0.64, 0.67]));
+        assert!(!supports([0.48; 3], 0.39, [0.58, 0.90]));
+        assert!(!supports([0.48; 3], 0.53, [0.58, 0.52]));
+        assert!(!supports([0.58; 3], 0.53, [0.58, 0.66]));
     }
 }

@@ -73,7 +73,11 @@ impl<'a> Inputs<'a> {
             // reserve fragment slots for the coordinated actions.
             let actions = sentence
                 .split_once(" when ")
-                .filter(|(prefix, tail)| prefix.contains(" and ") && tail.contains(" and "))
+                .filter(|(prefix, tail)| {
+                    !prefix.contains(['（', '('])
+                        && prefix.contains(" and ")
+                        && tail.contains(" and ")
+                })
                 .map_or(sentence, |(_, tail)| tail);
             for clause in clauses(actions).map(str::trim) {
                 if clause.len() > 512 || script(clause) == Script::Other || raw.contains(&clause) {
@@ -122,7 +126,18 @@ fn clauses(mut s: &str) -> impl Iterator<Item = &str> {
         if s.is_empty() {
             return None;
         }
-        for (i, _) in s.char_indices() {
+        // Parenthetical examples qualify the surrounding action. Splitting
+        // their lists can turn an example into an unrelated standalone query.
+        let mut depth = 0usize;
+        for (i, ch) in s.char_indices() {
+            match ch {
+                '(' | '（' => depth += 1,
+                ')' | '）' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if depth > 0 {
+                continue;
+            }
             let rest = &s[i..];
             // Parallel completed actions ("…了…还…了…"). Keep the
             // second verb intact and never split a bare 还原 or 归还.
@@ -305,6 +320,20 @@ fn sentences(task: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parenthetical_lists_remain_with_their_action() {
+        assert_eq!(
+            clauses("更新说明（选项、参数和示例），检查布局").collect::<Vec<_>>(),
+            ["更新说明（选项、参数和示例）", "检查布局"]
+        );
+        assert_eq!(
+            clauses("update the guide (flags and examples) and review the layout")
+                .collect::<Vec<_>>(),
+            ["update the guide (flags and examples)", "review the layout"]
+        );
+        assert_eq!(clauses("检查配置（端口（本机、远程）和证书）").count(), 1);
+    }
+
     #[test]
     fn parallel_request_hints_require_separate_parts() {
         assert!(asks_separately("准备发布和验收，分别需要什么？"));

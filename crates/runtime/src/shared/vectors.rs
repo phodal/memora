@@ -21,7 +21,7 @@ CREATE TRIGGER IF NOT EXISTS shared_vectors_revoke AFTER UPDATE OF revoked ON sh
 pub(super) struct Vectors {
     pub original: [Unit; 3],
     pub contextual: Option<[Unit; 2]>,
-    pub event: Option<Unit>,
+    pub event: Option<[Unit; 2]>,
 }
 
 impl Vectors {
@@ -30,7 +30,7 @@ impl Vectors {
         Self {
             original: std::array::from_fn(|_| rows.next().unwrap()),
             contextual: english.then(|| std::array::from_fn(|_| rows.next().unwrap())),
-            event: event.then(|| rows.next().unwrap()),
+            event: event.then(|| std::array::from_fn(|_| rows.next().unwrap())),
         }
     }
 }
@@ -43,7 +43,7 @@ struct Entry {
 fn identity(port: u16, rule: &Rule, event: bool) -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
     if event {
-        hash.update(b"shared-v4-event");
+        hash.update(b"shared-v4-event-pair");
     } else if rule.english() {
         hash.update(b"shared-v3-purpose");
     } else {
@@ -78,7 +78,7 @@ fn read(db: &Connection, port: u16, rule: &Rule) -> Option<Entry> {
         })
         .ok()?;
     let english = rule.english();
-    let count = 3 + 2 * usize::from(english) + usize::from(event);
+    let count = 3 + 2 * usize::from(english) + 2 * usize::from(event);
     if raw.len() != count * DIM * 4 || probe.len() != DIM * 4 {
         return None;
     }
@@ -114,7 +114,7 @@ fn publish(db: &Connection, port: u16, probe: &Unit, updates: &[(&Rule, &Vectors
             .original
             .iter()
             .chain(vectors.contextual.iter().flatten())
-            .chain(vectors.event.iter())
+            .chain(vectors.event.iter().flatten())
             .flat_map(Unit::bytes)
             .collect::<Vec<_>>();
         tx.execute(
@@ -217,7 +217,8 @@ fn batch(
                         focus(&r.content).text(),
                     ]
                 });
-                let event = recurring_event(r).map(|event| format!("已完成：{event}"));
+                let event =
+                    recurring_event(r).map(|event| [event.to_owned(), format!("已完成：{event}")]);
                 (r, statement, contextual, event)
             })
             .collect::<Vec<_>>();
@@ -230,7 +231,7 @@ fn batch(
                 rule.content.as_str(),
             ]);
             inputs.extend(contextual.iter().flatten().map(String::as_str));
-            inputs.extend(event.as_deref());
+            inputs.extend(event.iter().flatten().map(String::as_str));
         }
         let remaining = BUDGET.saturating_sub(start.elapsed());
         ensure!(!remaining.is_zero(), "shared embedding deadline");
@@ -395,7 +396,11 @@ mod tests {
         batch(&db, 123, &["first"], &[&rule], |texts, _| {
             assert_eq!(
                 &texts[6..],
-                ["目标：support fast recovery", "已完成：API rollout"]
+                [
+                    "目标：support fast recovery",
+                    "API rollout",
+                    "已完成：API rollout"
+                ]
             );
             encoded(texts, 0)
         })?;
