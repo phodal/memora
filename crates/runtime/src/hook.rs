@@ -262,9 +262,13 @@ impl MemoraService {
             }
             prompt_records(&input.prompt, &lines, checked)
         } else if complete {
-            if input.prompt.chars().any(|c|matches!(c,'\u{3400}'..='\u{9fff}')){
+            let chinese = input
+                .prompt
+                .chars()
+                .any(|c| matches!(c, '\u{3400}'..='\u{9fff}'));
+            if chinese {
                 "Memora 已完成本次检索，未找到匹配记录。无需为同一问题再次调用 memory.recall 或改写重查。不要推断未记录的约定。"
-            }else{
+            } else {
                 "Memora completed this lookup and found no matching record. Do not call memory.recall again or rephrase the same lookup. Do not infer unrecorded conventions."
             }.to_owned()
         } else {

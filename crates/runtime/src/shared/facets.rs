@@ -223,6 +223,8 @@ pub(super) enum Choice {
 impl Choice {
     pub(super) fn compatible(&self, scores: &[f32]) -> bool {
         match self {
+            // Complete negative evidence can veto a borderline primary
+            // hit, but must leave a strong hit on the normal review path.
             Self::Miss => scores.iter().all(|&s| s < 0.7),
             Self::Candidate { index, .. } => scores
                 .iter()
@@ -256,10 +258,59 @@ mod tests {
     }
 
     #[test]
+    fn batch_scan_tracks_publication_and_binds_positions_to_current_grants() -> rusqlite::Result<()>
+    {
+        let db = Connection::open_in_memory()?;
+        let settings = Settings::default();
+        let grant = |id| Rule {
+            id,
+            reference: id.to_string(),
+            condition: "condition".into(),
+            topic: "topic".into(),
+            content: "approved".into(),
+            group: false,
+            semantic: true,
+        };
+        let (first, second) = (grant(9), grant(2));
+        let rules = [&first, &second];
+        let ready = || scan(&db, &settings, &rules, None);
+        assert_eq!(ready(), None);
+        db.execute_batch("CREATE TABLE shared_facets(grant_id INTEGER PRIMARY KEY, identity BLOB, probe BLOB, data BLOB)")?;
+        assert_eq!(ready(), Some(0));
+        for (i, rule) in rules.iter().enumerate().rev() {
+            db.execute(
+                "INSERT INTO shared_facets VALUES(?,?,x'01',x'02')",
+                rusqlite::params![rule.id, identity(&settings, rule)],
+            )?;
+            assert_eq!(ready(), Some(if i == 1 { 0b10 } else { 0b11 }));
+        }
+        db.execute(
+            "UPDATE shared_facets SET identity=x'00' WHERE grant_id=?",
+            [second.id],
+        )?;
+        assert_eq!(ready(), Some(0b01));
+        let mut visits = Vec::new();
+        let bits = scan(
+            &db,
+            &settings,
+            &rules,
+            Some(&mut |i, probe, data| {
+                visits.push((i, probe.to_vec(), data.to_vec()));
+                Some(())
+            }),
+        );
+        assert_eq!(bits, ready());
+        assert_eq!(visits, [(0, vec![1], vec![2])]);
+        Ok(())
+    }
+
+    #[test]
     fn require_complete_negative_evidence_and_protect_primary_matches() {
         assert!(decide_scores(&[Evidence::default()], false).is_none());
         let miss = decide_scores(&[Evidence::default()], true).unwrap();
         assert!(matches!(miss, Choice::Miss));
+        assert!(miss.compatible(&[MIN_COSINE]));
+        assert!(!miss.compatible(&[0.70]));
         assert!(!miss.compatible(&[0.80]));
         assert!(miss.compatible(&[0.35]));
         assert!(!applicable("分别怎么做？怎么验证？"));
