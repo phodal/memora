@@ -80,6 +80,13 @@ fn main() -> Result<()> {
                 },
                 ..
             }
+            | Command::Mcp {
+                tools: mcp::ToolOptions {
+                    context_only: true,
+                    ..
+                },
+                ..
+            }
     ) {
         memora::code::TrackedTree::prepare_search_git();
     }

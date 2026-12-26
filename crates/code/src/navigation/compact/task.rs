@@ -439,7 +439,9 @@ impl NavigationSession {
                 files.push(path.clone());
             }
         }
-        let anchored_call = if std::env::var("MEMORA_EVAL_CALLSITE").as_deref() == Ok("1") {
+        // A verified inline location is an explicit request for this exact
+        // call site. Keep the opt-out for controlled retrieval comparisons.
+        let anchored_call = if std::env::var("MEMORA_CALLSITE_PAIRING").as_deref() != Ok("0") {
             match (crate::search::CallPosition::parse(q), result.as_ref()) {
                 (Some(position), Some(result)) => {
                     callsite::AnchoredCall::find(&index, &mut plan, allowed, result, &position)?

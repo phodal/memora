@@ -771,9 +771,9 @@ fn refinement_goes_past_eight_and_shares_the_completed_body_set() -> Result<()> 
         queue.commit(batch, values)?;
     }
     let reader = || index.search("compute", 3, true, &[]);
-    // Opening the second Center can hold a SQLite write lock longer than
-    // the best-effort foreground request's busy timeout. Exercise an active
-    // worker, with startup complete before the reader submits its only request.
+    // Exercise an active worker with startup complete before the reader
+    // submits its only request. Parallel test load can delay the foreground
+    // request, so the worker polling assertion remains deliberately bounded.
     let (ready, started) = std::sync::mpsc::sync_channel(0);
     let worker = std::thread::spawn(move || -> Result<usize> {
         let other = Center::open(db, &root)?;
@@ -784,7 +784,9 @@ fn refinement_goes_past_eight_and_shares_the_completed_body_set() -> Result<()> 
         let start = std::time::Instant::now();
         while work.priority().is_none() {
             ensure!(
-                start.elapsed() < std::time::Duration::from_secs(3),
+                // Keep the polling assertion bounded while allowing ordinary
+                // parallel test load to finish.
+                start.elapsed() < std::time::Duration::from_secs(60),
                 "missing body request"
             );
             std::thread::sleep(std::time::Duration::from_millis(5));

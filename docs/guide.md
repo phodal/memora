@@ -415,6 +415,21 @@ Configure one stdio server per project. Use an absolute project path and give ea
 
 By default each new session lists three core tools plus `tool.search`. The default set is `memory.search`, `memory.recall` and `memory.store`. With `--code` the core set becomes `code.search`, `code.context` and `code.read`.
 
+For a dedicated context agent, start `memora mcp --context-only`. This fixed retrieval catalog exposes only `code.task`, `code.read`, `memory.recall` and `knowledge.recall`. It enables code evidence for `code.task` and `knowledge.recall` without exposing general code search, graph exploration, memory content writes or tool discovery. Use it as a separate MCP server when the main agent already has its own codebase retrieval.
+
+```json
+{
+  "mcpServers": {
+    "memora-context": {
+      "command": "memora",
+      "args": ["--project", "/path/to/project", "mcp", "--context-only", "--tool-profile", "guided"]
+    }
+  }
+}
+```
+
+`code.task` can retain version-bound handles for optional `code.read` follow-up during the connection. Task and memory recall can record vitality receipts for returned memories, so this profile still has bookkeeping side effects. The default task evidence budget remains 8 KiB unless the caller supplies a budget.
+
 Call `tool.search` with `{"query":"handoff."}`, an exact name or keywords from the enabled catalog. A namespace prefix returns up to eight definitions per page. Natural-language queries return up to three, with optional `more_names` hints. Search a hint by exact name to load its schema. Pass `next_offset` as `offset` for more. By default, discovered tools stay listed for this connection. Changes to the visible set trigger `notifications/tools/list_changed`.
 
 If a client caches its initial list, pin frequently used tools by exact name. For example, `memora mcp --code --pin-tool code.def --pin-tool code.impact` starts with six tools. Pins stay visible outside the discovery window. Duplicate names count once. Unknown or disabled names fail at startup. Pinning only changes visibility. Calling a pinned tool through `tool.search` still requires both an explicit grant and a search on that connection.
