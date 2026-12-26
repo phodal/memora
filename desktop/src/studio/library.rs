@@ -40,6 +40,10 @@ impl Studio {
                 )
                 .child(theme::search_box(&self.folder_filter, "search", p))
                 .child(
+                    theme::button("write-note", "手动写一条", Btn::Secondary, p)
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_directory(true, cx))),
+                )
+                .child(
                     theme::icon_button("discover-sessions", "clock", "发现会话", Btn::Secondary, p)
                         .on_click(cx.listener(|this, _, _, cx| this.discover_sessions(cx))),
                 );
@@ -209,7 +213,7 @@ impl Studio {
                     .child(theme::muted("示例  ·  Codex 会话里的原话", p)),
             )
             .child(theme::heading(
-                "“以后都用 pnpm 吧，别再生成 package-lock.json 了。”",
+                "“以后都用 pnpm 吧，别再生成 npm 的锁文件。”",
                 17.,
                 p,
             ))

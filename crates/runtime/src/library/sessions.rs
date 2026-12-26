@@ -162,7 +162,7 @@ impl Workbench {
                     batch.files = 0;
                     batch.messages
                 };
-                let result = (|| -> Result<Value> {
+                let mut result = (|| -> Result<Value> {
                     ensure!(
                         MemoryStore::directory(Path::new(&folder.path))? == folder.path,
                         "工作目录已变化"
@@ -205,6 +205,7 @@ impl Workbench {
                     }))
                 })()
                 .unwrap_or_else(|e| json!({"path":folder.path,"error":e.to_string()}));
+                result["snapshot"] = json!(folder.snapshot);
                 let mut job = slot.lock().unwrap();
                 job.scanned = result["messages"].as_u64().map(|x| x as usize);
                 job.error = result["error"].as_str().map(String::from).or_else(|| {

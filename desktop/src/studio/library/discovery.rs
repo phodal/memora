@@ -51,6 +51,7 @@ impl Discovery {
     pub(in crate::studio) fn close(&mut self) {
         *self = Self {
             serial: self.serial + 1,
+            recent: std::mem::take(&mut self.recent),
             ..Default::default()
         };
     }
@@ -96,7 +97,10 @@ impl Studio {
                         if lost > 0 {
                             issues.push(format!("{lost} 个目录已不可用，已取消选择"));
                         }
-                        if d.recent.is_empty() {
+                        if !batch["results"]
+                            .as_array()
+                            .is_some_and(|rows| rows.iter().all(|r| d.recent.contains(r)))
+                        {
                             d.recent = batch["results"].as_array().cloned().unwrap_or_default();
                         }
                         if data["skipped"] != 0 {
@@ -134,6 +138,15 @@ impl Studio {
                     .then(|| (path.to_owned(), f["snapshot"].clone()))
             })
             .collect::<serde_json::Map<_, _>>();
+        if self.discovery.review.is_some()
+            && self.discovery.recent.iter().filter(|r| failed(r)).any(|r| {
+                snapshot.get(r["path"].as_str().unwrap_or_default()) != Some(&r["snapshot"])
+            })
+        {
+            self.discovery.note = "会话范围已变化，请点击「继续导入」重新确认目录。".into();
+            cx.notify();
+            return;
+        }
         self.discovery.busy = true;
         self.discovery.confirm = None;
         self.discovery.note = "正在核对所选目录…".into();

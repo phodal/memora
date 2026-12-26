@@ -54,7 +54,7 @@ impl Studio {
             .id(format!("select-{grouped}-{index}"))
             .role(Role::CheckBox)
             .aria_label(format!(
-                "{}，{} 个目录，{amount}",
+                "{}，已选 {n}/{} 个目录，{amount}",
                 d.short(&key),
                 rows.len()
             ))
@@ -316,7 +316,7 @@ impl Studio {
             .child(theme::h(14.).child(theme::search_box(&self.session_filter,"search",p).flex_1())
                 .child(theme::muted(format!("{count} 个项目 · 匹配 {found}/{} 个目录 · 按近期活跃度排序",folders.len()),p)))
             .child(marks)
-            .child(div().id("session-list").flex_1().min_h(px(0.)).overflow_y_scrollbar().child(listing))
+            .child(div().id(format!("session-list-{}",!term.is_empty())).flex_1().min_h(px(0.)).overflow_y_scrollbar().child(listing))
             .child(status(if d.note.is_empty(){"按目录导入所有工具的会话，包括已有会话的最新消息。搜索只筛选目录，采纳前不会成为项目记忆。".into()}else{d.note.clone()},p))
             .child(theme::h(10.).child(theme::heading(selected,15.,p).flex_1())
                 .child(theme::button("find-patterns","提炼共同经验",Btn::Secondary,p)

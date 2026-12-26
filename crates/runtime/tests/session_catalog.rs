@@ -633,3 +633,46 @@ fn first_memory_checks_preview_live_occurrence_and_project() -> Result<()> {
     assert!(host.dispatch_json(&save, pb)?["id"].is_number());
     Ok(())
 }
+
+#[test]
+fn failed_only_directory_is_retryable_without_a_phantom_project() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let a = home.join("healthy");
+    let b = home.join("broken");
+    let host = WorkbenchHandle::open(home.join("test.db"), home.clone(), None)?;
+    for path in [&a, &b] {
+        fs::create_dir_all(path)?;
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let file = home.join(format!(".codex/sessions/{name}.jsonl"));
+        write(
+            &file,
+            &[
+                json!({"type":"session_meta","payload":{"cwd":path,"id":name}}),
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":"run tests first"}}),
+            ],
+        )?;
+        if path == &b {
+            use std::io::Write;
+            writeln!(fs::OpenOptions::new().append(true).open(file)?, "{{broken")?;
+        }
+    }
+    let rows = import(&host, &[&a, &b])?;
+    let bad = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == json!(b))
+        .unwrap();
+    assert_eq!(bad["errors"], 1);
+    assert_eq!(bad["bound"], false);
+    let status = host.dispatch_json(&json!({"op":"session_progress"}), None)?;
+    assert_eq!(status["messages"], 1);
+    let projects = host.dispatch_json(&json!({"op":"projects"}), None)?;
+    assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(projects["projects"][0]["path"], json!(a));
+    let good = import(&host, &[&a])?;
+    assert_eq!(good[0]["unchanged"], 1);
+    assert_eq!(good[0]["messages"], 0);
+    Ok(())
+}

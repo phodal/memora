@@ -28,8 +28,8 @@ fn outcome(row: &Value) -> String {
     for (field, unit) in [
         ("messages", "条新增消息"),
         ("unchanged", "个来源未变"),
-        ("skipped", "项跳过"),
-        ("unfinished", "项未完成"),
+        ("skipped", "条消息跳过"),
+        ("unfinished", "个来源未完成"),
         ("withdrawn", "个来源撤回"),
         ("errors", "个来源读取失败"),
     ] {
@@ -191,8 +191,10 @@ impl Studio {
             d.busy = false;
             match res {
                 Ok(data) => {
-                    if let Some(draft) = d.review.as_mut().and_then(|r| r.drafts.get_mut(&key)) {
-                        draft.accepted = Some((data["id"].as_i64().unwrap(), content));
+                    if let Some(draft) = d.review.as_mut().and_then(|r| r.drafts.get_mut(&key))
+                        && let Some(id) = data["id"].as_i64()
+                    {
+                        draft.accepted = Some((id, content));
                     }
                     d.note = "已采纳为项目记忆，可以查看依据或试试检索。".into();
                     this.load_projects(false, cx);
@@ -217,9 +219,20 @@ impl Studio {
         cx: &mut Context<Self>,
     ) -> Div {
         let d = &mut self.discovery;
+        let home = d.catalog["home"].as_str().unwrap_or("");
+        let display_path = |path: &str| {
+            path.strip_prefix(home)
+                .filter(|p| p.starts_with('/') || p.starts_with('\\'))
+                .map(|s| format!("~{s}"))
+                .unwrap_or_else(|| path.into())
+        };
         let review = d.review.as_mut().unwrap();
         let manual = review.manual;
-        let errors = d.recent.iter().filter(|r| failed(r)).count();
+        let errors = if manual {
+            0
+        } else {
+            d.recent.iter().filter(|r| failed(r)).count()
+        };
         let title = if manual {
             "写一条项目记忆".into()
         } else if errors > 0 {
@@ -274,11 +287,16 @@ impl Studio {
         let mut body = div().flex().gap(px(16.)).flex_1().min_h(px(0.));
         if !manual {
             let mut summary = theme::v(4.);
-            for row in &d.recent {
+            let mut rows = d.recent.iter().collect::<Vec<_>>();
+            rows.sort_by_key(|r| !failed(r));
+            for row in rows {
                 let path = row["path"].as_str().unwrap_or_default();
                 summary = summary.child(
                     theme::h(8.)
-                        .child(theme::muted(path, p).flex_1().truncate())
+                        .id(format!("outcome-{path}"))
+                        .role(Role::Status)
+                        .aria_label(format!("{}，{}", display_path(path), outcome(row)))
+                        .child(theme::muted(display_path(path), p).flex_1().truncate())
                         .child(
                             theme::muted(outcome(row), p)
                                 .when(failed(row), |t| t.text_color(p.danger())),
@@ -326,7 +344,7 @@ impl Studio {
                         .child(
                             theme::h(6.)
                                 .child(theme::agent_mark(agent, 17.))
-                                .child(theme::muted(path, p).flex_1().truncate()),
+                                .child(theme::muted(display_path(&path), p).flex_1().truncate()),
                         )
                         .child(theme::heading(quote, 14., p).truncate())
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -389,7 +407,7 @@ impl Studio {
                 .child(theme::muted(
                     format!(
                         "仅此项目目录  ·  {}",
-                        row["path"].as_str().unwrap_or_default()
+                        display_path(row["path"].as_str().unwrap_or_default())
                     ),
                     p,
                 ));

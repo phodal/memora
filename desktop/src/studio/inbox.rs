@@ -994,7 +994,7 @@ impl Studio {
             .child(
                 theme::h(8.)
                     .child(theme::muted("上下文预算", p).flex_1())
-                    .child(div().w(px(96.)).child(theme::search_box(
+                    .child(div().w(px(132.)).child(theme::search_box(
                         &self.budget_input,
                         "filter",
                         p,

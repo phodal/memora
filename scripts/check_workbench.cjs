@@ -305,6 +305,10 @@ async function check() {
     await click('导入所选会话');
     await button('查看全部记录').waitFor();
     assert.match(await page.locator('#selectionCount').textContent(), /写入 1 条消息 · 1 个来源无变化/);
+    await page.locator('.catalogRow').filter({hasText:'Delta'}).getByRole('button',{name:'查看原话并提炼'}).click();
+    await page.locator('summary').filter({hasText:'delta proof'}).click();
+    await page.getByLabel('项目记忆',{exact:true}).fill('交付前先用真实数据测试');
+    await click('返回导入结果');
     await click('提炼共同经验');
     await page.locator('.patternCard').waitFor();
     assert.equal(await page.locator('.patternSource').count(), 2);
