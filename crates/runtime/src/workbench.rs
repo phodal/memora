@@ -61,6 +61,8 @@ pub enum Command {
     SessionCatalog,
     SessionPatterns {
         #[serde(default)]
+        verify: bool,
+        #[serde(default)]
         semantic: bool,
         paths: Vec<String>,
     },
@@ -73,12 +75,16 @@ pub enum Command {
     },
     ConfirmPatternSource {
         #[serde(default)]
+        verify: bool,
+        #[serde(default)]
         semantic: bool,
         paths: Vec<String>,
         key: String,
         occurrence: i64,
     },
     ReviewPattern {
+        #[serde(default)]
+        verify: bool,
         #[serde(default)]
         semantic: bool,
         paths: Vec<String>,
@@ -857,22 +863,48 @@ impl Workbench {
                     .unwrap()
                     .handle(&self.library.db, request);
             }
-            Command::SessionPatterns { paths, semantic } => {
-                return self.session_patterns(paths, None, semantic, now);
+            Command::SessionPatterns {
+                paths,
+                semantic,
+                verify,
+            } => {
+                return self.session_patterns(
+                    paths,
+                    None,
+                    library::patterns::Mode::requested(semantic, verify),
+                    now,
+                );
             }
             Command::ConfirmPatternSource {
+                verify,
                 semantic,
                 paths,
                 key,
                 occurrence,
-            } => return self.confirm_pattern_source(paths, key, occurrence, semantic, now),
+            } => {
+                return self.confirm_pattern_source(
+                    paths,
+                    key,
+                    occurrence,
+                    library::patterns::Mode::requested(semantic, verify),
+                    now,
+                );
+            }
             Command::ReviewPattern {
+                verify,
                 semantic,
                 paths,
                 key,
                 approve,
                 grouped,
-            } => return self.session_patterns(paths, Some((key, approve, grouped)), semantic, now),
+            } => {
+                return self.session_patterns(
+                    paths,
+                    Some((key, approve, grouped)),
+                    library::patterns::Mode::requested(semantic, verify),
+                    now,
+                );
+            }
             Command::PatternMember {
                 key,
                 project,

@@ -12,6 +12,8 @@ const MIN_RELEVANCE: f32 = 1.50;
 
 #[derive(Default, Serialize)]
 pub(crate) struct Discovery {
+    #[serde(skip)]
+    pub(super) verification: super::verification::Verification,
     pub considered: usize,
     pub total: usize,
     pub unavailable: bool,
@@ -19,7 +21,7 @@ pub(crate) struct Discovery {
     snapshot: Option<(blake3::Hash, Vec<Vec<usize>>)>,
 }
 
-fn sample(mut pool: Vec<Evidence>) -> Vec<Evidence> {
+pub(super) fn sample(mut pool: Vec<Evidence>) -> Vec<Evidence> {
     // Prefer recent statements, rotating among repositories. A busy
     // checkout should not consume the entire model budget.
     pool.sort_by_cached_key(|e| {
@@ -51,11 +53,8 @@ impl Discovery {
         let pool = sample(pool);
         self.considered = pool.len();
         if pool.len() < 2 {
-            *self = Self {
-                total: pool.len(),
-                considered: pool.len(),
-                ..Default::default()
-            };
+            self.snapshot = None;
+            self.unavailable = false;
             return Ok(());
         }
         let settings = memora_model::Settings::read(db)?;
@@ -155,7 +154,7 @@ fn groups(
     mut rerank: impl FnMut(&str, &str) -> Result<f32>,
 ) -> Result<Vec<Vec<usize>>> {
     let n = pool.len();
-    let mut confirmed = vec![vec![false; n]; n];
+
     let mut edges = vec![];
     for (i, a) in pool.iter().enumerate() {
         for (j, b) in pool[..i].iter().enumerate() {
@@ -176,8 +175,7 @@ fn groups(
     // Complete linkage prevents A~B~C chains from grouping A with an
     // unsupported C, including a second checkout of A's repository.
     edges.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut owner = (0..n).collect::<Vec<_>>();
-    let mut components = (0..n).map(|i| vec![i]).collect::<Vec<_>>();
+
     let mut links = vec![];
     for (_, i, j) in edges.into_iter().take(MAX_EDGES) {
         let (left, right) = (&pool[i].quote, &pool[j].quote);
@@ -187,6 +185,15 @@ fn groups(
             continue;
         }
         links.push((i, j));
+    }
+    Ok(complete_link(n, links))
+}
+
+pub(super) fn complete_link(n: usize, links: Vec<(usize, usize)>) -> Vec<Vec<usize>> {
+    let mut owner = (0..n).collect::<Vec<_>>();
+    let mut components = (0..n).map(|i| vec![i]).collect::<Vec<_>>();
+    let mut confirmed = vec![vec![false; n]; n];
+    for &(i, j) in &links {
         confirmed[i][j] = true;
         confirmed[j][i] = true;
     }
@@ -203,14 +210,14 @@ fn groups(
             }
         }
     }
-    Ok(components.into_iter().filter(|g| g.len() > 1).collect())
+    components.into_iter().filter(|g| g.len() > 1).collect()
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn source(id: i64, quote: &str) -> Evidence {
+    pub(in crate::library::patterns) fn source(id: i64, quote: &str) -> Evidence {
         Evidence {
             project: id.to_string(),
             repository: id.to_string().into(),

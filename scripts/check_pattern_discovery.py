@@ -17,8 +17,11 @@ def sources(home, api, cases, target):
         folder.mkdir()
     target.mkdir(exist_ok=True)
     paths = list(map(str, folders))
-    one = [c[k] for c in cases for k in ("a", "decoy")]
-    two = [c[k] for c in reversed(cases) for k in ("other", "b")]
+    extended = "once1" in cases[0]
+    left = ("a", "decoy", "once1", "near1") if extended else ("a", "decoy")
+    right = ("near2", "once2", "other", "b") if extended else ("other", "b")
+    one = [c[k] for c in cases for k in left]
+    two = [c[k] for c in reversed(cases) for k in right]
     codex = [{"type": "session_meta", "payload": {"cwd": paths[0], "id": "first"}}]
     codex.extend({"type": "response_item", "payload": {"type": "message", "role": "user", "content": t}}
                  for t in one)
@@ -41,22 +44,35 @@ def pair(item):
     return tuple(sorted(e["quote"].strip("。！；; ") for e in item["evidence"]))
 
 
-def discover(binary, home, db, target, cases, embedding, rerank, semantic):
+def discover(binary, home, db, target, cases, embedding, rerank, semantic, chat=None):
     opts = dict(paths=[str(home / n) for n in ("alpha", "beta")])
     if semantic:
         opts["semantic"] = True
+    if chat:
+        opts["verify"] = True
     with workbench(binary, home, db) as api:
+        def ready(report):
+            deadline = time.monotonic() + 60
+            while (report.get("discovery") or {}).get("checking"):
+                assert time.monotonic() < deadline
+                time.sleep(.2)
+                report = api("session_patterns", **opts)
+            return report
+
         sources(home, api, cases, target)
         with sqlite3.connect(db) as cx:
-            settings = dict(chat=18884, embedding=embedding, rerank=rerank, model="")
+            settings = dict(chat=chat or 18884, embedding=embedding, rerank=rerank, model="")
             cx.execute("INSERT OR REPLACE INTO local_models VALUES(1,?)", (json.dumps(settings),))
         times = []
         for _ in range(6):
             start = time.perf_counter()
             report = api("session_patterns", **opts)
+            if not times:
+                print("initial ms", round((time.perf_counter() - start) * 1000, 2))
+            report = ready(report)
             times.append(round((time.perf_counter() - start) * 1000, 2))
         if semantic:
-            assert not report["discovery"]["unavailable"]
+            assert not report["discovery"].get("unavailable")
         def gold(k, l):
             return {tuple(sorted(c[t].strip("。！；; ") for t in (k, l))): i for i, c in enumerate(cases)}
         expected, conflicts = gold("a", "b"), gold("decoy", "other")
@@ -64,26 +80,38 @@ def discover(binary, home, db, target, cases, embedding, rerank, semantic):
         matches = sorted(expected[p] for p in found & expected.keys())
         print("discovery", semantic, matches, "conflicts", sorted(conflicts[p] for p in found & conflicts.keys()),
               "unexpected", len(found - expected.keys() - conflicts.keys()), "ms", times[0], statistics.median(times[1:]))
+        if semantic and "once1" in cases[0]:
+            with sqlite3.connect(db) as cx:
+                texts = dict(cx.execute("SELECT r.occurrence,d.content FROM source_record r "
+                                        "JOIN source_document d ON d.id=r.document_id"))
+            labels = {tuple(sorted(texts[i].strip("。！；; ") for i in e["occurrences"])): e["label"]
+                      for e in report["discovery"].get("decisions", [])}
+            print("decisions", len(labels), "groups", len(found))
+            for label, pairs in [("same", expected), ("conflict", conflicts),
+                                 ("temporary", gold("once1", "once2")), ("other", gold("near1", "near2"))]:
+                print(label, [labels.get(p, "skip") + ("+" if p in found else "") for p in pairs])
         # Simulate the human gate only on exact gold evidence pairs. No missing
         # pair is injected and no conflict is approved, even for the baseline.
-        for p in sorted(found & expected.keys()):
+        for count, p in enumerate(sorted(found & expected.keys()), 1):
             case = cases[expected[p]]
             def current():
                 return next(item for item in report["items"] if pair(item) == p)
             for _ in range(2):
                 item = current()
                 source = next(e for e in item["evidence"] if e["memory"] is None)
-                report = api("confirm_pattern_source", key=item["key"], occurrence=source["occurrence"], **opts)
+                report = ready(api("confirm_pattern_source", key=item["key"],
+                                   occurrence=source["occurrence"], **opts))
             key = current()["key"]
-            report = api("review_pattern", key=key, approve=True, **opts)
+            report = ready(api("review_pattern", key=key, approve=True, **opts))
             for channel in ("hook", "mcp"):
                 api("grant_shared", grant=dict(key=key, target=str(target), channel=channel,
                                                condition=case["topic"], summary=case["summary"], semantic=True))
-        with sqlite3.connect(db) as cx:
-            if matches:
+            # Wait outside timed scans. A long queue of synthetic approvals
+            # can otherwise race the best-effort background vector writes.
+            with sqlite3.connect(db) as cx:
                 deadline = time.monotonic() + 10
                 while (not cx.execute("SELECT 1 FROM sqlite_schema WHERE name='shared_vectors'").fetchone()
-                       or cx.execute("SELECT count(*) FROM shared_vectors").fetchone()[0] < 2 * len(matches)):
+                       or cx.execute("SELECT count(*) FROM shared_vectors").fetchone()[0] < 2 * count):
                     assert time.monotonic() < deadline
                     time.sleep(.05)
     with workbench(binary, home, db) as api:
@@ -116,12 +144,13 @@ def replay(binary, db, target, cases):
                     return [j for j, c in enumerate(cases) if c["summary"] in s]
                 assert labels(raw) == labels(text)
                 hits.append(labels(text))
-            print(key, hits, "ms", round(statistics.median(times), 2))
+            correct = sum(hit == ([i] if key == "query" else []) for i, hit in enumerate(hits))
+            print(key, hits, "correct", correct, "/", len(hits), "ms", round(statistics.median(times), 2))
 
 
-def cases():
+def cases(prefix="discovery"):
     return [c for name in ("codex", "claude") for c in
-            json.loads((ROOT / f"eval/memory-recall/discovery-{name}.json").read_text(encoding="utf-8"))]
+            json.loads((ROOT / f"eval/memory-recall/{prefix}-{name}.json").read_text(encoding="utf-8"))]
 
 
 if __name__ == "__main__":
@@ -130,19 +159,23 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--embedding-port", type=int, required=True)
     parser.add_argument("--rerank-port", type=int, required=True)
+    parser.add_argument("--chat-port", type=int, help="Compare semantic clustering with local verification")
+    parser.add_argument("--suite", choices=["discovery", "equivalence", "holdout"])
     args = parser.parse_args()
+    data = cases(args.suite or ("holdout" if args.chat_port else "discovery"))
     for exe, enabled in [(args.baseline, False), (args.binary, True)]:
         if exe:
             with tempfile.TemporaryDirectory() as location:
                 root = Path(location).resolve()
                 database, consumer = root / "local.db", root / "consumer"
-                discover(exe, root, database, consumer, cases(), args.embedding_port, args.rerank_port, enabled)
-                replay(exe, database, consumer, cases())
+                discover(exe, root, database, consumer, data, args.embedding_port, args.rerank_port,
+                         enabled or bool(args.chat_port), args.chat_port if enabled else None)
+                replay(exe, database, consumer, data)
                 with workbench(exe, root, database) as api:
                     for item in api("saved_patterns")["items"]:
                         api("revoke_pattern", key=item["key"])
                     assert not api("saved_patterns")["grants"]
                 if enabled:
                     with client(consumer, database, "codex", binary=exe) as call:
-                        for case in cases():
+                        for case in data:
                             assert not call("memory.recall", task=case["query"]).get("shared_context")

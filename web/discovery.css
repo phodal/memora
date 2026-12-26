@@ -89,6 +89,7 @@
 }
 .sessionPicker .pickerActions { flex-wrap: wrap; justify-content: flex-end; }
 .pickerFoot > div { flex: 1; }
+.patterns .pickerHeading { flex-wrap: wrap; }
 .patterns .catalogList { margin-top: 22px; border: none; }
 .patternCard { padding: 20px; border: 1px solid var(--edge); border-radius: 16px; background: var(--surface); margin-bottom: 14px; overflow-wrap: anywhere; }
 .patternCard h2 { font-size: 18px; margin: 7px 0 12px; }
