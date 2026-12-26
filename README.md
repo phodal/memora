@@ -127,7 +127,7 @@ Your agent may send results to its model provider. [Privacy and storage](docs/gu
 <details>
 <summary>Domain class diagram · How does SharedContext relate to TaskContext?</summary>
 
-The local workbench can grant a reviewed summary to a registered project on one channel. Project memories take priority. A single-project request can receive up to three distinct shared summaries within its budget. Keyword matching is the default. Opting into semantic matching sends the task, trigger and approved wording to the local embedding server. Keyword matching remains available offline.
+The local workbench can grant a reviewed summary to a registered project on one channel. Project memories take priority. A single-project request can receive up to three distinct shared summaries within its budget. Keyword matching is the default. Opting into semantic matching supports [Chinese and English queries](eval/memory-recall/bilingual.md). The local embedding server encodes each task. Memora caches the approved trigger and summary vectors per grant, clears them on revocation and keeps keyword matching available offline.
 
 Give competing recommendations the same decision topic. The trigger serves as the topic when left blank. A group rule takes precedence over personal rules for that topic. If the highest-priority summaries disagree, the workbench flags the conflict and withholds the topic until you resolve it. Unrelated topics remain available.
 

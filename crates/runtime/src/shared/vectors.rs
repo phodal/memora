@@ -1,0 +1,326 @@
+//! Reusable vectors belong to one reviewed grant. Queries and scores are transient.
+//! A fixed probe in the same batch detects replacement of a loopback model even
+//! when its port and advertised alias have not changed.
+use super::Rule;
+use anyhow::{Result, ensure};
+use memora_model::{DIM, Unit};
+use rusqlite::{Connection, params};
+use std::time::{Duration, Instant};
+
+const PROBE: &str = "Memora";
+const BUDGET: Duration = Duration::from_millis(750);
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS shared_vectors(
+ grant_id INTEGER PRIMARY KEY REFERENCES shared_grant(id) ON DELETE CASCADE,
+ identity BLOB NOT NULL, probe BLOB NOT NULL, vectors BLOB NOT NULL);
+CREATE TRIGGER IF NOT EXISTS shared_vectors_revoke AFTER UPDATE OF revoked ON shared_grant
+ WHEN new.revoked IS NOT NULL BEGIN
+ DELETE FROM shared_vectors WHERE grant_id=new.id;
+ END;";
+
+pub(super) type Vectors = [Unit; 3];
+
+struct Entry {
+    probe: Vec<u8>,
+    vectors: Vectors,
+}
+
+fn identity(port: u16, rule: &Rule) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"shared-v1");
+    hash.update(&port.to_le_bytes());
+    for s in [
+        memora_model::MODEL,
+        &rule.reference,
+        &rule.condition,
+        &rule.content,
+    ] {
+        hash.update(s.as_bytes());
+        hash.update(&[0]);
+    }
+    *hash.finalize().as_bytes()
+}
+
+fn read(db: &Connection, port: u16, rule: &Rule) -> Option<Entry> {
+    let mut stmt = db
+        .prepare_cached("SELECT probe,vectors FROM shared_vectors WHERE grant_id=? AND identity=?")
+        .ok()?;
+    let (probe, raw): (Vec<u8>, Vec<u8>) = stmt
+        .query_row(params![rule.id, identity(port, rule)], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .ok()?;
+    if raw.len() != 3 * DIM * 4 || probe.len() != DIM * 4 {
+        return None;
+    }
+    let vectors = raw
+        .as_chunks::<{ DIM * 4 }>()
+        .0
+        .iter()
+        .map(|bytes| {
+            let values = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|v| f32::from_le_bytes(*v))
+                .collect();
+            Unit::new(values).ok()
+        })
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .ok()?;
+    Some(Entry { probe, vectors })
+}
+
+// A revoke can race inference. Guard publication with the same grant ID,
+// reference and opt-in inside the write transaction. Cache failures are soft.
+fn publish(db: &Connection, port: u16, probe: &Unit, updates: &[(&Rule, &Vectors)]) -> Result<()> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch(SCHEMA)?;
+    let probe = probe.bytes();
+    for (rule, vectors) in updates {
+        let bytes = vectors.iter().flat_map(Unit::bytes).collect::<Vec<_>>();
+        tx.execute(
+            "INSERT OR REPLACE INTO shared_vectors
+        SELECT g.id,?1,?2,?3 FROM shared_grant g JOIN shared_policy p ON p.grant_id=g.id
+        WHERE g.id=?4 AND g.reference=?5 AND g.revoked IS NULL AND p.semantic
+        AND g.trigger_text=?6 AND g.summary=?7",
+            params![
+                identity(port, rule),
+                probe,
+                bytes,
+                rule.id,
+                rule.reference,
+                rule.condition,
+                rule.content
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub(super) fn encode(
+    db: &Connection,
+    port: u16,
+    queries: &[&str],
+    rules: &[&Rule],
+) -> Result<(Vec<Unit>, Vec<Vectors>)> {
+    batch(db, port, queries, rules, |inputs, remaining| {
+        let client = memora_model::client_with_timeout(remaining);
+        memora_model::encode(&client, port, inputs)
+    })
+}
+
+fn batch(
+    db: &Connection,
+    port: u16,
+    queries: &[&str],
+    rules: &[&Rule],
+    mut infer: impl FnMut(&[&str], Duration) -> Result<Vec<Unit>>,
+) -> Result<(Vec<Unit>, Vec<Vectors>)> {
+    let start = Instant::now();
+    let statements = rules
+        .iter()
+        .map(|r| format!("{} — {}", r.condition, r.content))
+        .collect::<Vec<_>>();
+    let mut cached = rules.iter().map(|r| read(db, port, r)).collect::<Vec<_>>();
+    loop {
+        let mut inputs = queries.to_vec();
+        inputs.push(PROBE);
+        for ((rule, text), entry) in rules.iter().zip(&statements).zip(&cached) {
+            if entry.is_none() {
+                inputs.extend([
+                    rule.condition.as_str(),
+                    text.as_str(),
+                    rule.content.as_str(),
+                ]);
+            }
+        }
+        let remaining = BUDGET.saturating_sub(start.elapsed());
+        ensure!(!remaining.is_zero(), "shared embedding deadline");
+        let mut encoded = infer(&inputs, remaining)?;
+        ensure!(
+            encoded.len() == inputs.len(),
+            "unexpected shared vector count"
+        );
+        let mut fresh = encoded.split_off(queries.len() + 1).into_iter();
+        let probe = encoded.pop().unwrap();
+        if cached
+            .iter()
+            .flatten()
+            .any(|entry| !probe.similarity(&entry.probe).is_some_and(|v| v >= 0.999))
+        {
+            // At most one retry, using no cached vectors from the old space.
+            cached.fill_with(|| None);
+            continue;
+        }
+        let mut result = Vec::with_capacity(rules.len());
+        let mut misses = vec![];
+        for (i, entry) in cached.into_iter().enumerate() {
+            result.push(match entry {
+                Some(hit) => hit.vectors,
+                None => {
+                    misses.push(i);
+                    std::array::from_fn(|_| fresh.next().unwrap())
+                }
+            });
+        }
+        let updates = misses
+            .into_iter()
+            .map(|i| (rules[i], &result[i]))
+            .collect::<Vec<_>>();
+        let _ = publish(db, port, &probe, &updates);
+        return Ok((encoded, result));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> Result<(Connection, Rule)> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE shared_grant(id INTEGER PRIMARY KEY,reference TEXT,revoked INTEGER,trigger_text TEXT,summary TEXT);
+        CREATE TABLE shared_policy(grant_id INTEGER,semantic INTEGER);
+        INSERT INTO shared_grant VALUES(1,'one',NULL,'before merge','Run the checks');
+        INSERT INTO shared_policy VALUES(1,1);")?;
+        let rule = Rule {
+            id: 1,
+            reference: "one".into(),
+            condition: "before merge".into(),
+            content: "Run the checks".into(),
+            semantic: true,
+            topic: String::new(),
+            group: false,
+        };
+        Ok((db, rule))
+    }
+
+    fn encoded(texts: &[&str], axis: usize) -> Result<Vec<Unit>> {
+        texts
+            .iter()
+            .map(|_| {
+                let mut row = vec![0.; DIM];
+                row[axis] = 1.;
+                Unit::new(row)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_current_grant_vectors_are_reused_and_a_model_change_rebuilds_once() -> Result<()> {
+        let (db, rule) = fixture()?;
+        batch(&db, 123, &["first"], &[&rule], |texts, _| {
+            assert_eq!(
+                texts,
+                [
+                    "first",
+                    PROBE,
+                    "before merge",
+                    "before merge — Run the checks",
+                    "Run the checks"
+                ]
+            );
+            encoded(texts, 0)
+        })?;
+        batch(&db, 123, &["second"], &[&rule], |texts, _| {
+            assert_eq!(texts, ["second", PROBE]);
+            encoded(texts, 0)
+        })?;
+        assert!(read(&db, 234, &rule).is_none());
+        assert!(
+            read(
+                &db,
+                123,
+                &Rule {
+                    reference: "new".into(),
+                    ..rule.clone()
+                }
+            )
+            .is_none()
+        );
+        assert!(
+            read(
+                &db,
+                123,
+                &Rule {
+                    content: "New approval".into(),
+                    ..rule.clone()
+                }
+            )
+            .is_none()
+        );
+        let mut counts = vec![];
+        let (_, vectors) = batch(&db, 123, &["third"], &[&rule], |texts, _| {
+            counts.push(texts.len());
+            encoded(texts, 1)
+        })?;
+        assert_eq!(counts, [2, 5]);
+        assert_eq!(vectors[0][2].values()[1], 1.);
+        assert_eq!(read(&db, 123, &rule).unwrap().vectors[0].values()[1], 1.);
+        db.execute("UPDATE shared_vectors SET vectors=zeroblob(12288)", [])?;
+        assert!(read(&db, 123, &rule).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_partial_hit_keeps_rule_order_even_when_cache_writes_fail() -> Result<()> {
+        let (db, first) = fixture()?;
+        db.execute_batch(
+            "INSERT INTO shared_grant VALUES(2,'two',NULL,'deploy','Take a backup');
+            INSERT INTO shared_policy VALUES(2,1);",
+        )?;
+        let second = Rule {
+            id: 2,
+            reference: "two".into(),
+            condition: "deploy".into(),
+            content: "Take a backup".into(),
+            ..first.clone()
+        };
+        batch(&db, 123, &["first"], &[&first], |texts, _| {
+            encoded(texts, 0)
+        })?;
+        db.execute_batch("PRAGMA query_only=ON;")?;
+        let (_, result) = batch(&db, 123, &["second"], &[&second, &first], |texts, _| {
+            assert_eq!(
+                texts,
+                [
+                    "second",
+                    PROBE,
+                    "deploy",
+                    "deploy — Take a backup",
+                    "Take a backup"
+                ]
+            );
+            let mut out = encoded(&texts[..2], 0)?;
+            out.extend(encoded(&texts[2..], 1)?);
+            Ok(out)
+        })?;
+        assert_eq!(result[0][2].values()[1], 1.);
+        assert_eq!(result[1][2].values()[0], 1.);
+        assert!(read(&db, 123, &second).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn revoke_removes_a_hit_and_wins_a_cold_write_race() -> Result<()> {
+        let (db, rule) = fixture()?;
+        let count = || {
+            db.query_row("SELECT count(*) FROM shared_vectors", [], |r| {
+                r.get::<_, i64>(0)
+            })
+        };
+        batch(&db, 123, &["query"], &[&rule], |texts, _| encoded(texts, 0))?;
+        assert_eq!(count()?, 1);
+        batch(&db, 234, &["query"], &[&rule], |texts, _| {
+            db.execute("UPDATE shared_grant SET revoked=1", [])?;
+            assert_eq!(count()?, 0);
+            encoded(texts, 0)
+        })?;
+        assert_eq!(count()?, 0);
+        Ok(())
+    }
+}
