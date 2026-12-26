@@ -112,7 +112,7 @@ impl Server {
     #[tool(
         name = "memory.search",
         annotations(read_only_hint = true),
-        description = "Find a known local project memory by keyword. Excludes shared rules. For prior conventions, user preferences or guidance for a task, use memory.recall first."
+        description = "Search current reviewed project memories by keyword. Excludes shared rules. For prior conventions, user preferences or guidance for a task, use memory.recall first."
     )]
     fn search(&self, Parameters(p): Parameters<Search>) -> Reply {
         self.call(|db: &mut MemoraService| {
@@ -142,7 +142,7 @@ impl Server {
     #[tool(
         name = "memory.recall",
         annotations(read_only_hint = true),
-        description = "Recall applicable conventions, preferences and approved decisions for a task. Includes user-authorized shared rules for this project and channel. Preserve the original task terms and language so explicitly scoped rules can match. Optionally pass relative files and exact symbols separately. shared_context references a summary already in text. No transcripts are returned. Budget is in UTF-8 bytes."
+        description = "Recall applicable conventions, preferences and approved decisions for a task. Includes user-authorized shared rules for this project and channel. Preserve the original task terms and language so explicitly scoped rules can match. Optionally pass relative files and exact symbols separately. shared_context references summaries already in text. No transcripts are returned. Budget is in UTF-8 bytes."
     )]
     fn recall(&self, Parameters(p): Parameters<Recall>) -> Reply {
         let mut request = crate::ContextRequest::new(p.task, p.budget.unwrap_or(4096).min(32768));
