@@ -773,13 +773,11 @@ impl Studio {
                 })
                 .when(can_distill, |row| {
                     let item = memory_for_confirm.clone();
-                    row.child(
-                        theme::button("distill", "提炼", Btn::Secondary, p).on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.confirm("distill", vec![item.clone()], window, cx);
-                            },
-                        )),
-                    )
+                    row.child(theme::button("distill", "提炼", Btn::Primary, p).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.confirm("distill", vec![item.clone()], window, cx);
+                        }),
+                    ))
                 })
                 .when(pending, |row| {
                     let item = memory_for_confirm.clone();
@@ -795,7 +793,7 @@ impl Studio {
                 })
                 .when(state == "source", |row| {
                     row.child(
-                        theme::button("propose-source", "提议为记忆", Btn::Primary, p).on_click(
+                        theme::button("propose-source", "提议原文", Btn::Secondary, p).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.call(
                                     serde_json::json!({"op":"propose_source","id":id}),

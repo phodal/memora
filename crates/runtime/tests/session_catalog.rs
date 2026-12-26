@@ -576,3 +576,60 @@ fn import_large_tool_blocks_and_same_size_rewrite() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn first_memory_checks_preview_live_occurrence_and_project() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let a = home.join("alpha");
+    let b = home.join("beta");
+    let host = WorkbenchHandle::open(home.join("test.db"), home.clone(), None)?;
+    let session = |id: &str, cwd: &Path| -> Result<()> {
+        fs::create_dir_all(cwd)?;
+        write(
+            &home.join(format!(".codex/sessions/{id}.jsonl")),
+            &[
+                json!({"type":"session_meta","payload":{"cwd":cwd,"id":id}}),
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":format!("use pnpm for {id}")}}),
+            ],
+        )
+    };
+    session("first", &a)?;
+    let first = catalog(&host)?["folders"][0].clone();
+    session("extra", &a)?;
+    session("other", &b)?;
+    let snapshot = json!({(a.to_str().unwrap()):first["snapshot"]});
+    let err = host
+        .dispatch_json(
+            &json!({"op":"import_sessions","paths":[a],"snapshot":snapshot}),
+            None,
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("重新扫描"));
+    import(&host, &[&a, &b])?;
+    let records = |dir: &Path| {
+        host.dispatch_json(
+            &json!({"op":"session_records","paths":[dir],"search":"pnpm","offset":0}),
+            None,
+        )
+    };
+    let rows = records(&a)?;
+    assert_eq!(rows["items"].as_array().unwrap().len(), 2);
+    let row = &rows["items"][0];
+    let pa = row["workspace"].as_i64();
+    let pb = records(&b)?["items"][0]["workspace"].as_i64();
+    let mut save = json!({"op":"save_project_memory","source":[row["document"],row["occurrence"]],"content":"Use pnpm for dependencies","kind":"decision"});
+    assert!(host.dispatch_json(&save, pb).is_err());
+    let id = host.dispatch_json(&save, pa)?["id"].clone();
+    assert_eq!(
+        host.dispatch_json(&json!({"op":"detail","id":id}), pa)?["memory"]["state"],
+        "active"
+    );
+    host.dispatch_json(&json!({"op":"detach_sessions","path":a}), None)?;
+    assert_eq!(records(&a)?["items"], json!([]));
+    save["content"] = json!("Another decision");
+    assert!(host.dispatch_json(&save, pa).is_err());
+    save["source"] = Value::Null;
+    assert!(host.dispatch_json(&save, pb)?["id"].is_number());
+    Ok(())
+}

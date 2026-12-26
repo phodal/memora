@@ -23,6 +23,9 @@ impl Studio {
         let mut card = theme::v(8.).child(theme::h(6.).child(
             theme::button(format!("grant-{i}"), title, Btn::Secondary, p).on_click(cx.listener(
                 move |this, _, window, cx| {
+                    if this.discovery.busy {
+                        return;
+                    }
                     this.discovery.confirm = (!open).then(|| panel.clone());
                     this.discovery.target = None;
                     this.discovery.channel = None;

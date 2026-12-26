@@ -146,6 +146,8 @@ pub struct Studio {
     model_role: &'static str,
     weights: Value,
     find_all: Entity<InputState>,
+    session_filter: Entity<InputState>,
+    quote_filter: Entity<InputState>,
     folder_filter: Entity<InputState>,
     grant_trigger: Entity<InputState>,
     grant_topic: Entity<InputState>,
@@ -187,6 +189,9 @@ impl Studio {
         let grant_trigger =
             cx.new(|cx| InputState::new(window, cx).placeholder("任务关键词，例如交付验收"));
         let grant_summary = cx.new(|cx| InputState::new(window, cx).placeholder("脱敏摘要"));
+        let session_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索仓库、目录或工具…"));
+        let quote_filter = cx.new(|cx| InputState::new(window, cx).placeholder("搜索原话或目录…"));
         let folder_filter = cx.new(|cx| InputState::new(window, cx).placeholder("查找项目…"));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索记忆…"));
         let budget_input = cx.new(|cx| InputState::new(window, cx));
@@ -227,6 +232,19 @@ impl Studio {
         cx.subscribe(&find_all, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.queue_browse(cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&session_filter, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.discovery.cancel_confirm();
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe(&quote_filter, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.search_records(cx);
             }
         })
         .detach();
@@ -345,6 +363,8 @@ impl Studio {
             model_role: "chat",
             weights: Value::Null,
             find_all,
+            session_filter,
+            quote_filter,
             folder_filter,
             grant_trigger,
             grant_topic,
@@ -436,7 +456,7 @@ impl Studio {
     }
 
     pub fn go_home(&mut self, cx: &mut Context<Self>) {
-        if self.dialog.is_some() {
+        if self.dialog.is_some() || self.discovery.blocked() {
             return;
         }
         self.reset_project_views(cx);
@@ -647,6 +667,11 @@ impl Studio {
             return;
         }
         self.reset_project_views(cx);
+        self.discovery.close();
+        self.progress_seq += 1;
+        self.progress.clear();
+        self.brief = Value::Null;
+        self.last_scan = None;
         self.project = id;
         self.watch_code(true, cx);
         self.page = Page::Brief;
@@ -695,21 +720,37 @@ impl Studio {
     }
 
     pub fn pick_folder(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() {
+        self.choose_directory(false, cx)
+    }
+
+    fn choose_directory(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.dialog.is_some() || self.discovery.blocked() {
             return;
         }
         let task = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("打开项目".into()),
+            prompt: Some(
+                if manual {
+                    "选择记忆所属目录"
+                } else {
+                    "打开项目"
+                }
+                .into(),
+            ),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = task.await
                 && let Some(path) = paths.into_iter().next()
             {
                 this.update(cx, |this, cx| {
-                    this.open_path(path.display().to_string(), cx)
+                    let path = path.display().to_string();
+                    if manual {
+                        this.manual_memory(path, cx)
+                    } else {
+                        this.open_path(path, cx)
+                    }
                 })
                 .ok();
             }
@@ -870,6 +911,9 @@ impl Studio {
         input(&self.find_all)
             || input(&self.graph_search)
             || input(&self.folder_filter)
+            || input(&self.session_filter)
+            || input(&self.quote_filter)
+            || self.discovery.draft_focused(window, cx)
             || input(&self.grant_trigger)
             || input(&self.grant_topic)
             || input(&self.grant_summary)
@@ -885,7 +929,14 @@ impl Studio {
     }
 
     fn focus_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project == 0 {
+        if self.project == 0 && self.discovery.open {
+            let field = if self.discovery.reviewing() {
+                &self.quote_filter
+            } else {
+                &self.session_filter
+            };
+            field.update(cx, |s, cx| s.focus(window, cx));
+        } else if self.project == 0 {
             self.find_all
                 .update(cx, |state, cx| state.focus(window, cx));
         } else if self.page == Page::Graph {

@@ -1,6 +1,6 @@
 //! Human-only navigation and explicit session discovery.
 pub(crate) mod patterns;
-mod sessions;
+pub(crate) mod sessions;
 use anyhow::{Context, Result, ensure};
 use memora_memory::{query, store::LIBRARY_GLOBAL};
 use rusqlite::{Connection, params};
@@ -81,7 +81,11 @@ impl Library {
                 [],
             )?;
         }
-        let mut stmt=self.db.prepare("SELECT id,path,(SELECT count(*) FROM library_memory m WHERE m.project=w.path AND EXISTS(SELECT 1 FROM library_evidence e WHERE e.memory_id=m.id AND e.live AND e.path!='proposal')),s.minutes FROM workspace w LEFT JOIN project_sync s ON s.workspace_id=w.id ORDER BY opened DESC,path")?;
+        let mut stmt=self.db.prepare("SELECT id,path,(SELECT count(*) FROM library_memory m WHERE m.project=w.path AND EXISTS(SELECT 1 FROM library_evidence e WHERE e.memory_id=m.id AND e.live AND e.path!='proposal')),s.minutes FROM workspace w LEFT JOIN project_sync s ON s.workspace_id=w.id
+            WHERE w.opened>0 OR s.workspace_id IS NOT NULL
+            OR EXISTS(SELECT 1 FROM library_memory m WHERE m.project=w.path)
+            OR EXISTS(SELECT 1 FROM source_cursor c WHERE c.project=w.path)
+            ORDER BY opened DESC,path")?;
         let projects = stmt
             .query_map([], |r| {
                 let path: String = r.get(1)?;

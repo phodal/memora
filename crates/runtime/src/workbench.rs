@@ -90,8 +90,19 @@ pub enum Command {
     RevokePattern {
         key: String,
     },
+    SessionRecords {
+        paths: Vec<String>,
+        search: String,
+        offset: u32,
+    },
+    SaveProjectMemory {
+        source: Option<(i64, i64)>,
+        content: String,
+        kind: Kind,
+    },
     ImportSessions {
         paths: Vec<String>,
+        snapshot: Option<std::collections::BTreeMap<String, String>>,
     },
     SessionProgress,
     DetachSessions {
@@ -337,6 +348,7 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
         | Command::ReviewPattern { .. }
         | Command::PatternMember { .. }
         | Command::RevokePattern { .. }
+        | Command::SessionRecords { .. }
         | Command::ImportSessions { .. }
         | Command::SessionProgress
         | Command::DetachSessions { .. }
@@ -505,6 +517,18 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
         } => json!({"id":store.suggest(ids,content,replaces,now)?}),
         Command::ProposeSource { id } => json!({"id":store.propose_source(id,"local",now)?}),
         Command::TaskPreview { .. } => unreachable!("handled by workbench"),
+        Command::SaveProjectMemory {
+            source,
+            content,
+            kind,
+        } => {
+            let id = if let Some((document, occurrence)) = source {
+                library::sessions::confirm_record(store, document, occurrence, content, kind, now)?
+            } else {
+                store.confirm_local_note(content, kind, now)?
+            };
+            json!({"id":id})
+        }
         Command::Distill { ids, content, kind } => {
             json!({"id":store.distill("local",ids,content,kind,now)?})
         }
@@ -822,7 +846,14 @@ impl Workbench {
             Command::SavedPatterns => return self.saved_patterns(None, now),
             Command::RevokePattern { key } => return self.saved_patterns(Some(key), now),
             Command::SessionCatalog => return self.session_catalog(),
-            Command::ImportSessions { paths } => return self.import_sessions(paths, now),
+            Command::SessionRecords {
+                paths,
+                search,
+                offset,
+            } => return self.session_records(paths, search, offset, now),
+            Command::ImportSessions { paths, snapshot } => {
+                return self.import_sessions(paths, snapshot, now);
+            }
             Command::SessionProgress => return Ok(self.session_batch.status()),
             Command::DetachSessions { path } => return self.detach_sessions(&path),
             Command::RecentProjects => {

@@ -48,7 +48,6 @@ impl Studio {
             return;
         }
         let serial = d.serial;
-        d.confirm = None;
         d.busy = true;
         d.context = None;
         d.saved = saved;
@@ -62,6 +61,7 @@ impl Studio {
             d.busy = false;
             match result {
                 Ok(data) => {
+                    d.confirm = None;
                     d.note.clear();
                     d.patterns = Some(data);
                 }
@@ -91,7 +91,7 @@ impl Studio {
         if items.is_empty() {
             list = list.child(theme::muted(
                 if d.saved {
-                    "暂无已采纳的跨项目记忆"
+                    "暂无跨项目记忆。返回会话目录，勾选至少两个不同仓库的已导入目录，点击「提炼共同经验」。"
                 } else {
                     "暂未发现共同经验。"
                 },
@@ -338,6 +338,7 @@ impl Studio {
                                     return;
                                 }
                                 d.patterns = None;
+                                d.confirm = None;
                                 d.note.clear();
                                 cx.notify();
                             }),

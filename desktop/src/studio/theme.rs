@@ -1,6 +1,5 @@
 //! Colors, icons and controls taken from the browser workbench stylesheet.
 use gpui_kit::App;
-use gpui_kit::InteractiveElement;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Icon, Sizable, Size};
@@ -10,6 +9,7 @@ use gpui_kit::{
     ParentElement, Pixels, Stateful, Styled, Window, canvas, div, linear_color_stop,
     linear_gradient, px, rgba, svg,
 };
+use gpui_kit::{InteractiveElement, StatefulInteractiveElement};
 
 /// Corner radii. Panes and sheets share one step, inner cards another.
 /// Controls are capsules: `rounded_full` on divs, [`Radius::CAPSULE`] on kit buttons.
@@ -364,6 +364,10 @@ fn control(
     let label = label.into();
     let mut el = div()
         .id(id)
+        .role(gpui_kit::Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .focus_visible(|style| style.border_2().border_color(p.accent()))
         .flex()
         .items_center()
         .justify_center()
@@ -377,7 +381,7 @@ fn control(
         Btn::Primary => el
             .bg(linear_gradient(
                 135.,
-                linear_color_stop(rgba(0x009d9eff), 0.),
+                linear_color_stop(rgba(0x007f80ff), 0.),
                 linear_color_stop(rgba(0x00687bff), 1.),
             ))
             .text_color(rgba(0xffffffff))
@@ -403,7 +407,9 @@ fn control(
             .text_color(p.text()),
     };
     let el = el.hover(move |style| {
-        if matches!(kind, Btn::Ghost | Btn::Danger | Btn::Quiet) {
+        if matches!(kind, Btn::Primary) {
+            style.bg(rgba(0x006575ff))
+        } else if matches!(kind, Btn::Ghost | Btn::Danger | Btn::Quiet) {
             style
                 .bg(p.hover())
                 .text_color(if matches!(kind, Btn::Danger) {
