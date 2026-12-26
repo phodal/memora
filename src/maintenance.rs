@@ -181,6 +181,7 @@ fn maintain(s: &mut MemoraService, home: &Path, plan: &Plan) -> Result<()> {
         "UPDATE maintenance_plan SET last_attempt=? WHERE project=?",
         params![time, s.project()],
     )?;
+    let mut partial = None;
     let result = (|| -> Result<Value> {
         let last: Option<String> = s.connection().query_row(
             "SELECT result FROM maintenance_plan WHERE project=?",
@@ -203,12 +204,20 @@ fn maintain(s: &mut MemoraService, home: &Path, plan: &Plan) -> Result<()> {
                 report["next"]["scan"] = json!(page.end);
                 deferred.push("scan_limit");
             }
-            ensure!(
-                scan.errors.is_empty(),
-                "{} source errors; first: {}",
-                scan.errors.len(),
-                scan.errors[0]
-            );
+            if let Some(first) = scan.errors.first() {
+                // The page was attempted. Advance even on a bad file, wrap
+                // for retry, and preserve the cursors of unattempted stages.
+                for key in ["patterns", "review"] {
+                    if let Some(cursor) = last["next"].get(key) {
+                        report["next"][key] = cursor.clone();
+                    }
+                }
+                deferred.push("source_error");
+                report["deferred"] = json!(deferred);
+                report["scan"] = json!(scan);
+                partial = Some(report.to_string());
+                anyhow::bail!("{} source errors; first: {}", scan.errors.len(), first);
+            }
             report["scan"] = json!(scan);
         }
         if plan.sources.iter().any(|a| a == "code") {
@@ -277,8 +286,8 @@ fn maintain(s: &mut MemoraService, home: &Path, plan: &Plan) -> Result<()> {
         }
         Err(err) => {
             s.connection().execute(
-                "UPDATE maintenance_plan SET last_error=? WHERE project=?",
-                params![err.to_string(), s.project()],
+                "UPDATE maintenance_plan SET last_error=?, result=coalesce(?,result) WHERE project=?",
+                params![err.to_string(), partial, s.project()],
             )?;
             Err(err)
         }

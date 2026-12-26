@@ -253,3 +253,30 @@ fn resume_recovers_an_enabled_plan_without_replaying_the_first_page() -> Result<
     assert_eq!(read(root, &["daemon", "resume"])["running"], false);
     Ok(())
 }
+
+#[test]
+fn a_bad_source_yields_to_later_pages_and_is_retried() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::write(root.join("CLAUDE.md"), [0xff, 0xfe])?;
+    fs::write(root.join("AGENTS.md"), "Always verify deployment.")?;
+    assert!(
+        !run(
+            root,
+            &["init", "--sources", "claude,project", "--scan-limit", "1"]
+        )
+        .status
+        .success()
+    );
+    let failed = read(root, &["status"]);
+    assert_eq!(failed["maintenance"]["result"]["next"]["scan"], 1);
+    assert!(failed["maintenance"]["last_success"].is_null());
+    assert_eq!(read(root, &["daemon", "once"])["counts"]["live_records"], 1);
+    assert!(!run(root, &["daemon", "once"]).status.success());
+    fs::write(root.join("CLAUDE.md"), "Run local tests.")?;
+    read(root, &["daemon", "once"]);
+    let fixed = read(root, &["daemon", "once"]);
+    assert_eq!(fixed["counts"]["live_records"], 2);
+    assert!(fixed["maintenance"]["last_error"].is_null());
+    Ok(())
+}
