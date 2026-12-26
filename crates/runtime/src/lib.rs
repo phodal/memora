@@ -110,6 +110,7 @@ pub use verify::{IntegrityReport, MemoryVerdict, VerifyReport, VerifyState};
 /// re-exported by the root `memora` crate) instead of wiring `MemoryStore` themselves.
 pub struct MemoraService {
     store: MemoryStore,
+    shared_scores: shared::ScoreCache,
 }
 
 impl Deref for MemoraService {
@@ -131,14 +132,20 @@ impl MemoraService {
         memora_knowledge::ensure_schema(store.connection())?;
         memora_handoff::CheckpointStore::ensure_schema(store.connection())?;
         graph::ensure_schema(store.connection())?;
-        Ok(Self { store })
+        Ok(Self {
+            store,
+            shared_scores: Default::default(),
+        })
     }
 
     pub fn from_store(store: MemoryStore) -> Self {
         let _ = memora_knowledge::ensure_schema(store.connection());
         let _ = memora_handoff::CheckpointStore::ensure_schema(store.connection());
         let _ = graph::ensure_schema(store.connection());
-        Self { store }
+        Self {
+            store,
+            shared_scores: Default::default(),
+        }
     }
 
     pub fn store(&self) -> &MemoryStore {

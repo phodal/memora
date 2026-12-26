@@ -2,8 +2,10 @@
 import argparse
 import csv
 import json
+import math
 import socket
 import sqlite3
+import statistics
 import subprocess
 import tempfile
 import time
@@ -98,7 +100,7 @@ def approve(home, target, api):
     return keys
 
 
-def run(home, binary, port, rerank_port=None, offline_port=18887):
+def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False):
     target, db = home / "consumer", home / "test.db"
     target.mkdir()
     with workbench(binary, home, db) as api:
@@ -125,17 +127,30 @@ def run(home, binary, port, rerank_port=None, offline_port=18887):
             overrides = {(c["group"], c["query"]): c["after"]
                          for c in csv.DictReader(rows, delimiter="\t") if c["suite"] == "old"}
 
+        timings = [[], []]
+
+        def measure(query):
+            start = time.perf_counter()
+            first = recalled(query)
+            timings[0].append((time.perf_counter() - start) * 1000)
+            start = time.perf_counter()
+            second = recalled(query)
+            timings[1].append((time.perf_counter() - start) * 1000)
+            assert first == second, (query, first, second)
+            return first
+
         def check(filename, mode, suite=None, group=None):
             with (ROOT / "eval/memory-recall" / filename).open(encoding="utf-8") as rows:
                 cases = [c for c in csv.DictReader(rows, delimiter="\t")
                          if (not group or c["group"] == group) and (not suite or c["suite"] == suite)]
             assert cases
-            hits = [recalled(c["query"]) for c in cases]
+            run_case = measure if repeat and mode != "keywords" else recalled
+            hits = [run_case(c["query"]) for c in cases]
             exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))
             changes = []
             for case, hit in zip(cases, hits):
                 expected = case[mode]
-                if rerank_port and mode != "keywords" and filename != "two-stage.tsv":
+                if rerank_port and mode != "keywords" and filename not in ("two-stage.tsv", "query-cache.tsv"):
                     expected = overrides.get((labels, case["query"]), expected)
                 if expected != hit:
                     changes.append((case["query"], expected, hit))
@@ -188,9 +203,15 @@ def run(home, binary, port, rerank_port=None, offline_port=18887):
                     check("models.tsv", "small", suite="new", group=labels)
                     for suite in ("new", "final"):
                         check("two-stage.tsv", "after" if rerank_port else "before", suite, labels)
+                    if rerank_port:
+                        check("query-cache.tsv", "after", group=labels)
                     assert cache_size() == len(labels)
                     revoke_all()
                     assert cache_size() == 0
+                if repeat:
+                    for name, samples in zip(("first", "repeat"), timings):
+                        p95 = sorted(samples)[math.ceil(len(samples) * 0.95) - 1]
+                        print(f"{name} n={len(samples)} p50={statistics.median(samples):.2f} ms p95={p95:.2f} ms")
 
             grant("A")
             grant("C", "包管理器")
@@ -210,11 +231,14 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=BIN)
     parser.add_argument("--embedding-port", type=int, help="Optional loopback Qwen3 embedding server")
     parser.add_argument("--rerank-port", type=int, help="Optional loopback bge-reranker-v2-m3 server")
+    parser.add_argument("--repeat", action="store_true", help="Check identical MCP retries and report timings")
     args = parser.parse_args()
+    if args.repeat and not args.embedding_port:
+        parser.error("--repeat requires --embedding-port")
     if args.rerank_port and not args.embedding_port:
         parser.error("--rerank-port requires --embedding-port")
     # Reserve an unlistened port so unrelated services cannot affect the baseline.
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         run(Path(tmp).resolve(), args.binary.resolve(), args.embedding_port,
-            args.rerank_port, unused.getsockname()[1])
+            args.rerank_port, unused.getsockname()[1], args.repeat)

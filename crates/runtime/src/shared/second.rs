@@ -21,6 +21,7 @@ struct Candidate {
 #[derive(Default)]
 pub(super) struct Pool {
     covered: bool,
+    actionable: bool,
     candidates: Vec<Candidate>,
 }
 
@@ -45,7 +46,8 @@ pub(super) fn pick<'a>(
             None
         };
         let query = first.map_or(task, |i| inputs.raw[i]);
-        return usable(query).then(|| (query, pools.swap_remove(first.unwrap_or(0))));
+        let pool = pools.swap_remove(first.unwrap_or(0));
+        return (pool.actionable && usable(query)).then_some((query, pool));
     }
     // Don't revisit an accepted rule. A separate clause must support
     // another rule independently, with a stronger action match.
@@ -79,6 +81,13 @@ impl Pool {
     ) {
         self.covered |= hit;
         if !hit && trigger >= 0.35 && combined.min(summary) >= 0.45 {
+            // A strong combined match can stand on its own. For weaker
+            // matches require evidence beyond the title. Gate the request,
+            // not individual rivals in the ambiguity check.
+            let agreement = combined.min(summary);
+            self.actionable |= combined >= 0.55
+                || (agreement >= 0.50 && agreement > trigger)
+                || summary >= trigger + 0.10;
             self.candidates.push(Candidate {
                 index,
                 strength: (combined + summary) * 0.5,
@@ -93,7 +102,7 @@ impl Pool {
         task: &str,
         port: u16,
         start: Instant,
-    ) -> Option<usize> {
+    ) -> anyhow::Result<Option<usize>> {
         self.select(rules, start, |docs, timeout| {
             LlamaRerank::new(client_with_timeout(timeout), port).rerank(task, docs)
         })
@@ -104,12 +113,12 @@ impl Pool {
         rules: &[&Rule],
         start: Instant,
         infer: impl FnOnce(&[String], Duration) -> anyhow::Result<Vec<f32>>,
-    ) -> Option<usize> {
+    ) -> anyhow::Result<Option<usize>> {
         self.candidates
             .sort_by(|a, b| b.strength.total_cmp(&a.strength));
         self.candidates.truncate(MAX_CANDIDATES);
         if self.candidates.is_empty() {
-            return None;
+            return Ok(None);
         }
         // Compare the full approved statement with a topic-only control.
         // Six documents at most, so LlamaRerank sends a single batch.
@@ -119,24 +128,20 @@ impl Pool {
             docs.push(rule.condition.clone());
             docs.push(format!("{}\n{}", rule.condition, rule.content));
         }
-        let budget = MAX_WAIT.min(vectors::BUDGET.checked_sub(start.elapsed())?);
-        if budget.is_zero() {
-            return None;
-        }
+        let budget = MAX_WAIT.min(vectors::BUDGET.saturating_sub(start.elapsed()));
+        anyhow::ensure!(!budget.is_zero(), "rerank deadline");
         let sent = Instant::now();
-        let scores = infer(&docs, budget).ok()?;
-        if scores.len() != docs.len()
-            || sent.elapsed() > budget
-            || start.elapsed() > vectors::BUDGET
-        {
-            return None;
-        }
+        let scores = infer(&docs, budget)?;
+        anyhow::ensure!(
+            scores.len() == docs.len()
+                && scores.iter().all(|s| s.is_finite())
+                && sent.elapsed() <= budget
+                && start.elapsed() <= vectors::BUDGET,
+            "invalid or late shared rerank"
+        );
         let mut confirmed = Vec::new();
         let (pairs, _) = scores.as_chunks::<2>();
         for (candidate, &[topic, full]) in self.candidates.iter().zip(pairs) {
-            if !topic.is_finite() || !full.is_finite() {
-                return None;
-            }
             // Raw bge-reranker-v2-m3 logits, not cosine scores. A weaker
             // statement needs a larger improvement over its title alone.
             let gain = full - topic;
@@ -150,11 +155,13 @@ impl Pool {
             }
         }
         confirmed.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let &(index, best) = confirmed.first()?;
+        let Some(&(index, best)) = confirmed.first() else {
+            return Ok(None);
+        };
         if confirmed.get(1).is_some_and(|other| best - other.1 < 1.) {
-            return None;
+            return Ok(None);
         }
-        Some(index)
+        Ok(Some(index))
     }
 }
 
@@ -200,7 +207,7 @@ mod tests {
                 Ok(vec![-1., 1., -10., -3., -10., -5.])
             },
         );
-        assert_eq!(result, Some(2));
+        assert_eq!(result.unwrap(), Some(2));
     }
 
     #[test]
@@ -218,38 +225,81 @@ mod tests {
             // Candidate 1 ranks first. The second pair belongs to weak candidate 0.
             vec![-1., 1., -9., -1.],
             vec![-9., 1., -9., 0.75],
-            vec![-9., 1.],
-            vec![-9., 1., f32::NAN, 1.],
             vec![0., 1., 0., 1.],
         ] {
             assert_eq!(
-                two().select(&rules, Instant::now(), |_, _| Ok(scores)),
+                two()
+                    .select(&rules, Instant::now(), |_, _| Ok(scores))
+                    .unwrap(),
                 None
             );
         }
         assert_eq!(
-            two().select(&rules, Instant::now(), |_, _| Ok(vec![-9., -2., -9., 1.])),
+            two()
+                .select(&rules, Instant::now(), |_, _| Ok(vec![-9., -2., -9., 1.]))
+                .unwrap(),
             Some(0)
         );
-        assert_eq!(
-            two().select(&rules, Instant::now(), |_, _| anyhow::bail!("offline")),
-            None
+        for scores in [vec![-9., 1.], vec![-9., 1., f32::NAN, 1.]] {
+            assert!(
+                two()
+                    .select(&rules, Instant::now(), |_, _| Ok(scores))
+                    .is_err()
+            );
+        }
+        assert!(
+            two()
+                .select(&rules, Instant::now(), |_, _| anyhow::bail!("offline"))
+                .is_err()
         );
-        assert_eq!(
-            two().select(&rules, Instant::now() - vectors::BUDGET, |_, _| panic!()),
-            None
+        assert!(
+            two()
+                .select(&rules, Instant::now() - vectors::BUDGET, |_, _| panic!())
+                .is_err()
         );
         let mut miss = Pool::default();
         miss.consider(0, [0.7, 0.4, 0.1], false);
         miss.consider(1, [0.1, 0.7, 0.7], false);
-        assert_eq!(miss.select(&rules, Instant::now(), |_, _| panic!()), None);
+        assert_eq!(
+            miss.select(&rules, Instant::now(), |_, _| panic!())
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_weak_topic_alone_does_not_trigger_rerank_but_still_competes() {
+        let task = "what should we do";
+        let inputs = Inputs::new(task, true);
+        let pick_miss = |signals: Option<[f32; 3]>| {
+            let mut pool = Pool::default();
+            pool.consider(0, [0.61, 0.52, 0.48], false);
+            if let Some(signals) = signals {
+                pool.consider(1, signals, false);
+            }
+            pick(task, &inputs, vec![pool], &[0., 0.])
+        };
+        assert!(pick_miss(None).is_none());
+        assert!(pick_miss(Some([0.49, 0.51, 0.46])).is_none());
+        for signals in [[0.60, 0.59, 0.51], [0.46, 0.51, 0.52], [0.36, 0.47, 0.49]] {
+            let (_, pool) = pick_miss(Some(signals)).unwrap();
+            assert_eq!(pool.candidates.len(), 2);
+        }
     }
 
     #[test]
     fn use_the_complete_question_and_only_revisit_an_uncovered_clause() {
         let task = "如何检查发布结果？请只列出约定。";
         let inputs = Inputs::new(task, true);
-        let pools = inputs.raw.iter().map(|_| Pool::default()).collect();
+        let pools = inputs
+            .raw
+            .iter()
+            .map(|_| {
+                let mut pool = Pool::default();
+                pool.consider(0, [0.4, 0.56, 0.51], false);
+                pool
+            })
+            .collect();
         assert_eq!(
             pick(task, &inputs, pools, &[0.]).unwrap().0,
             "如何检查发布结果？"

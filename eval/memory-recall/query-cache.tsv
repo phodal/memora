@@ -1,0 +1,33 @@
+group	query	expected	before	after
+AB	客户验收前，用我编的样例跑通够了吗？	A	A	A
+AB	What inputs should I pick when I demo the finished feature?	A	-	-
+AB	这次修复以后怎样才能自动发现问题又出现了？	B	B	B
+AB	What test should accompany a patch for a recurring defect?	B	B	B
+AB	如何把环境变量交给测试团队？	-	-	-
+AB	把验证日志按执行时间倒序排列。	-	-	-
+AB	Can we get a list of open bugs by assignee?	-	-	-
+AB	Which port is the demo server on?	-	-	-
+EF	依赖包升了一个小版本，提交时还要带上什么？	E	E	E
+EF	Do version bumps require another file in the same commit?	E	E	E
+EF	上线前数据库要加一列，需要提前准备哪些兜底措施？	F	-	-
+EF	How should I prepare to undo a table change?	F	F	F
+EF	有哪些命令可以只查依赖树？	-	-	-
+EF	解释下数据库索引的原理。	-	-	-
+EF	How do I find the last author of the lock file?	-	-	-
+EF	Can I rename the migration directory?	-	F	F
+GH	发给客户看的功能应该拿什么样的数据验证？	G	G	G
+GH	How realistic must our acceptance environment be?	G	-	-
+GH	同一故障修完又来了，有什么办法防止它再发生？	H	-	-
+GH	How can I catch a reintroduced bug automatically?	H	H	H
+GH	怎么搭建一个本地的演示环境？	-	-	-
+GH	缺陷列表可以按客户分组吗？	-	-	-
+GH	How many tests ran in the last build?	-	-	-
+GH	Which team looks after staging?	-	-	-
+JKL	代码提交完了，合进去前还要谁确认？	J	J	J
+JKL	What happens to help docs if we add a new CLI flag?	K	-	-
+JKL	页面布局重做之后要留哪些截图来验收？	L	L	L
+JKL	Who signs off before merging and what views should be captured for layout changes?	JL	JL	JL
+JKL	怎样撤回之前提交的评审意见？	-	-	-
+JKL	如何把手机截图裁成正方形？	-	-	-
+JKL	How do I change the terminal font size?	-	-	-
+JKL	Where can I download a PDF copy of the guide?	-	-	-

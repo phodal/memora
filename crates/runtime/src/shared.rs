@@ -1,6 +1,8 @@
 //! Shared delivery is opt-in per approved revision, exact target and host
 //! channel. Nothing in the task or MCP arguments selects a wider scope.
 use crate::MemoraService;
+mod cache;
+pub(crate) use cache::ScoreCache;
 mod matching;
 #[cfg(feature = "workbench")]
 mod prewarm;
@@ -181,7 +183,7 @@ impl MemoraService {
         if candidates.is_empty() {
             return None;
         }
-        let chosen = matching::choose(self.connection(), &candidates, task, semantic);
+        let chosen = matching::choose(self, channel, &candidates, task, semantic);
         (!chosen.is_empty()).then_some(Selection {
             channel,
             candidates,
