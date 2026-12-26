@@ -120,7 +120,8 @@ def run(home, binary, port):
 
         def check(filename, mode, suite=None, group=None):
             with (ROOT / "eval/memory-recall" / filename).open(encoding="utf-8") as rows:
-                cases = [c for c in csv.DictReader(rows, delimiter="\t") if (c["group"] == group if group else c.get("suite") == suite)]
+                field, value = ("group", group) if group else ("suite", suite)
+                cases = [c for c in csv.DictReader(rows, delimiter="\t") if c.get(field) == value]
             assert cases
             hits = [recalled(c["query"]) for c in cases]
             exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))

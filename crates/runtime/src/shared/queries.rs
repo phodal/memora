@@ -40,6 +40,16 @@ pub(super) struct Inputs<'a> {
 impl<'a> Inputs<'a> {
     pub fn new(task: &'a str, english: bool) -> Self {
         let mut raw = sentences(task);
+        // For a single Han question, encode its stem once. Keep English
+        // question punctuation and all multi-sentence inputs unchanged.
+        if english
+            && raw.len() == 2
+            && !task.contains(['；', ';'])
+            && task.strip_suffix('？') == Some(raw[1])
+            && script(raw[1]) == Script::Han
+        {
+            raw.remove(0);
+        }
         let sentence_count = raw.len();
         let mut focus = Vec::new();
         let mut parents = Vec::new();
@@ -53,7 +63,9 @@ impl<'a> Inputs<'a> {
             if script(sentence) == Script::Other || excluded(sentence) {
                 continue;
             }
-            if let Some(i) = raw.iter().position(|s| *s == sentence) {
+            if sentence.len() <= 512
+                && let Some(i) = raw.iter().position(|s| *s == sentence)
+            {
                 parents.push(i);
             }
             for clause in clauses(sentence) {
@@ -217,6 +229,14 @@ mod tests {
         let inputs = Inputs::new("Run the checks and review the docs", true);
         assert_eq!(&inputs.raw[1..], ["Run the checks", "review the docs"]);
         assert!(inputs.contextual.is_empty());
+    }
+
+    #[test]
+    fn avoid_encoding_duplicate_chinese_questions_and_bound_context_size() {
+        let inputs = Inputs::new("如何评审代码？", true);
+        assert_eq!(inputs.texts(), ["如何评审代码", "在项目中，如何评审代码"]);
+        let long = "如何评审代码".repeat(100);
+        assert_eq!(Inputs::new(&long, true).texts(), [&long]);
     }
 
     #[test]
