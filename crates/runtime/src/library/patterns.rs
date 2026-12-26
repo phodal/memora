@@ -11,12 +11,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod cluster;
+pub(crate) use cluster::Discovery;
 mod extract;
 mod grant;
+mod legacy;
 pub use grant::Grant;
 mod scope;
 
 const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS pattern_binding(
+ review INTEGER NOT NULL REFERENCES pattern_review(id), memory INTEGER NOT NULL,
+ PRIMARY KEY(review,memory));
 CREATE TABLE IF NOT EXISTS pattern_member(
  revision INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, project TEXT NOT NULL,
  member INTEGER NOT NULL, at INTEGER NOT NULL);
@@ -32,7 +38,8 @@ CREATE INDEX IF NOT EXISTS pattern_history ON pattern_review(fingerprint,id);";
 const ELIGIBLE: &str = "
  SELECT r.project,r.agent,r.path,r.position,r.occurrence,d.content,r.document_id,w.id,
  CASE WHEN r.agent='opencode' THEN substr(r.position,1,instr(r.position,':')-1)
-      WHEN r.agent='cursor' THEN r.path ELSE sc.native_id END
+      WHEN r.agent='cursor' THEN r.path ELSE sc.native_id END,
+ EXISTS(SELECT 1 FROM memory_source_ref ref WHERE ref.occurrence=r.occurrence AND ref.document_id=r.document_id)
  FROM source_record r JOIN source_document d ON d.id=r.document_id AND d.project=r.project
  JOIN source_cursor c ON c.project=r.project AND c.path=r.path AND c.agent=r.agent
  JOIN workspace w ON w.path=r.project
@@ -57,11 +64,14 @@ struct Evidence {
     version: Option<i64>,
     #[serde(skip)]
     session: String,
+    #[serde(skip)]
+    kind: String,
 }
 
 #[derive(Serialize)]
 struct Pattern {
     key: String,
+    semantic: bool,
     group: Option<scope::Group>,
     kind: String,
     content: String,
@@ -77,8 +87,43 @@ impl Pattern {
             "INSERT INTO pattern_review(fingerprint,state,occurrences,at) VALUES(?,?,?,?)",
             params![self.key, state, serde_json::to_string(&self.ids())?, now],
         )?;
+        if self.semantic && state == "active" {
+            let review = db.last_insert_rowid();
+            for e in &self.evidence {
+                db.execute(
+                    "INSERT INTO pattern_binding VALUES(?,?)",
+                    params![review, e.memory],
+                )?;
+            }
+        }
         Ok(())
     }
+
+    fn cluster(mut evidence: Vec<Evidence>) -> Result<Self> {
+        evidence.sort_by(|a, b| a.repository.cmp(&b.repository));
+        let first = &evidence[0];
+        let digest = blake3::hash(&serde_json::to_vec(&evidence)?);
+        Ok(Self {
+            key: format!("cluster:{digest}"),
+            semantic: true,
+            group: None,
+            kind: first.kind.clone(),
+            content: first.quote.clone(),
+            state: if evidence.iter().all(|e| e.memory.is_some()) {
+                "pending"
+            } else {
+                "lead"
+            },
+            evidence,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Mode {
+    Legacy,
+    Exact,
+    Semantic,
 }
 
 #[derive(Default)]
@@ -89,6 +134,7 @@ impl Groups {
         db: &Connection,
         repo: &Path,
         row: &rusqlite::Row<'_>,
+        mode: Mode,
         now: i64,
     ) -> Result<()> {
         let path: String = row.get(2)?;
@@ -103,10 +149,11 @@ impl Groups {
         if session.is_empty() {
             return Ok(());
         }
-        for (kind, content, quote) in extract::claims(&text) {
+        let claims = extract::claims(&text, mode);
+        for (kind, content, quote) in claims {
             let occurrence: i64 = row.get(4)?;
-            let approval = db
-                .prepare_cached(
+            let approval = if row.get::<_, bool>(9)? {
+                db.prepare_cached(
                     "SELECT m.id,m.valid_from FROM memory_source_ref p
                JOIN supported_memory_v2 m ON m.id=p.memory_id
                WHERE p.occurrence=?1 AND p.document_id=?2 AND m.project=?3
@@ -125,7 +172,10 @@ impl Groups {
                     ],
                     |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
                 )
-                .optional()?;
+                .optional()?
+            } else {
+                None
+            };
             // Keep one stable supporting turn per repository, even with many worktrees.
             let entry = self.0.entry((kind.into(), content)).or_default();
 
@@ -145,6 +195,7 @@ impl Groups {
                     position: row.get(3)?,
                     occurrence,
                     quote: quote.into(),
+                    kind: kind.into(),
                     document: row.get(6)?,
                     memory: approval.map(|a| a.0),
                     version: approval.and_then(|a| a.1),
@@ -154,10 +205,13 @@ impl Groups {
         }
         Ok(())
     }
-    fn finish(self) -> Result<Vec<Pattern>> {
+    fn finish(self, mode: Mode, mut singles: Option<&mut Vec<Evidence>>) -> Result<Vec<Pattern>> {
         let mut items = vec![];
         for ((kind, content), by_repo) in self.0 {
             if by_repo.len() < 2 {
+                if let Some(pool) = singles.as_deref_mut() {
+                    pool.extend(by_repo.into_values());
+                }
                 continue;
             }
             let mut seen = BTreeSet::new();
@@ -175,7 +229,12 @@ impl Groups {
             }
             let digest = blake3::hash(&serde_json::to_vec(&(&kind, &content, &evidence))?);
             items.push(Pattern {
-                key: digest.to_hex().to_string(),
+                key: if matches!(mode, Mode::Legacy) {
+                    digest.to_hex().to_string()
+                } else {
+                    format!("exact:{digest}")
+                },
+                semantic: false,
                 group: None,
                 kind,
                 content,
@@ -193,7 +252,27 @@ fn root(path: &str) -> Option<PathBuf> {
     (dir.is_dir() && dir.canonicalize().is_ok_and(|p| p == dir)).then(|| catalog::repository(dir))
 }
 
-fn candidates(db: &Connection, paths: Vec<String>, now: i64) -> Result<Vec<Pattern>> {
+fn candidates(
+    db: &Connection,
+    paths: Vec<String>,
+    now: i64,
+    discovery: Option<&mut Discovery>,
+    scan: bool,
+) -> Result<Vec<Pattern>> {
+    let mode = if discovery.is_some() {
+        Mode::Semantic
+    } else {
+        Mode::Exact
+    };
+    // Earlier versions canonicalized whole turns. Do not re-propose the
+    // same source under a new key after an approval, dismissal or revocation.
+    let mut old = db.prepare(
+        "SELECT DISTINCT j.value FROM pattern_review p,
+        json_each(p.occurrences) j WHERE instr(p.fingerprint,':')=0",
+    )?;
+    let pinned = old
+        .query_map([], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
     let paths = paths.into_iter().collect::<BTreeSet<_>>();
     ensure!(
         (2..=128).contains(&paths.len()),
@@ -212,7 +291,9 @@ fn candidates(db: &Connection, paths: Vec<String>, now: i64) -> Result<Vec<Patte
         let repo = root(&path).ok_or_else(|| anyhow::anyhow!("工作目录已变化，请重新扫描"))?;
         let mut rows = query.query(params![now, path])?;
         while let Some(row) = rows.next()? {
-            groups.add(db, &repo, row, now)?;
+            if !pinned.contains(&row.get::<_, i64>(4)?) {
+                groups.add(db, &repo, row, mode, now)?;
+            }
         }
         projects.insert(repo);
     }
@@ -220,14 +301,19 @@ fn candidates(db: &Connection, paths: Vec<String>, now: i64) -> Result<Vec<Patte
         projects.len() >= 2,
         "请至少选择两个不同项目，同一仓库的工作目录只算一个项目"
     );
-    groups.finish()
+    let mut pool = Vec::new();
+    let mut items = groups.finish(mode, discovery.is_some().then_some(&mut pool))?;
+    if let Some(d) = discovery {
+        d.extend(db, pool, scan, &mut items)?;
+    }
+    Ok(items)
 }
 
 // Replay only the pinned occurrences. A replacement, missing repository or
 // loss of a single cited turn invalidates that exact approval.
 fn saved(db: &Connection, now: i64) -> Result<Vec<Pattern>> {
     let mut reviews = db.prepare(
-        "SELECT fingerprint,occurrences FROM pattern_review
+        "SELECT fingerprint,occurrences,id FROM pattern_review
          WHERE id IN (SELECT max(id) FROM pattern_review GROUP BY fingerprint)
          AND state='active' ORDER BY id DESC",
     )?;
@@ -238,18 +324,53 @@ fn saved(db: &Connection, now: i64) -> Result<Vec<Pattern>> {
     let mut items = vec![];
     while let Some(review) = rows.next()? {
         let key: String = review.get(0)?;
+        let mode = if key.starts_with("cluster:") {
+            Mode::Semantic
+        } else if key.starts_with("exact:") {
+            Mode::Exact
+        } else {
+            Mode::Legacy
+        };
         let mut pinned = query.query(params![now, review.get::<_, String>(1)?])?;
         let mut groups = Groups::default();
         while let Some(row) = pinned.next()? {
             if let Some(repo) = root(&row.get::<_, String>(0)?) {
-                groups.add(db, &repo, row, now)?;
+                groups.add(
+                    db,
+                    &repo,
+                    row,
+                    if matches!(mode, Mode::Legacy) {
+                        Mode::Legacy
+                    } else {
+                        Mode::Semantic
+                    },
+                    now,
+                )?;
             }
         }
-        if let Some(mut item) = groups
-            .finish()?
-            .into_iter()
-            .find(|p| p.key == key && p.state == "pending")
-        {
+        // Replay the exact per-project approvals. No model or cache is
+        // involved, even after a restart, a port change or new imports.
+        let item = if matches!(mode, Mode::Semantic) {
+            let mut q = db.prepare_cached("SELECT memory FROM pattern_binding WHERE review=?")?;
+            let ids = q
+                .query_map([review.get::<_, i64>(2)?], |r| r.get(0))?
+                .collect::<rusqlite::Result<BTreeSet<i64>>>()?;
+            let members: Vec<_> = groups
+                .0
+                .into_values()
+                .flat_map(|by_repo| by_repo.into_values())
+                .filter(|e| e.memory.is_some_and(|id| ids.contains(&id)))
+                .collect();
+            (members.len() >= 2 && members.len() == ids.len())
+                .then(|| Pattern::cluster(members))
+                .transpose()?
+        } else {
+            groups
+                .finish(mode, None)?
+                .into_iter()
+                .find(|p| p.key == key)
+        };
+        if let Some(mut item) = item.filter(|p| p.key == key && p.state == "pending") {
             item.state = "active";
             item.group = scope::load(db, &item.key)?;
             items.push(item);
@@ -264,6 +385,7 @@ impl Workbench {
         paths: Vec<String>,
         key: String,
         occurrence: i64,
+        semantic: bool,
         now: i64,
     ) -> Result<Value> {
         self.session_batch.idle()?;
@@ -271,10 +393,16 @@ impl Workbench {
         catalog::ensure_schema(db)?;
         db.execute_batch(SCHEMA)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let item = candidates(&tx, paths.clone(), now)?
-            .into_iter()
-            .find(|p| p.key == key && p.state == "lead")
-            .ok_or_else(|| anyhow::anyhow!("线索已变化，请重新核对"))?;
+        let item = candidates(
+            &tx,
+            paths.clone(),
+            now,
+            semantic.then_some(&mut self.discovery),
+            false,
+        )?
+        .into_iter()
+        .find(|p| p.key == key && p.state == "lead")
+        .ok_or_else(|| anyhow::anyhow!("线索已变化，请重新核对"))?;
         ensure!(
             !tx.prepare("SELECT 1 FROM pattern_review WHERE fingerprint=?")?
                 .exists([&key])?,
@@ -290,18 +418,19 @@ impl Workbench {
             &e.project,
             e.document,
             e.occurrence,
-            item.content,
-            serde_json::from_value(json!(item.kind))?,
+            e.quote.clone(),
+            serde_json::from_value(json!(e.kind))?,
             now,
         )?;
         tx.commit()?;
-        self.session_patterns(paths, None, now)
+        self.session_patterns(paths, None, semantic, now)
     }
 
     pub(crate) fn session_patterns(
         &mut self,
         paths: Vec<String>,
         decision: Option<(String, bool, bool)>,
+        semantic: bool,
         now: i64,
     ) -> Result<Value> {
         self.session_batch.idle()?;
@@ -313,7 +442,13 @@ impl Workbench {
         } else {
             TransactionBehavior::Deferred
         })?;
-        let mut items = candidates(&tx, paths, now)?;
+        let mut items = candidates(
+            &tx,
+            paths,
+            now,
+            semantic.then_some(&mut self.discovery),
+            decision.is_none(),
+        )?;
         let mut applied = false;
         for item in &mut items {
             let state: Option<String> = tx.query_row(
@@ -354,7 +489,7 @@ impl Workbench {
         ensure!(decision.is_none() || applied, "候选证据已变化，请重新提炼");
         tx.commit()?;
         items.retain(|p| p.state != "rejected");
-        Ok(json!({"items":items}))
+        Ok(json!({"items":items,"discovery":semantic.then_some(&self.discovery)}))
     }
 
     pub(crate) fn saved_patterns(&mut self, revoke: Option<String>, now: i64) -> Result<Value> {

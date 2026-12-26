@@ -411,6 +411,31 @@ Configure one stdio server per project. Use an absolute project path and give ea
 }
 ```
 
+#### Prompt-time recall
+
+For an agent that only needs approved context, use `memora --project /path/to/project --db /path/to/memora.db mcp --recall-only`. This optional fixed catalog exposes just `memory.recall`. It rejects code, workspace and discovery options. Keep the usual server if the agent also needs search or proposals.
+
+To let the model answer from a reviewed summary on its first turn, grant the target project access on the **Hook** channel in the workbench. Merge this entry into the project's [Codex hooks](https://developers.openai.com/codex/hooks/) in `.codex/hooks.json` or [Claude Code settings](https://code.claude.com/docs/en/hooks) in `.claude/settings.local.json`. Substitute absolute paths and quote them for your shell. Review and trust the hook in the client. No hook is installed by default.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{
+      "hooks": [{
+        "type": "command",
+        "command": "'/path/to/memora' --project '/path/to/project' --db '/path/to/memora.db' hook prompt-submit",
+        "timeout": 2
+      }]
+    }]
+  }
+}
+```
+
+The client sends each prompt to the local command. Semantic matching uses the configured local models when enabled. The hook requires an exact working directory match. It stays silent for sensitive or oversized prompts, local memory candidates, conflicts or missing matches. Only approved shared summaries and their conditions and references can enter model context. An empty hook result leaves the normal tools available. MCP fallback requires its own grants. See the [paired measurements](../eval/memory-recall/agent-latency.md).
+
+With `--recall-only`, look up only the missing part of a request. Omit `budget` to use the default 4096 UTF-8 bytes. An empty result with sufficient budget and no reported conflicts or withheld records can include a `follow_up` hint to skip repeated searches for that topic. Clients decide whether to follow the hint. See [follow-up tests](../eval/memory-recall/follow-up.md).
+
+
 #### Tool discovery
 
 By default each new session lists three core tools plus `tool.search`. The default set is `memory.search`, `memory.recall` and `memory.store`. With `--code` the core set becomes `code.search`, `code.context` and `code.read`.

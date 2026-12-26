@@ -323,6 +323,7 @@ pub(super) struct Recall {
     #[serde(default)]
     pub(super) shared: bool,
     pub(super) task: String,
+    /// UTF-8 bytes of context (default 4096). Omit unless a byte limit is required.
     pub(super) budget: Option<usize>,
     /// Project-relative paths mentioned in applicable rules. Files are never opened.
     #[serde(default)]

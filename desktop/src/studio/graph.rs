@@ -7,6 +7,7 @@ mod navigation;
 pub(super) mod panels;
 mod source;
 use super::*;
+use anyhow::Context as _;
 use gpui_kit::component::{
     Selectable,
     button::{Button, ButtonVariants},
@@ -97,7 +98,12 @@ impl Graph {
     fn load(service: MemoraService) -> anyhow::Result<Self> {
         let mut timer = memora_code::IndexTimer::start();
         let root = service.project().to_owned();
-        let commit = memora_code::GitRepo::open(&root)?.commit("HEAD")?;
+        let repo = memora_code::GitRepo::open(&root)
+            .context("请打开可读取的 Git 仓库或仓库内的源码目录。")?;
+        let rev = repo
+            .head()?
+            .context("这个仓库还没有提交。首次提交源码后，请重新加载图谱。")?;
+        let commit = repo.commit(&rev)?;
         timer.lap("studio.commit_metadata", 1);
         let mut graph = service
             .engine()
@@ -218,6 +224,10 @@ impl Graph {
             changes: Default::default(),
             ids,
         })
+    }
+
+    fn empty(&self) -> bool {
+        self.modules.is_empty() && self.symbols.is_empty()
     }
 
     fn changes(&self) -> &[(String, String, Option<usize>)] {
@@ -369,7 +379,13 @@ impl Studio {
                     let mut timer = memora_code::IndexTimer::start();
                     let service = host.project_service(project)?;
                     timer.lap("studio.open_shared_index", 1);
-                    Graph::load(service)
+                    let graph = Graph::load(service)?;
+                    // Only the last deletion can leave impact data without any
+                    // current nodes. Don't advertise an empty impact view.
+                    if graph.empty() {
+                        let _ = graph.load_changes();
+                    }
+                    Ok::<_, anyhow::Error>(graph)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -383,9 +399,7 @@ impl Studio {
                         this.graph.status.clear();
                         this.select_first_graph_node(cx);
                     }
-                    Err(e) => {
-                        this.graph.status = format!("无法加载代码图谱，请确认项目有 Git 提交。{e}")
-                    }
+                    Err(e) => this.graph.status = e.to_string(),
                 }
                 cx.notify();
             })
@@ -639,9 +653,96 @@ impl Studio {
         cx.notify();
     }
 
+    fn graph_recovery(&self, title: &str, hint: &str, cx: &Context<Self>) -> impl IntoElement {
+        let p = self.palette();
+        let mut body = v(0.)
+            .items_center()
+            .max_w(px(430.))
+            .w_full()
+            .child(theme::empty("branch", title, hint, p))
+            .child(
+                h(10.)
+                    .flex_wrap()
+                    .justify_center()
+                    .child(
+                        theme::icon_button(
+                            "graph-folder",
+                            "folder",
+                            "打开代码目录",
+                            Btn::Primary,
+                            p,
+                        )
+                        .on_click(cx.listener(|this, _, w, cx| this.pick_folder(w, cx))),
+                    )
+                    .child(
+                        theme::icon_button(
+                            "graph-reload",
+                            "refresh",
+                            "重新加载",
+                            Btn::Secondary,
+                            p,
+                        )
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.graph_search.update(cx, |s, cx| s.set_value("", w, cx));
+                            this.reload_graph(cx)
+                        })),
+                    ),
+            );
+        // An empty HEAD may have deleted the last symbol. Keep impact analysis available.
+        if self
+            .graph
+            .data
+            .as_ref()
+            .is_some_and(|d| !d.changes().is_empty())
+        {
+            body = body.child(
+                button("graph-recent", "查看最近提交的影响", Btn::Ghost, p)
+                    .mt(px(12.))
+                    .on_click(
+                        cx.listener(|this, _, w, cx| this.switch_graph(View::Impact, None, w, cx)),
+                    ),
+            );
+        }
+        v(0.)
+            .size_full()
+            .items_center()
+            .justify_center()
+            .p(px(18.))
+            .child(body)
+    }
+
     pub(super) fn graph_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let g = &self.graph;
         let p = self.palette();
+        let frame = v(0.)
+            .size_full()
+            .rounded(px(18.))
+            .bg(p.sheet())
+            .border_1()
+            .border_color(p.line())
+            .overflow_hidden();
+        let Some(data) = &g.data else {
+            if g.loading {
+                return frame
+                    .items_center()
+                    .justify_center()
+                    .child(theme::empty("branch", "正在生成代码图谱", &g.status, p))
+                    .into_any_element();
+            }
+            return frame
+                .child(self.graph_recovery("无法读取代码图谱", &g.status, cx))
+                .into_any_element();
+        };
+        let d = data.as_ref();
+        if d.empty() && (g.view != View::Impact || d.changes().is_empty()) {
+            let name = format::project_label(&self.projects, self.project);
+            let hint = format!(
+                "在 {name} 的最近一次 Git 提交中没有找到支持的源码。请打开包含源码的目录，或提交代码后重新加载。"
+            );
+            return frame
+                .child(self.graph_recovery("还没有可分析的源码", &hint, cx))
+                .into_any_element();
+        }
         let mut tabs = h(2.).bg(p.line()).rounded(px(10.)).p(px(3.));
         for (idx, (view, title)) in [
             (View::Architecture, "架构"),
@@ -672,10 +773,7 @@ impl Studio {
         let focus = self.graph_panels.focus;
         let compact = self.graph_panels.compact();
         let mut header = h(12.).child(tabs);
-        if let Some(d) = &g.data
-            && !focus
-            && !compact
-        {
+        if !focus && !compact {
             header = header
                 .child(theme::icon("branch", p.soft_hex(), 15.))
                 .child(muted(format!("HEAD  {}", &d.rev[..8]), p))
@@ -684,42 +782,29 @@ impl Studio {
                     p,
                 ));
         }
-        let page = v(0.)
-            .size_full()
-            .rounded(px(18.))
-            .bg(p.sheet())
-            .border_1()
-            .border_color(p.line())
-            .overflow_hidden()
-            .child(
-                header
-                    .px(px(14.))
-                    .py(px(10.))
-                    .bg(p.glass())
-                    .border_b_1()
-                    .border_color(p.line())
-                    .child(div().flex_1())
-                    .children((!focus).then(|| {
-                        Button::new("graph-refresh")
-                            .ghost()
-                            .icon(theme::stroke_icon("refresh"))
-                            .tooltip(g.data.as_ref().map_or_else(
-                                || "刷新 HEAD".into(),
-                                |d| format!("刷新 HEAD · {}", d.subject),
-                            ))
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.graph_search.update(cx, |s, cx| s.set_value("", w, cx));
-                                this.reload_graph(cx)
-                            }))
-                    }))
-                    .child(self.layout_buttons(cx)),
-            );
-        let Some(data) = &g.data else {
-            return page
-                .child(muted(&g.status, p).p(px(16.)))
-                .into_any_element();
-        };
-        let d = data.as_ref();
+        let page = frame.child(
+            header
+                .px(px(14.))
+                .py(px(10.))
+                .bg(p.glass())
+                .border_b_1()
+                .border_color(p.line())
+                .child(div().flex_1())
+                .children((!focus).then(|| {
+                    Button::new("graph-refresh")
+                        .ghost()
+                        .icon(theme::stroke_icon("refresh"))
+                        .tooltip(g.data.as_ref().map_or_else(
+                            || "刷新 HEAD".into(),
+                            |d| format!("刷新 HEAD · {}", d.subject),
+                        ))
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.graph_search.update(cx, |s, cx| s.set_value("", w, cx));
+                            this.reload_graph(cx)
+                        }))
+                }))
+                .children((focus || g.selected.is_some()).then(|| self.layout_buttons(cx))),
+        );
         if g.view == View::Impact && d.changes.get().is_none() {
             let body = match &g.impact_error {
                 Some(error) => v(10.)
@@ -732,6 +817,50 @@ impl Studio {
             };
             return page.child(body.p(px(16.))).into_any_element();
         }
+        let Some(i) = g.selected else {
+            let (title, hint, target, label) = match g.view {
+                View::Architecture => (
+                    "没有可展示的目录",
+                    "可以按函数或类型查找代码。",
+                    View::Explore,
+                    "探索符号",
+                ),
+                View::Explore if g.scope.is_some() => (
+                    "这个目录下没有符号",
+                    "扩大范围，查看整个项目中的函数和类型。",
+                    View::Explore,
+                    "查看全部符号",
+                ),
+                View::Explore => (
+                    "没有找到代码符号",
+                    "可以先查看项目的目录结构和依赖。",
+                    View::Architecture,
+                    "查看架构",
+                ),
+                View::Impact => (
+                    "本次提交没有符号变更",
+                    "没有检测到可分析的函数或类型变更。",
+                    View::Architecture,
+                    "查看架构",
+                ),
+            };
+            return page
+                .child(
+                    v(0.)
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .child(theme::empty("branch", title, hint, p))
+                        .child(
+                            button("graph-alternative", label, Btn::Secondary, p).on_click(
+                                cx.listener(move |this, _, w, cx| {
+                                    this.switch_graph(target, None, w, cx)
+                                }),
+                            ),
+                        ),
+                )
+                .into_any_element();
+        };
         let changes = d.changes();
         let query = self.graph_search.read(cx).value().trim().to_lowercase();
         let mut list = v(2.);
@@ -819,14 +948,11 @@ impl Studio {
             );
         }
         if total == 0 {
-            list = list.child(muted(
-                if view == View::Impact && count == 0 {
-                    "本次提交没有符号变更"
-                } else {
-                    "没有匹配项"
-                },
-                p,
-            ))
+            list = list.child(muted("没有匹配项", p)).child(
+                button("graph-clear-search", "清除搜索", Btn::Ghost, p).on_click(cx.listener(
+                    |this, _, w, cx| this.graph_search.update(cx, |s, cx| s.set_value("", w, cx)),
+                )),
+            );
         }
         if total > g.limit {
             list = list.child(
@@ -885,11 +1011,6 @@ impl Studio {
                 .child(list),
         );
 
-        let Some(i) = g.selected else {
-            return page
-                .child(theme::muted("当前视图没有可展示的节点", p))
-                .into_any_element();
-        };
         let mut info = v(10.).pr(px(14.)).pl(px(4.)).py(px(16.));
         match view {
             View::Architecture => {
@@ -1042,6 +1163,25 @@ mod tests {
     }
 
     #[test]
+    fn missing_repository_and_first_commit_have_distinct_recovery() -> anyhow::Result<()> {
+        let repo = tempfile::tempdir()?;
+        let root = repo.path();
+        let load = || Graph::load(MemoraService::open(":memory:", root)?);
+        let error = load().err().expect("no Git repository");
+        assert!(error.to_string().contains("Git 仓库"));
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()?
+                .success()
+        );
+        let error = load().err().expect("no HEAD yet");
+        assert!(error.to_string().contains("首次提交"));
+        Ok(())
+    }
+
+    #[test]
     fn committed_graph_connects_directories_symbols_changes_and_tests() -> anyhow::Result<()> {
         let repo = tempfile::tempdir()?;
         let root = repo.path();
@@ -1085,7 +1225,15 @@ mod tests {
         std::fs::write(root.join("src/lib.py"), "def target():\n    return 2\n")?;
         git(&["commit", "-qam", "second"]);
         std::fs::write(root.join("src/lib.py"), "uncommitted")?;
+        // An empty subdirectory still resolves the parent HEAD. Its graph
+        // must not inherit the parent's source nodes or present empty tools.
+        std::fs::create_dir(root.join("empty"))?;
+        let empty = Graph::load(MemoraService::open(":memory:", root.join("empty"))?)?;
+        assert!(empty.empty());
+        empty.load_changes()?;
+        assert!(empty.changes().is_empty());
         let nested = Graph::load(MemoraService::open(":memory:", root.join("src"))?)?;
+        assert!(!nested.empty());
         let nested_target = nested
             .symbols
             .iter()

@@ -68,7 +68,18 @@ impl<'a> Inputs<'a> {
             if script(sentence) == Script::Other || excluded(sentence) {
                 continue;
             }
-            for clause in clauses(sentence).map(str::trim) {
+            // A request can coordinate both the desired outputs and the
+            // underlying actions. Keep the complete sentence above, and
+            // reserve fragment slots for the coordinated actions.
+            let actions = sentence
+                .split_once(" when ")
+                .filter(|(prefix, tail)| {
+                    !prefix.contains(['（', '('])
+                        && prefix.contains(" and ")
+                        && tail.contains(" and ")
+                })
+                .map_or(sentence, |(_, tail)| tail);
+            for clause in clauses(actions).map(str::trim) {
                 if clause.len() > 512 || script(clause) == Script::Other || raw.contains(&clause) {
                     continue;
                 }
@@ -115,20 +126,48 @@ fn clauses(mut s: &str) -> impl Iterator<Item = &str> {
         if s.is_empty() {
             return None;
         }
-        for (i, _) in s.char_indices() {
+        // Parenthetical examples qualify the surrounding action. Splitting
+        // their lists can turn an example into an unrelated standalone query.
+        let mut depth = 0usize;
+        for (i, ch) in s.char_indices() {
+            match ch {
+                '(' | '（' => depth += 1,
+                ')' | '）' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if depth > 0 {
+                continue;
+            }
             let rest = &s[i..];
+            // Parallel completed actions ("…了…还…了…"). Keep the
+            // second verb intact and never split a bare 还原 or 归还.
+            if rest.starts_with('还')
+                && s[..i].contains('了')
+                && !rest.starts_with("还原")
+                && !s[..i].ends_with('归')
+                && rest.chars().take(5).any(|c| c == '了')
+            {
+                let part = &s[..i];
+                s = &rest['还'.len_utf8()..];
+                return Some(part);
+            }
             if let Some(sep) = [
-                "以及", "并且", "同时", "另外", "还有", "然后", "、", "，", ", ", " and ", "和",
-                "与", "并",
+                "以及", "并且", "同时", "另外", "还有", "然后", "、", "，", ", ", " and ", ". ",
+                "和", "与", "并",
             ]
             .into_iter()
             .find(|sep| rest.starts_with(sep))
             {
                 let part = &s[..i];
-                if (sep == "并"
-                    && (part.ends_with(['合', '归'])
-                        || rest.starts_with("并行")
-                        || rest.starts_with("并发")))
+                // An English period is ambiguous (versions, initials,
+                // abbreviations). Only split a leading completed action.
+                if (sep == ". "
+                    && !(super::english::past_action(part)
+                        && super::english::related_question(&rest[sep.len()..])))
+                    || (sep == "并"
+                        && (part.ends_with(['合', '归'])
+                            || rest.starts_with("并行")
+                            || rest.starts_with("并发")))
                     || (sep == "与" && part.ends_with('参'))
                 {
                     continue;
@@ -139,6 +178,76 @@ fn clauses(mut s: &str) -> impl Iterator<Item = &str> {
         }
         Some(std::mem::take(&mut s))
     })
+}
+
+// An explicit change of subject moves the scope of both literal and
+// semantic lookup. Only discard a declarative lead-in. Keep requests
+// for both actions, quoted material and ambiguous continuations intact.
+pub(super) fn requested(task: &str) -> &str {
+    if task.len() > 512 || task.contains(['「', '」', '“', '”', '"', '`', '（', '(']) {
+        return task;
+    }
+    let q = question(task);
+    let Some((lead, tail)) = q.split_once(['，', '。', ',', '.']) else {
+        return task;
+    };
+    let tail = tail.trim();
+    if lead.is_empty()
+        || lead.contains(['?', '？', ';', '；', '\n'])
+        || !tail.ends_with(['?', '？'])
+        || tail.matches(['?', '？']).count() != 1
+    {
+        return task;
+    }
+    if script(lead) == Script::Han {
+        let parallel = asks_separately(q);
+        // A leading purpose is background only when the remaining
+        // question names multiple actions of its own.
+        if lead.starts_with("为了") && parallel && clauses(tail).nth(1).is_some() {
+            return tail;
+        }
+        if !parallel
+            && super::actions::completed(lead)
+            && (tail.starts_with("另一个")
+                || tail.starts_with("另一项")
+                || tail.contains("只问")
+                || tail.contains("只想问"))
+        {
+            return tail;
+        }
+    } else if super::english::past_action(lead)
+        && tail.to_ascii_lowercase().starts_with("separately, ")
+    {
+        return tail;
+    }
+    task
+}
+
+pub(super) fn explicit_pair(task: &str) -> bool {
+    let mut parts = clauses(task).map(str::trim).filter(|s| !s.is_empty());
+    let (Some(first), Some(second), Some(ask), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    script(first) == Script::Han
+        && script(second) == Script::Han
+        && !first.contains(['?', '？', '。', '；', ';', '\n'])
+        && !second.contains(['?', '？', '。', '；', ';', '\n'])
+        && (ask.starts_with("分别") || ask.starts_with("各有"))
+        && ask.ends_with('？')
+        && ask.matches(['?', '？']).count() == 1
+        && !ask.contains(['。', '；', ';', '\n'])
+}
+
+// A single result may cover several requests. Use this only as a
+// follow-up hint for explicitly parallel questions, never as a match.
+pub(crate) fn asks_separately(task: &str) -> bool {
+    let q = question(task);
+    !excluded(q)
+        && (q.matches(['?', '？']).count() > 1
+            || (q.contains("分别") || q.contains("各有") || q.contains("respectively"))
+                && clauses(q).nth(1).is_some())
 }
 
 // Recognize a single leading question with an output-only suffix. An
@@ -277,6 +386,39 @@ fn sentences(task: &str) -> Vec<&str> {
 mod tests {
     use super::*;
     #[test]
+    fn parenthetical_lists_remain_with_their_action() {
+        assert_eq!(
+            clauses("更新说明（选项、参数和示例），检查布局").collect::<Vec<_>>(),
+            ["更新说明（选项、参数和示例）", "检查布局"]
+        );
+        assert_eq!(
+            clauses("update the guide (flags and examples) and review the layout")
+                .collect::<Vec<_>>(),
+            ["update the guide (flags and examples)", "review the layout"]
+        );
+        assert_eq!(clauses("检查配置（端口（本机、远程）和证书）").count(), 1);
+    }
+
+    #[test]
+    fn parallel_request_hints_require_separate_parts() {
+        assert!(asks_separately("准备发布和验收，分别需要什么？"));
+        assert!(!asks_separately("发版前需要什么？只列出已有约定。"));
+        assert!(!asks_separately("部署和发布分别需要什么？不要考虑部署。"));
+        assert_eq!(
+            clauses("改了配置还更新了文档").collect::<Vec<_>>(),
+            ["改了配置", "更新了文档"]
+        );
+        assert_eq!(clauses("执行了还原操作").count(), 1);
+        let q = "Which tests and docs apply when changing flags and updating help?";
+        let input = Inputs::new(q, true);
+        assert!(input.raw.contains(&q));
+        assert_eq!(
+            &input.raw[input.sentence_count..],
+            ["changing flags", "updating help"]
+        );
+    }
+
+    #[test]
     fn isolate_a_single_question_only_with_a_presentation_suffix() {
         for (head, tail) in [
             (
@@ -390,5 +532,43 @@ mod tests {
             clauses("修改依赖并升级工具").collect::<Vec<_>>(),
             ["修改依赖", "升级工具"]
         );
+    }
+
+    #[test]
+    fn english_period_only_separates_a_related_action() {
+        assert_eq!(
+            clauses("We revised the API. What else is needed?").next(),
+            Some("We revised the API")
+        );
+        for text in [
+            "We revised the API. Who orders lunch?",
+            "We use v1.2. What is next?",
+            "We have not revised it. What is next?",
+        ] {
+            assert_eq!(clauses(text).count(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn scope_follows_an_explicit_switch_but_keeps_joint_requests() {
+        assert_eq!(
+            requested("刚处理完一次迁移，另一个应用有什么要求？"),
+            "另一个应用有什么要求？"
+        );
+        assert_eq!(
+            requested("We updated the server. Separately, what about the client?"),
+            "Separately, what about the client?"
+        );
+        for text in [
+            "刚处理完一次迁移，另一个应用也要改，各有什么要求？",
+            "刚处理完一次迁移，还要做什么？",
+            "刚处理完“迁移”，另一个应用有什么要求？",
+        ] {
+            assert_eq!(requested(text), text);
+        }
+        assert!(explicit_pair("升级系统，整理文档，分别有什么要求？"));
+        assert!(!explicit_pair(
+            "升级系统，整理文档，重启服务，分别有什么要求？"
+        ));
     }
 }

@@ -76,7 +76,23 @@ async function check() {
       assert.equal(req.headers.authorization, undefined);
       embedded = true;
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ model: embeddingModel, data: [{ index: 0, embedding: Array(1024).fill(1) }] }));
+      let raw = '';
+      req.on('data', chunk => raw += chunk);
+      req.on('end', () => {
+        const {input} = JSON.parse(raw);
+        const data = [].concat(input).map((text, index) => {
+          const embedding = Array(1024).fill(0);
+          embedding[text.includes('真实') ? 0 : index + 1] = 1;
+          return {index, embedding};
+        });
+        res.end(JSON.stringify({ model: embeddingModel, data }));
+      });
+      return;
+    }
+    if (req.url === '/v1/rerank') {
+      assert.equal(req.headers.authorization, undefined);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({model:'bge-reranker-v2-m3', results:[{index:0, relevance_score:4}]}));
       return;
     }
     if (req.url === '/v1/chat/completions') {
@@ -150,6 +166,7 @@ async function check() {
     await click('模型设置');
     await page.getByLabel('对话与整理端口').fill(port);
     await page.getByLabel('向量端口').fill(port);
+    await page.getByLabel('重排端口').fill(port);
     await page.getByLabel('对话模型 ID').fill('missing');
     await click('保存并检测');
     await page.locator('#modelReport').filter({ hasText: '未找到指定模型' }).waitFor();
@@ -372,6 +389,9 @@ async function check() {
     assert.equal(await draft.locator('select').inputValue(),'constraint');
     await click('返回导入结果');
     await click('提炼共同经验');
+    await page.locator('#patternList:not([inert])').waitFor();
+    assert.equal(await page.locator('.patternCard').count(), 0);
+    await click('本机语义聚类');
     await page.locator('.patternCard').waitFor();
     assert.equal(await page.locator('.patternSource').count(), 2);
     assert(await page.locator('.sessionPicker').evaluate(el => el.scrollWidth <= el.clientWidth + 1));

@@ -129,6 +129,9 @@ pub struct ToolOptions {
     /// Expose a focused retrieval catalog for delegated context agents.
     #[cfg_attr(feature = "mcp-cli", arg(long))]
     pub context_only: bool,
+    /// Expose only memory.recall for agents that just need approved context.
+    #[cfg_attr(feature = "mcp-cli", arg(long))]
+    pub recall_only: bool,
     #[cfg(feature = "maxscore")]
     #[cfg_attr(feature = "mcp-cli", arg(skip))]
     #[cfg_attr(not(feature = "mcp-cli"), allow(dead_code))]
@@ -306,6 +309,7 @@ pub(super) async fn serve_async(
         maxscore,
         code_only,
         context_only,
+        recall_only,
         workspaces: bindings,
         tool_window,
         grants: allowed,
@@ -346,6 +350,10 @@ pub(super) async fn serve_async(
     let session_id = normalize_bound_session(session_id)?;
     let mut tool_router = Server::tool_router();
     ensure!(
+        !recall_only || !(enable_code || code_only || context_only),
+        "--recall-only conflicts with code and context modes"
+    );
+    ensure!(
         !(code_only && enable_code),
         "--code-only conflicts with --code"
     );
@@ -382,7 +390,14 @@ pub(super) async fn serve_async(
         workspaces.insert(name.to_owned(), Mutex::new(other));
     }
     let enable_code = enable_code || code_only || context_only;
-    if context_only {
+    if context_only || code_only || recall_only {
+        let mode = if recall_only {
+            "--recall-only"
+        } else if context_only {
+            "--context-only"
+        } else {
+            "--code-only"
+        };
         ensure!(
             allowed.is_empty()
                 && groups.is_empty()
@@ -398,30 +413,19 @@ pub(super) async fn serve_async(
                 && tool_history.is_none()
                 && tool_window.is_none()
                 && !tool_feedback,
-            "--context-only uses a fixed catalog without discovery options"
+            "{mode} uses a fixed catalog without discovery options"
         );
+    }
+    if recall_only {
+        tool_router
+            .map
+            .retain(|name, _| name.as_ref() == "memory.recall");
+    } else if context_only {
         tool_router += Server::graph_router();
         tool_router
             .map
             .retain(|name, _| CONTEXT_ONLY_TOOLS.contains(&name.as_ref()));
     } else if code_only {
-        ensure!(
-            allowed.is_empty()
-                && groups.is_empty()
-                && pins.is_empty()
-                && task.is_none()
-                && tool_embedding_port.is_none()
-                && tool_rerank_port.is_none()
-                && tool_rerank_model.is_none()
-                && tool_expansion_port.is_none()
-                && tool_expansion_model.is_none()
-                && tool_expansion_cache.is_none()
-                && !tool_expansion_only
-                && tool_history.is_none()
-                && tool_window.is_none()
-                && !tool_feedback,
-            "--code-only uses a fixed catalog without discovery options"
-        );
         tool_router
             .map
             .retain(|name, _| matches!(name.as_ref(), "code.search" | "code.def"));
@@ -442,7 +446,11 @@ pub(super) async fn serve_async(
     }
     for route in tool_router.map.values_mut() {
         guidance::configure(&mut route.attr, compact_tools, !grants.is_empty());
-        if code_only {
+        if recall_only {
+            route.attr.description = Some(
+                "Search recorded conventions if no Memora prompt records were supplied or a distinct topic is missing. Prompt records are already a lookup result. Answer covered topics directly without this tool. Search each missing topic once, preserving constraints. Do not retry a miss. Default budget is 4096 bytes.".into(),
+            );
+        } else if code_only {
             guidance::configure_code_only(&mut route.attr);
         }
     }
@@ -458,7 +466,9 @@ pub(super) async fn serve_async(
             .into(),
         );
     }
-    let initial: &[&str] = if context_only {
+    let initial: &[&str] = if recall_only {
+        &["memory.recall"]
+    } else if context_only {
         &CONTEXT_ONLY_TOOLS
     } else if code_only {
         &["code.search", "code.context", "code.def"]
@@ -623,6 +633,7 @@ pub(super) async fn serve_async(
         search_index,
         feedback,
         profile: tool_profile,
+        recall_only,
     };
     server
         .serve(rmcp::transport::stdio())

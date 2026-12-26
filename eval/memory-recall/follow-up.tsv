@@ -1,0 +1,19 @@
+suite	group	query	expected	before	after
+old	EF	新发布的版本更新了依赖，库表结构也得改，合入前我要准备什么？	EF	E	EF
+old	AB	发版前能只跑模拟环境吗？	A	-	A
+old	GH	周报里如何写验收用时的统计口径？	-	-	-
+old	EF	What did we decide on naming topic branches?	-	-	-
+old	JKL	改动了网页布局，也改了命令行参数，之前说交付物要同步哪些？	KL	KL	KL
+old	AB	What keeps a fixed defect from showing up in a subsequent release?	B	B	B
+new	GH	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	GH	G	G
+new	JKL	Which documentation and visual evidence are required when adding a CLI flag and redesigning the page layout?	KL	-	KL
+new	EF	换了依赖版本，另外准备给表加一列，各有什么注意事项？	EF	EF	EF
+new	AB	Who keeps the monthly spreadsheet of defects found after deployment?	-	-	-
+new	GH	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	H	-	-
+new	JKL	改了网页布局还扩展了命令行选项，合并前的审查和交付物有哪些要求？	JKL	J	JKL
+new	GH	发布日的通知邮件要抄送谁？	-	-	-
+new	AB	How do we validate the delivery, and how do we keep a repaired bug from coming back?	AB	B	AB
+delta	GH	一是上线前选什么环境验收，二是修 bug 要加什么用例？	GH	H	GH
+delta	GH	要交付修复版本，怎么验收、如何确保同类 bug 不再出现？	GH	H	GH
+delta	GH	请说一下给客户验收前的验证要求和修 bug 后的回归约定。	GH	G	GH
+embedding	JKL	合并前谁来审批，以及调整布局时要交哪些截图？	JL	L	JL

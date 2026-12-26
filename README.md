@@ -82,6 +82,7 @@ Now `selected` contains `1` and `text` includes the test command. [Review rules 
 
 - `memora mcp --code-only` searches code.
 - `memora mcp --code --pin-tool code.task` also searches Git history and approved rules.
+- `memora mcp --recall-only` exposes just `memory.recall`. [Prompt hooks](docs/guide.md#prompt-time-recall) can supply authorized summaries before the first model turn.
 - `memora mcp --context-only` exposes the fixed retrieval catalog `code.task`, `code.read`, `memory.recall` and `knowledge.recall` for a delegated context agent. Task and memory recall can still record vitality receipts for returned memories.
 
 </details>

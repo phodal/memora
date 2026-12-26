@@ -94,6 +94,16 @@ struct Topic {
 }
 
 impl MemoryStore {
+    /// Conservative guard for a prompt-time lookup. Repository-scoped
+    /// records and independent MCP grants can require a separate query.
+    pub fn has_other_recall_sources(&self, now: i64) -> Result<bool> {
+        let scope = repository::recall_scope(&self.db, &self.project)?;
+        let key = target_key(Path::new(&self.project))?;
+        Ok(self.db.prepare_cached(&format!("{scope} SELECT 1 FROM scoped WHERE status='active'
+           UNION ALL SELECT 1 FROM shared_rule_grant WHERE target=?3 AND channel='mcp' AND withdrawn_at IS NULL LIMIT 1"))?
+           .exists(params![self.project,now,key])?)
+    }
+
     pub fn propose_shared(&self, p: Proposal, now: i64) -> Result<i64> {
         ensure!(
             field(&p.body, 2048)
@@ -238,6 +248,21 @@ impl MemoryStore {
         budget: usize,
         cost: impl Fn(&str) -> usize,
     ) -> Result<Vec<String>> {
+        Ok(self
+            .shared_lines_with_status(request, channel, now, budget, cost)?
+            .0)
+    }
+
+    /// The second value is true only when no supported rule matched,
+    /// before conflicting topics and over-budget lines are withheld.
+    pub fn shared_lines_with_status(
+        &self,
+        request: &crate::MemoryRecallRequest,
+        channel: Channel,
+        now: i64,
+        budget: usize,
+        cost: impl Fn(&str) -> usize,
+    ) -> Result<(Vec<String>, bool)> {
         let key = target_key(Path::new(&self.project))?;
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let scope = repository::recall_scope(&tx, &self.project)?;
@@ -282,6 +307,7 @@ impl MemoryStore {
         }
         let mut remaining = budget;
         let mut lines = Vec::new();
+        let no_matches = candidates.is_empty();
         let mut topics: Vec<_> = candidates.into_values().collect();
         topics.sort_by_key(|topic| !topic.group);
         for Topic { choices, .. } in topics {
@@ -304,6 +330,6 @@ impl MemoryStore {
             lines.push(line);
         }
         tx.commit()?;
-        Ok(lines)
+        Ok((lines, no_matches))
     }
 }

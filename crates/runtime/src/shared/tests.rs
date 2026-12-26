@@ -202,6 +202,10 @@ fn stale_selection_cannot_cross_revoke_regrant_or_expiry() -> Result<()> {
             .all(|g| g["conflict"] == true)
     );
     assert!(!confirm(&second));
+    let request = memora_context::ContextRequest::new("release", 4096);
+    let (empty, confirmed) = service.recall_with_status(&request, Channel::Mcp, false, now)?;
+    assert_eq!(empty["text"], "");
+    assert!(!confirmed);
     assert!(
         service
             .shared_selection(Channel::Mcp, "release", now, false)
@@ -259,7 +263,18 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
     // Seed a completed semantic score without starting a model or a prewarm worker.
     db.execute("UPDATE shared_policy SET semantic=1", [])?;
     let now = memora_storage::unix_now();
-    let mut req = memora_context::ContextRequest::new("validate the build", 4096);
+    let mut req = memora_context::ContextRequest::new("How do we validate the build?", 4096);
+    // Keep the port open without answering until the model deadline.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    memora_model::Settings {
+        embedding: listener.local_addr()?.port(),
+        ..Default::default()
+    }
+    .save(db)?;
+    let (empty, confirmed) = service.recall_with_status(&req, Channel::Mcp, false, now)?;
+    assert_eq!(empty["text"], "");
+    assert!(!confirmed);
+    drop(listener);
     let candidates = eligible(db, service.project(), Channel::Mcp, now)?;
     assert_eq!(candidates.len(), 1);
     let key = cache::key(
@@ -269,10 +284,12 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
         &req.task,
         &memora_model::Settings::read(db)?,
     );
-    service.shared_scores.insert(key, &[0.9]);
+    service.shared_scores.insert(key, &[0.9], false);
     let recall = |req: &memora_context::ContextRequest| service.recall_for(req, Channel::Mcp, now);
     let reference = &candidates[0].reference;
     assert_eq!(recall(&req)?["shared_context"], json!([reference]));
+    // Reuse the score, but recompute delivery even when only formatting changed.
+    req.task.push_str(" Please reply in English.");
     req.budget = 1;
     assert!(!recall(&req)?["text"].as_str().unwrap().contains(reference));
     req.budget = 4096;
@@ -284,5 +301,81 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
             .get::<_, i64>(0))?,
         2
     );
+    Ok(())
+}
+
+#[test]
+fn split_confirmation_rechecks_mcp_scope_without_delivering_mcp_records() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let (host, keys) = approved(&home)?;
+    let target = home.join("consumer");
+    let service = MemoraService::open(home.join("local.db"), &target)?;
+    let db = service.connection();
+    for channel in ["hook", "mcp"] {
+        host.dispatch_json(
+            &json!({"op":"grant_shared","grant":{
+                "target":target,"channel":channel,"key":keys[0],
+                "condition":"release","summary":"Check the build"
+            }}),
+            None,
+        )?;
+    }
+    db.execute("UPDATE shared_policy SET semantic=1", [])?;
+    let now = memora_storage::unix_now();
+    let candidates = eligible(db, service.project(), Channel::Hook, now)?;
+    // Exact terms in a background action should follow the same scope as semantic evidence.
+    let literal = |task| matching::choose(&service, Channel::Hook, &candidates, task, false).chosen;
+    assert!(literal("We completed the release. Separately, what about the budget?").is_empty());
+    assert_eq!(literal("We completed the release. What is next?").len(), 1);
+    let plan = Selection {
+        channel: Channel::Hook,
+        chosen: vec![candidates[0].clone()],
+        candidates,
+        checked_pair: true,
+    };
+    let reference = &plan.chosen[0].reference;
+    let confirm = || service.confirm_delivery(&plan, std::slice::from_ref(reference), "hook", now);
+    assert_eq!(confirm(), Some(true));
+    host.dispatch_json(
+        &json!({"op":"grant_shared","grant":{
+            "target":target,"channel":"mcp","key":keys[1],
+            "condition":"review","summary":"Use an isolated workspace"
+        }}),
+        None,
+    )?;
+    assert_eq!(confirm(), Some(false));
+    host.dispatch_json(&json!({"op":"ungrant_shared","reference":reference}), None)?;
+    assert_eq!(confirm(), None);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM shared_receipt WHERE surface='mcp'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn local_approved_record_keeps_an_independent_lookup_available() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut service = MemoraService::open(tmp.path().join("local.db"), tmp.path())?;
+    let now = memora_storage::unix_now();
+    assert!(!service.has_other_recall_sources(now)?);
+    let id = service.propose(
+        "human",
+        memora_memory::Proposal {
+            kind: memora_memory::Kind::Constraint,
+            topic: None,
+            content: "Update the operations handbook".into(),
+            valid_until: None,
+            replaces: None,
+        },
+        now,
+    )?;
+    service.review(id, memora_memory::Review::Approve, "human", now)?;
+    assert!(service.has_other_recall_sources(now)?);
     Ok(())
 }

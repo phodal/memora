@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use theme::Palette;
-pub use theme::{Palette as Glass, Radius, glass_fill, lights, stroke_icon, toolbar_button};
+pub use theme::{Palette as Glass, Radius, lights, stroke_icon, toolbar_button};
 
 pub enum StudioEvent {
     Scope { id: i64, label: String },

@@ -1,7 +1,10 @@
 //! Shared delivery is opt-in per approved revision, exact target and host
 //! channel. Nothing in the task or MCP arguments selects a wider scope.
 use crate::MemoraService;
+mod actions;
 mod cache;
+mod coverage;
+mod english;
 pub(crate) use cache::ScoreCache;
 mod matching;
 #[cfg(feature = "workbench")]
@@ -9,6 +12,7 @@ mod prewarm;
 #[cfg(feature = "workbench")]
 pub(crate) use prewarm::Prewarm;
 mod queries;
+pub(crate) use queries::asks_separately;
 mod second;
 mod vectors;
 use anyhow::Result;
@@ -166,6 +170,7 @@ pub(crate) struct Selection {
     channel: Channel,
     candidates: Vec<Rule>,
     pub chosen: Vec<Rule>,
+    checked_pair: bool,
 }
 
 impl MemoraService {
@@ -176,19 +181,34 @@ impl MemoraService {
         now: i64,
         semantic: bool,
     ) -> Option<Selection> {
+        self.selection_with_status(channel, task, now, semantic).0
+    }
+
+    fn selection_with_status(
+        &self,
+        channel: Channel,
+        task: &str,
+        now: i64,
+        semantic: bool,
+    ) -> (Option<Selection>, bool) {
         if task.trim().is_empty() {
-            return None;
+            return (None, false);
         }
-        let candidates = eligible(self.connection(), self.project(), channel, now).ok()?;
-        if candidates.is_empty() {
-            return None;
-        }
-        let chosen = matching::choose(self, channel, &candidates, task, semantic);
-        (!chosen.is_empty()).then_some(Selection {
+        let Ok(candidates) = eligible(self.connection(), self.project(), channel, now) else {
+            return (None, false);
+        };
+        let matching::Matches {
+            chosen,
+            complete,
+            checked_pair,
+        } = matching::choose(self, channel, &candidates, task, semantic);
+        let plan = (!chosen.is_empty()).then_some(Selection {
             channel,
             candidates,
+            checked_pair,
             chosen,
-        })
+        });
+        (plan, complete)
     }
 
     // No model call under a SQLite transaction. Revalidate the entire set and
@@ -200,17 +220,29 @@ impl MemoraService {
         surface: &str,
         now: i64,
     ) -> bool {
+        self.confirm_delivery(plan, ids, surface, now).is_some()
+    }
+
+    // None means delivery was cancelled. Some(true) also certifies that
+    // a split miss can be reported without suppressing an independent lookup.
+    pub(crate) fn confirm_delivery(
+        &self,
+        plan: &Selection,
+        ids: &[String],
+        surface: &str,
+        now: i64,
+    ) -> Option<bool> {
         if ids.is_empty() {
-            return false;
+            return None;
         }
-        let attempt = || -> Result<bool> {
+        let attempt = || -> Result<Option<bool>> {
             let tx = rusqlite::Transaction::new_unchecked(
                 self.connection(),
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             let now = now.max(memora_storage::unix_now());
             if eligible(&tx, self.project(), plan.channel, now)? != plan.candidates {
-                return Ok(false);
+                return Ok(None);
             }
             let mut count = 0;
             for rule in &plan.chosen {
@@ -223,12 +255,38 @@ impl MemoraService {
                 }
             }
             if count != ids.len() {
-                return Ok(false);
+                return Ok(None);
             }
+            let checked = matches!(plan.channel, Channel::Hook)
+                && plan.checked_pair
+                && ids.len() == plan.chosen.len()
+                && self.can_reuse_split(plan, now).unwrap_or(false);
             tx.commit()?;
-            Ok(true)
+            Ok(Some(checked))
         };
-        attempt().unwrap_or(false)
+        attempt().ok().flatten()
+    }
+
+    // This runs in the receipt transaction. Compare policies inside SQLite:
+    // no MCP-only text, references or counts are returned to the hook.
+    fn can_reuse_split(&self, plan: &Selection, now: i64) -> Result<bool> {
+        if self.has_other_recall_sources(now)? {
+            return Ok(false);
+        }
+        const NO_EXTRA_GRANTS: &str = "SELECT (SELECT count(*) FROM shared_grant WHERE target=?1 AND channel='hook' AND revoked IS NULL)=?2
+            AND NOT EXISTS (
+              SELECT g.review,g.member,g.trigger_text,g.summary,p.semantic,p.topic
+                FROM shared_grant g LEFT JOIN shared_policy p ON p.grant_id=g.id
+                WHERE g.target=?1 AND g.channel='mcp' AND g.revoked IS NULL
+              EXCEPT
+              SELECT g.review,g.member,g.trigger_text,g.summary,p.semantic,p.topic
+                FROM shared_grant g LEFT JOIN shared_policy p ON p.grant_id=g.id
+                WHERE g.target=?1 AND g.channel='hook' AND g.revoked IS NULL)";
+        Ok(self.connection().query_row(
+            NO_EXTRA_GRANTS,
+            params![self.project(), i64::try_from(plan.candidates.len())?],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn recall_for(
@@ -248,14 +306,31 @@ impl MemoraService {
         include_rules: bool,
         now: i64,
     ) -> Result<Value> {
+        Ok(self
+            .recall_with_status(request, channel, include_rules, now)?
+            .0)
+    }
+
+    /// The second value indicates a completed miss. Never infer this from
+    /// empty output after a timeout, a budget exclusion or a failed receipt.
+    pub fn recall_with_status(
+        &self,
+        request: &memora_context::ContextRequest,
+        channel: Channel,
+        include_rules: bool,
+        now: i64,
+    ) -> Result<(Value, bool)> {
         let mut context = self.context(request, now)?;
+        let mut confirmed_miss = false;
         let mut ids = vec![];
         if context.selected.is_empty()
             && context.over_budget.is_empty()
             && context.withheld.is_empty()
             && request.limit != Some(0)
         {
-            if let Some(plan) = self.shared_selection(channel, &request.task, now, true) {
+            let (plan, complete) = self.selection_with_status(channel, &request.task, now, true);
+            confirmed_miss = complete && plan.is_none() && context.conflicts.is_empty();
+            if let Some(plan) = plan {
                 let mut extra = String::new();
                 for rule in &plan.chosen {
                     let line = rule.line();
@@ -273,13 +348,15 @@ impl MemoraService {
                     ids.clear()
                 }
             } else if include_rules {
-                context.text.extend(self.store.shared_lines(
+                let (lines, no_matches) = self.store.shared_lines_with_status(
                     request,
                     channel,
                     now,
                     request.budget.saturating_sub(context.bytes),
                     str::len,
-                )?);
+                )?;
+                confirmed_miss &= no_matches;
+                context.text.extend(lines);
             }
             context.bytes = context.text.len();
         }
@@ -287,7 +364,7 @@ impl MemoraService {
         if !ids.is_empty() {
             result["shared_context"] = json!(ids)
         }
-        Ok(result)
+        Ok((result, confirmed_miss && context.text.is_empty()))
     }
 }
 

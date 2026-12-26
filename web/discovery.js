@@ -319,20 +319,31 @@ async function showPatterns(picker, seq, paths) {
   const panel = document.createElement('section');
   panel.className = 'sessionPicker patterns';
   panel.innerHTML = `<div class="pickerHeading line">
-    <h1>${saved ? '跨项目记忆' : '共同经验'}</h1><button id="backToPicker">返回会话目录</button>
+    <h1>${saved ? '跨项目记忆' : '共同经验'}</h1>
+    ${saved ? '' : '<button id="clusterPatterns" title="仅将所选项目过滤后的短句交给本机向量模型" aria-pressed="false">本机语义聚类</button>'}
+    <button id="backToPicker">返回会话目录</button>
     </div>
     <div class="catalogList scroll" id="patternList"></div>
     <div class="pickerFoot" id="patternNote" role="status"></div>`;
   picker.replaceWith(panel);
   const list = $('patternList'), note = $('patternNote');
   $('backToPicker').onclick = () => panel.replaceWith(picker);
+  const cluster = panel.querySelector('#clusterPatterns');
+  let semantic = false;
+  if (cluster) cluster.onclick = () => refresh('session_patterns', {paths, semantic:!semantic});
   const kinds = {preference:'偏好',decision:'决策',constraint:'约束',procedural:'工作方法'};
   const filename = path => path.split(/[\\/]/).pop();
   async function refresh(op, args) {
     list.inert = true;
-    note.textContent = '正在核对来源…';
+    if (cluster) cluster.disabled = true;
+    note.textContent = args.semantic ? '正在本机聚类…' : '正在核对来源…';
     try {
-      const {items, projects = [], grants = []} = await api(op, args);
+      const {items, projects = [], grants = [], discovery} = await api(op, args);
+      if (cluster) {
+        semantic = !!discovery;
+        cluster.setAttribute('aria-pressed', String(semantic));
+        cluster.textContent = semantic ? '仅看相同原句' : '本机语义聚类';
+      }
       function sharing(item, i) {
         if (!saved) return '';
         const targets = projects.filter(p => !item.group || item.group.members.includes(p));
@@ -363,7 +374,7 @@ async function showPatterns(picker, seq, paths) {
       }
       if (seq !== feedSeq || !panel.isConnected) return;
       list.innerHTML = items.map((item, i) => `<article class="patternCard">
-        <div class="line"><small>${kinds[item.kind]}${saved ? (item.group ? '' : ' · 个人') : ` · ${item.evidence.length} 个项目`}</small>
+        <div class="line"><small>${item.semantic ? '相似表述' : kinds[item.kind]}${saved ? (item.group ? '' : ' · 个人') : ` · ${item.evidence.length} 个项目`}</small>
           ${saved ? scope(item,i) : `<small>${item.state === 'active' ? '已采纳' : item.state === 'lead' ? '待项目采纳' : '待审核'}</small>`}</div>
         <h2>${esc(item.content)}</h2>
         ${item.evidence.map((e,j) => `<div class="patternSource">
@@ -375,7 +386,8 @@ async function showPatterns(picker, seq, paths) {
           item.state === 'active' ? '' : `<button data-decline="${i}">忽略</button>${item.state === 'lead' ? '' : `<button data-accept="${i}" data-group>采纳到来源项目组</button><button class="primary" data-accept="${i}">采纳为个人记忆</button>`}`}</div>
       </article>`).join('') || empty('inbox',saved ? '暂无已采纳的跨项目记忆' : '没有可审核的共同经验',
         '');
-      note.textContent = '';
+      note.textContent = discovery?.unavailable ? '本机向量模型不可用，仅显示相同原句' :
+        discovery && discovery.total > discovery.considered ? `已聚类 ${discovery.considered} / ${discovery.total} 条候选` : '';
       list.onclick = e => {
         const b = e.target.closest('button');
         if (!b || list.inert) return;
@@ -398,8 +410,8 @@ async function showPatterns(picker, seq, paths) {
         }
         if (local != null) {
           const item = items[pattern], source = item.evidence[local];
-          if (confirm(`在 ${source.project} 采纳「${item.content}」？该项目的 Agent 将可以召回这条摘要。`))
-            refresh('confirm_pattern_source', {paths,key:item.key,occurrence:source.occurrence});
+          if (confirm(`在 ${source.project} 采纳「${source.quote}」？该项目的 Agent 将可以召回这条摘要。`))
+            refresh('confirm_pattern_source', {paths,semantic,key:item.key,occurrence:source.occurrence});
           return;
         }
         if (context != null) {
@@ -419,12 +431,14 @@ async function showPatterns(picker, seq, paths) {
           return;
         }
         if (revoke != null) return refresh('revoke_pattern', {key:items[revoke].key});
-        refresh('review_pattern', {paths, key:items[accept ?? decline].key, approve:accept != null, grouped:b.hasAttribute('data-group')});
+        refresh('review_pattern', {paths, semantic, key:items[accept ?? decline].key, approve:accept != null, grouped:b.hasAttribute('data-group')});
       };
       list.inert = false;
     } catch (e) {
       list.inert = false;
       note.textContent = e.message;
+    } finally {
+      if (cluster) cluster.disabled = false;
     }
   }
   await refresh(saved ? 'saved_patterns' : 'session_patterns', saved ? {} : {paths});

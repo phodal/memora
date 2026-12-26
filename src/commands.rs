@@ -525,6 +525,8 @@ pub(super) enum Command {
 
 #[derive(Subcommand)]
 pub(super) enum HookCmd {
+    /// Supply reviewed Hook grants as UserPromptSubmit context for this exact project.
+    PromptSubmit,
     /// Return approved memories relevant to an upcoming edit.
     PreEdit,
     /// Return approved failure-related memories after a command fails.

@@ -16,11 +16,12 @@ struct Candidate {
     index: usize,
     strength: f32,
     weak: bool,
+    action: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Pool {
-    covered: bool,
+    pub(super) covered: bool,
     actionable: bool,
     candidates: Vec<Candidate>,
 }
@@ -92,6 +93,7 @@ impl Pool {
                 index,
                 strength: (combined + summary) * 0.5,
                 weak: combined < 0.50,
+                action: summary >= 0.55 && summary - trigger >= 0.15,
             });
         }
     }
@@ -152,7 +154,14 @@ impl Pool {
             .candidates
             .iter()
             .zip(scores)
-            .filter(|(candidate, full)| *full >= if candidate.weak { 0.0 } else { -3.5 })
+            .filter(|(candidate, full)| {
+                *full
+                    >= if candidate.weak && !candidate.action {
+                        0.0
+                    } else {
+                        -3.5
+                    }
+            })
             .collect();
         if viable.is_empty() {
             return Ok(None);
@@ -282,6 +291,22 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn action_evidence_still_requires_the_stronger_logit_gap() {
+        let r = rule(1);
+        for (summary, topic, hit) in [(0.59, -9.0, true), (0.59, -7.0, false), (0.51, -9.0, false)]
+        {
+            let mut pool = Pool::default();
+            pool.consider(0, [0.38, 0.48, summary], false);
+            let result = pool
+                .select(&[&r], Instant::now(), |docs, _| {
+                    Ok(vec![if docs[0].contains('\n') { -2.0 } else { topic }])
+                })
+                .unwrap();
+            assert_eq!(result.is_some(), hit);
+        }
     }
 
     #[test]
