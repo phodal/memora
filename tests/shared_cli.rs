@@ -234,3 +234,36 @@ fn standalone_rule_grants_coexist_with_other_review_sources() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn standalone_fallback_cannot_bypass_an_over_budget_project_rule() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let owner = repo(temp.path())?;
+    let target = receiver(temp.path())?;
+    let id = rule(&owner, "check rollback", &[]);
+    read(
+        &owner,
+        &["shared", "grant", &id, target.to_str().unwrap(), "cli"],
+    );
+    let args = ["recall", "release", "--shared", "--budget", "96"];
+    assert!(
+        read(&target, &args)["text"]
+            .as_str()
+            .unwrap()
+            .contains("check rollback")
+    );
+    let content = format!("release {}", "local verification ".repeat(15));
+    let local = read(&target, &["store", &content, "--topic", "deployment"]).to_string();
+    read(&target, &["review", &local, "approve"]);
+    let result = read(&target, &args);
+    assert_eq!(result["text"], "", "{result}");
+    assert!(
+        !result["over_budget"].as_array().unwrap().is_empty(),
+        "{result}"
+    );
+    assert_eq!(
+        read(&owner, &["shared", "list"])[0]["grants"][0]["deliveries"],
+        1
+    );
+    Ok(())
+}

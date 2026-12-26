@@ -74,8 +74,8 @@ memora shared withdraw "$rev" "$target" cli
 
 - 省略 `--group` 创建个人规则，可跳过 `join`。两种作用域都要显式授权给目标和渠道。移出项目组用 `shared leave billing "$target"`，重新加入后需要重新授权。目标离线时可从 `shared list` 查出授权 ID，用 `shared withdraw-grant <授权ID>` 撤销。
 - `--when` 按不区分大小写的子串匹配任务、文件或符号。可重复使用 `--support <本项目记忆ID>` 固定批准版本。撤回原依据后即使重新批准，旧授权仍不可用。用 `--replaces <共享修订ID>` 提交新修订，批准后需独立授权。用 `shared review "$rev" revoke` 停止整个修订的交付。
-- CLI 使用 `recall --shared`，MCP 使用 `memory.recall` 的 `shared: true`，Hook 使用 `hook --shared pre-edit` 或 `hook --shared post-failure`。授权渠道分别为 `cli`、`mcp` 和 `hook`。已有的任务工具和工作区联合查询没有隐式开启共享。
-- 同一 topic 下，本地有效规则优先，其次为组约定和个人经验。同级有不同正文时暂缓交付。共享规则使用项目规则剩余的预算，以作用域和不透明引用标记，只有选中的条目计入本地回执。录入时请自行去除敏感细节。Agent 看不到原始会话、支持记录或项目组名。
+- CLI 使用 `recall --shared`，MCP 使用 `memory.recall` 的 `shared: true`，Hook 使用 `hook --shared pre-edit` 或 `hook --shared post-failure`。授权渠道分别为 `cli`、`mcp` 和 `hook`。这些开关只控制本节单独撰写的规则。工作台已授权的跨项目摘要沿用原渠道设置，不需要额外开关。
+- 本地规则已命中、因代码漂移暂缓交付或超出预算时，不回退到共享规则。工作台授权摘要优先于本节规则。单独撰写的规则中，同一 topic 的组约定优先于个人经验，同级有不同正文时暂缓交付。共享规则受同一任务预算约束，以作用域和不透明引用标记，只有选中的条目计入本地回执。录入时请自行去除敏感细节。Agent 看不到原始会话、支持记录或项目组名。
 - 当前由人撰写可共享的最小表述。当前共享流程不自动归纳多个项目的原文。跨设备传输需要单独使用下文的 Git 同步命令。
 
 ### 跨设备同步组规则
