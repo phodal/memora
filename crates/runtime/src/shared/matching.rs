@@ -7,7 +7,6 @@ use super::{
     vectors::{self, Focus},
 };
 use memora_model::Unit;
-use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -82,6 +81,7 @@ pub(super) struct Matches {
     pub chosen: Vec<Rule>,
     pub complete: bool,
     pub checked_pair: bool,
+    pub indexed: bool,
 }
 
 pub(super) fn choose(
@@ -94,6 +94,7 @@ pub(super) fn choose(
     // rank deliberately keeps exact hits when inference is skipped or fails.
     // A missing semantic result in that case is not a confirmed miss.
     let mut checked_pair = false;
+    let mut all_indexed = false;
     let mut completed = !semantic || !rules.iter().any(|r| r.semantic);
     let (resolved, disputed) = resolve(rules);
     // A sensitive prefix must never be dropped before the privacy gate.
@@ -115,36 +116,35 @@ pub(super) fn choose(
             task
         };
         let key = cache::key(service.project(), channel, rules, score_key, &settings);
-        let mask = if no_exact && task.len() <= 512 && facets::applicable(score_key) {
-            facets::ready(db, &settings, pending)
-        } else {
-            0
-        };
-        let key = if mask == 0 {
-            key
-        } else {
-            let mut h = blake3::Hasher::new();
-            h.update(key.as_bytes());
-            h.update(&mask.to_le_bytes());
-            h.update(&settings.chat.to_le_bytes());
-            h.update(settings.model.as_bytes());
-            h.finalize()
-        };
-        if let Some((scores, pair)) = service.shared_scores.get(key) {
+        let indexed = no_exact && task.len() <= 512 && facets::applicable(score_key);
+        if let Some((scores, pair, mask)) = service.shared_scores.get(key)
+            && (!indexed || facets::scan(db, &settings, pending, None).unwrap_or_default() == mask)
+        {
+            all_indexed = indexed && mask.count_ones() as usize == rules.len();
             checked_pair = pair;
             completed = true;
             return Ok(scores);
         }
-        let (scores, complete, pair) = score(db, &settings, task, pending, no_exact, mask)?;
+        let mut lookup = facets::Lookup {
+            db,
+            settings: &settings,
+            rules: pending,
+            ready: 0,
+        };
+        let (scores, complete, pair) = score(task, no_exact, indexed, &mut lookup)?;
+        all_indexed = indexed && lookup.ready.count_ones() as usize == rules.len();
         completed = complete;
         if complete {
             checked_pair = pair;
-            service.shared_scores.insert(key, &scores, pair);
+            service
+                .shared_scores
+                .insert(key, &scores, pair, lookup.ready);
         }
         Ok(scores)
     });
     let complete = completed && !disputed;
     Matches {
+        indexed: all_indexed,
         checked_pair: checked_pair
             && complete
             && chosen.len() == 1
@@ -209,13 +209,12 @@ fn rank<'a>(
 }
 
 fn score(
-    db: &Connection,
-    settings: &memora_model::Settings,
     task: &str,
-    pending: &[&Rule],
     no_exact: bool,
-    mask: u32,
+    indexed: bool,
+    lookup: &mut facets::Lookup<'_>,
 ) -> anyhow::Result<(Vec<f32>, bool, bool)> {
+    let (db, settings, pending) = (lookup.db, lookup.settings, lookup.rules);
     let start = Instant::now();
     let allow_second = no_exact && task.len() <= 512;
     let task = if task.len() <= 512 {
@@ -354,14 +353,13 @@ fn score(
     }
     // Preserve multi-topic recovery. A single matching clause is often
     // the background of a question about another property.
-    if mask != 0
+    if indexed
         && scores.iter().filter(|&&s| s >= MIN_COSINE).count() <= 1
         && !pools
             .iter()
             .skip(inputs.sentence_count)
             .any(|pool| pool.needs_recovery(&scores))
-        && let Some(choice) =
-            facets::decide(db, settings, task, pending, &raw[0], &probe, &conditions)
+        && let Some(choice) = lookup.decide(task, &raw[0], &probe, &conditions)
         && choice.compatible(&scores)
     {
         return Ok((choice.scores(pending.len()), true, false));

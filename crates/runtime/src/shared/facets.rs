@@ -8,7 +8,7 @@ use super::{
     vectors::Vectors,
 };
 use memora_model::{DIM, Settings, Unit};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 
 const WIDTH: usize = 4;
 const BYTES: usize = DIM * 4;
@@ -42,24 +42,46 @@ pub(super) fn applicable(task: &str) -> bool {
         && !asks_separately(body)
 }
 
-// A publication between two identical MCP calls must invalidate the old
-// result. The ordered grant IDs and references are in the caller's key.
-pub(super) fn ready(db: &Connection, settings: &Settings, rules: &[&Rule]) -> u32 {
-    let Ok(mut q) =
-        db.prepare_cached("SELECT 1 FROM shared_facets WHERE grant_id=? AND identity=?")
-    else {
-        return 0;
+// One bounded statement keeps the readiness bits and evidence in the
+// same SQLite snapshot. Cached scores only need the identity column.
+pub(super) fn scan(
+    db: &Connection,
+    settings: &Settings,
+    rules: &[&Rule],
+    mut visit: Option<&mut Visitor<'_>>,
+) -> Option<u32> {
+    let columns = if visit.is_some() {
+        ", f.probe, f.data"
+    } else {
+        ""
     };
+    let mut q = db
+        .prepare_cached(&format!(
+            "SELECT j.key,f.identity{columns} FROM json_each(?1) j
+       CROSS JOIN shared_facets f ON f.grant_id=j.value"
+        ))
+        .ok()?;
+    let ids = rules.iter().map(|r| r.id).collect::<Vec<_>>();
+    let mut rows = q.query([serde_json::to_string(&ids).ok()?]).ok()?;
     let mut mask = 0;
-    for (i, r) in rules.iter().enumerate() {
-        if q.exists(params![r.id, identity(settings, r)])
-            .unwrap_or(false)
-        {
-            mask |= 1u32 << i;
+    while let Some(row) = rows.next().ok()? {
+        let i = usize::from(row.get::<_, u8>(0).ok()?);
+        if row.get_ref(1).ok()?.as_blob().ok()? != identity(settings, rules.get(i)?) {
+            continue;
         }
+        if let Some(read) = visit.as_mut() {
+            read(
+                i,
+                row.get_ref(2).ok()?.as_blob().ok()?,
+                row.get_ref(3).ok()?.as_blob().ok()?,
+            )?;
+        }
+        mask |= 1u32 << i;
     }
-    mask
+    Some(mask)
 }
+
+type Visitor<'a> = dyn FnMut(usize, &[u8], &[u8]) -> Option<()> + 'a;
 
 #[derive(Debug, Default)]
 struct Evidence {
@@ -68,6 +90,7 @@ struct Evidence {
     constraint: f32,
     question: f32,
     original: f32,
+    topic: f32,
 }
 
 impl Evidence {
@@ -88,6 +111,7 @@ impl Evidence {
             constraint,
             question,
             original: super::matching::cosine(query, &original.original[2]),
+            topic: super::matching::cosine(query, &original.original[0]),
         })
     }
 
@@ -99,57 +123,73 @@ impl Evidence {
             && self.original >= 0.45
     }
 
+    // A shared object is not sufficient evidence about a specific
+    // property. Require both the question and constraint to trail the
+    // object before treating the agreement as background only.
+    fn object_only(&self) -> bool {
+        self.object >= MIN_COSINE
+            && self.question.max(self.constraint) < self.object - 0.03
+            && self.original <= self.topic + 0.05
+            && self.question < 0.75
+    }
+
     fn weak(&self) -> bool {
         self.question < 0.55 && (self.original < MIN_COSINE || self.object.max(self.action) < 0.50)
             || self.question < MIN_COSINE && self.constraint < 0.55 && self.action < 0.45
     }
 }
 
-pub(super) fn decide(
-    db: &Connection,
-    settings: &Settings,
-    task: &str,
-    rules: &[&Rule],
-    query: &Unit,
-    probe: &Unit,
-    original: &[Vectors],
-) -> Option<Choice> {
-    let mut q = db
-        .prepare_cached("SELECT probe,data FROM shared_facets WHERE grant_id=? AND identity=?")
-        .ok()?;
-    let mut evidence = Vec::with_capacity(rules.len());
-    let mut complete = true;
-    for (rule, terms) in rules.iter().zip(original) {
-        let mut rows = q.query(params![rule.id, identity(settings, rule)]).ok()?;
-        let Some(row) = rows.next().ok()? else {
-            // A clearly distant untranslated candidate cannot break a strong
-            // positive match. It still prevents a negative shortcut.
-            if terms
-                .original
-                .iter()
-                .any(|v| super::matching::cosine(query, v) >= 0.45)
-            {
-                return None;
-            }
-            complete = false;
-            evidence.push(Evidence::default());
-            continue;
-        };
-        if probe.similarity(row.get_ref(0).ok()?.as_blob().ok()?)? < 0.999 {
+pub(super) struct Lookup<'a> {
+    pub db: &'a Connection,
+    pub settings: &'a Settings,
+    pub rules: &'a [&'a Rule],
+    pub ready: u32,
+}
+
+impl Lookup<'_> {
+    pub(super) fn decide(
+        &mut self,
+        task: &str,
+        query: &Unit,
+        probe: &Unit,
+        original: &[Vectors],
+    ) -> Option<Choice> {
+        let lang = script(task);
+        let mut evidence: Vec<_> = (0..self.rules.len()).map(|_| Evidence::default()).collect();
+        self.ready = scan(
+            self.db,
+            self.settings,
+            self.rules,
+            Some(&mut |i, p, data| {
+                if probe.similarity(p)? < 0.999 {
+                    return None;
+                }
+                evidence[i] = Evidence::read(query, &original[i], data, lang)?;
+                Some(())
+            }),
+        )?;
+        if self.ready == 0 {
             return None;
         }
-        evidence.push(Evidence::read(
-            query,
-            terms,
-            row.get_ref(1).ok()?.as_blob().ok()?,
-            script(task),
-        )?);
+        let mut complete = true;
+        for (i, terms) in original.iter().enumerate() {
+            if self.ready & (1 << i) == 0 {
+                if terms
+                    .original
+                    .iter()
+                    .any(|v| super::matching::cosine(query, v) >= 0.45)
+                {
+                    return None;
+                }
+                complete = false;
+            }
+        }
+        decide_scores(&evidence, complete)
     }
-    decide_scores(&evidence, complete)
 }
 
 fn decide_scores(evidence: &[Evidence], complete: bool) -> Option<Choice> {
-    if complete && evidence.iter().all(Evidence::weak) {
+    if complete && evidence.iter().all(|e| e.weak() || e.object_only()) {
         return Some(Choice::Miss);
     }
     let (i, best) = evidence
@@ -207,6 +247,7 @@ mod tests {
             constraint: 0.75,
             question: 0.83,
             original: 0.60,
+            topic: 0.50,
         }
     }
 

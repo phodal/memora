@@ -284,7 +284,7 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
         &req.task,
         &memora_model::Settings::read(db)?,
     );
-    service.shared_scores.insert(key, &[0.9], false);
+    service.shared_scores.insert(key, &[0.9], false, 0);
     let recall = |req: &memora_context::ContextRequest| service.recall_for(req, Channel::Mcp, now);
     let reference = &candidates[0].reference;
     assert_eq!(recall(&req)?["shared_context"], json!([reference]));

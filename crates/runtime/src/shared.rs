@@ -138,6 +138,9 @@ fn eligible(db: &Connection, target: &str, channel: Channel, now: i64) -> Result
         ORDER BY g.id"))?;
     let mut rows = q.query(params![target, channel.name(), now])?;
     let mut rules = vec![];
+    // Reuse filesystem checks only inside this eligibility pass. Delivery
+    // opens a fresh pass even when scores come from the query cache.
+    let mut verified = std::collections::HashSet::new();
     while let Some(row) = rows.next()? {
         let mut pinned = db.prepare_cached(
             "SELECT r.project,s.repository FROM shared_support s
@@ -147,14 +150,20 @@ fn eligible(db: &Connection, target: &str, channel: Channel, now: i64) -> Result
         let mut valid = true;
         while let Some(source) = roots.next()? {
             let dir = std::path::PathBuf::from(source.get::<_, String>(0)?);
+            let root = std::path::PathBuf::from(source.get::<_, String>(1)?);
+            let binding = (dir, root);
+            if verified.contains(&binding) {
+                continue;
+            }
+            let (dir, root) = &binding;
             if !dir.is_dir()
-                || !dir.canonicalize().is_ok_and(|path| path == dir)
-                || memora_memory::source::catalog::repository(&dir)
-                    != std::path::Path::new(&source.get::<_, String>(1)?)
+                || !dir.canonicalize().is_ok_and(|path| path == *dir)
+                || memora_memory::source::catalog::repository(dir) != *root
             {
                 valid = false;
                 break;
             }
+            verified.insert(binding);
         }
         if !valid {
             continue;
@@ -192,7 +201,7 @@ impl MemoraService {
         self.selection_with_status(channel, task, now, semantic).0
     }
 
-    fn selection_with_status(
+    pub(crate) fn selection_with_status(
         &self,
         channel: Channel,
         task: &str,
@@ -209,7 +218,13 @@ impl MemoraService {
             chosen,
             complete,
             checked_pair,
+            indexed,
         } = matching::choose(self, channel, &candidates, task, semantic);
+        let complete = if matches!(channel, Channel::Hook) && chosen.is_empty() {
+            complete && indexed && self.reusable_miss(&candidates, now).unwrap_or(false)
+        } else {
+            complete
+        };
         let plan = (!chosen.is_empty()).then_some(Selection {
             channel,
             candidates,
@@ -217,6 +232,45 @@ impl MemoraService {
             chosen,
         });
         (plan, complete)
+    }
+
+    // A hook miss says nothing about an independent MCP scope. Compare
+    // the live policies and derived indexes inside SQLite, without reading
+    // MCP-only summaries into the hook or recording a delivery.
+    fn reusable_miss(&self, candidates: &[Rule], now: i64) -> Result<bool> {
+        if candidates.is_empty() || !candidates.iter().all(|r| r.semantic) {
+            return Ok(false);
+        }
+        let tx = self.connection().unchecked_transaction()?;
+        if self.has_other_recall_sources(now)?
+            || eligible(&tx, self.project(), Channel::Hook, now)? != candidates
+        {
+            return Ok(false);
+        }
+        let identical = tx.query_row(
+            "WITH live AS (
+                SELECT g.id,g.channel,g.review,g.member,g.trigger_text,g.summary,p.semantic,p.topic,
+                       row_number() OVER (PARTITION BY g.channel ORDER BY g.id) AS ordinal
+                FROM shared_grant g LEFT JOIN shared_policy p ON p.grant_id=g.id
+                WHERE g.target=?1 AND g.revoked IS NULL AND g.channel IN ('hook','mcp')
+             )
+             SELECT (SELECT count(*) FROM live WHERE channel='hook')=?2
+             AND (SELECT count(*) FROM live WHERE channel='mcp')=?2
+             AND NOT EXISTS (
+                SELECT 1 FROM live m WHERE m.channel='mcp' AND NOT EXISTS(
+                   SELECT 1 FROM live h JOIN shared_facets a ON a.grant_id=h.id
+                   JOIN shared_facets b ON b.grant_id=m.id
+                   WHERE h.channel='hook' AND h.ordinal=m.ordinal AND h.review=m.review AND h.member IS m.member
+                     AND h.trigger_text=m.trigger_text AND h.summary=m.summary
+                     AND h.semantic=m.semantic AND h.topic=m.topic
+                     AND a.identity=b.identity AND a.probe=b.probe AND a.data=b.data
+                )
+             )",
+            params![self.project(), i64::try_from(candidates.len())?],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        Ok(identical)
     }
 
     // No model call under a SQLite transaction. Revalidate the entire set and

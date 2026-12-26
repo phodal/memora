@@ -15,6 +15,7 @@ struct Entry {
     created: Instant,
     scores: Vec<f32>,
     checked_pair: bool,
+    ready: u32,
 }
 
 #[derive(Default)]
@@ -32,6 +33,8 @@ pub(super) fn key(
     let mut h = blake3::Hasher::new();
     h.update(&settings.embedding.to_le_bytes());
     h.update(&settings.rerank.to_le_bytes());
+    h.update(&settings.chat.to_le_bytes());
+    field(&mut h, &settings.model);
     fn field(h: &mut blake3::Hasher, s: &str) {
         h.update(&s.len().to_le_bytes());
         h.update(s.as_bytes());
@@ -51,7 +54,7 @@ pub(super) fn key(
 }
 
 impl ScoreCache {
-    pub(super) fn get(&self, key: blake3::Hash) -> Option<(Vec<f32>, bool)> {
+    pub(super) fn get(&self, key: blake3::Hash) -> Option<(Vec<f32>, bool, u32)> {
         let mut entries = self.0.borrow_mut();
         while entries.front().is_some_and(|e| e.created.elapsed() >= TTL) {
             entries.pop_front();
@@ -59,11 +62,12 @@ impl ScoreCache {
         entries
             .iter()
             .find(|e| e.key == key)
-            .map(|e| (e.scores.clone(), e.checked_pair))
+            .map(|e| (e.scores.clone(), e.checked_pair, e.ready))
     }
 
-    pub(super) fn insert(&self, key: blake3::Hash, scores: &[f32], checked_pair: bool) {
+    pub(super) fn insert(&self, key: blake3::Hash, scores: &[f32], checked_pair: bool, ready: u32) {
         let mut entries = self.0.borrow_mut();
+        entries.retain(|entry| entry.key != key);
         if entries.len() == CAPACITY {
             entries.pop_front();
         }
@@ -72,6 +76,7 @@ impl ScoreCache {
             created: Instant::now(),
             scores: scores.to_vec(),
             checked_pair,
+            ready,
         });
     }
 }
@@ -85,16 +90,16 @@ mod tests {
     fn scores_are_bounded_and_hits_do_not_renew_the_deadline() {
         let cache = ScoreCache::default();
         let first = blake3::hash(&[0]);
-        cache.insert(first, &[0.], true);
-        assert_eq!(cache.get(first), Some((vec![0.], true)));
+        cache.insert(first, &[0.], true, 0);
+        assert_eq!(cache.get(first), Some((vec![0.], true, 0)));
         cache.0.borrow_mut()[0].created -= TTL;
         assert!(cache.get(first).is_none());
         for i in 0..=CAPACITY {
-            cache.insert(blake3::hash(&[i as u8]), &[0.8], false);
+            cache.insert(blake3::hash(&[i as u8]), &[0.8], false, 0);
         }
         assert_eq!(cache.0.borrow().len(), CAPACITY);
         assert!(cache.get(first).is_none());
-        assert_eq!(cache.get(blake3::hash(&[1])), Some((vec![0.8], false)));
+        assert_eq!(cache.get(blake3::hash(&[1])), Some((vec![0.8], false, 0)));
     }
 
     #[test]
