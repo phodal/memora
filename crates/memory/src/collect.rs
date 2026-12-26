@@ -20,6 +20,15 @@ impl MemoryStore {
     ) -> Result<Scan> {
         self.source_store().sync_sessions(folder, now)
     }
+    pub fn sync_sessions_with_progress(
+        &mut self,
+        folder: &memora_source::catalog::Folder,
+        now: i64,
+        progress: impl FnMut(usize, &Scan),
+    ) -> Result<Scan> {
+        self.source_store()
+            .sync_sessions_with_progress(folder, now, progress)
+    }
     fn source_store(&mut self) -> memora_source::SourceStore<'_> {
         memora_source::SourceStore {
             db: &mut self.db,

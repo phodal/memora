@@ -57,12 +57,15 @@ struct Checkpoint {
     cwd: Option<String>,
 }
 
+mod fast;
+use fast::{irrelevant, stamp};
+
 fn reader(path: &Path) -> Result<Box<dyn BufRead>> {
     let f = File::open(path)?;
     if path.extension().is_some_and(|x| x == "zst") {
         Ok(Box::new(BufReader::new(zstd::Decoder::new(f)?)))
     } else {
-        Ok(Box::new(BufReader::new(f)))
+        Ok(Box::new(BufReader::with_capacity(128 * 1024, f)))
     }
 }
 
@@ -350,13 +353,31 @@ impl SourceStore<'_> {
             }
         }
         drop(bound);
-        self.sync_inventory(inventory, ScanScope::Project { home, archives }, now)
+        self.sync_inventory(
+            inventory,
+            ScanScope::Project { home, archives },
+            now,
+            |_, _| {},
+        )
     }
 
     // A partial inventory must never withdraw project rules, notebooks or archives.
     pub fn sync_sessions(&mut self, folder: &crate::catalog::Folder, now: i64) -> Result<Scan> {
+        self.sync_sessions_with_progress(folder, now, |_, _| {})
+    }
+    pub fn sync_sessions_with_progress(
+        &mut self,
+        folder: &crate::catalog::Folder,
+        now: i64,
+        progress: impl FnMut(usize, &Scan),
+    ) -> Result<Scan> {
         anyhow::ensure!(self.project == folder.path, "session directory changed");
-        self.sync_inventory(folder.inventory()?, ScanScope::Sessions(folder), now)
+        self.sync_inventory(
+            folder.inventory()?,
+            ScanScope::Sessions(folder),
+            now,
+            progress,
+        )
     }
 
     fn sync_inventory(
@@ -364,6 +385,7 @@ impl SourceStore<'_> {
         inventory: Inventory,
         scope: ScanScope<'_>,
         now: i64,
+        mut progress: impl FnMut(usize, &Scan),
     ) -> Result<Scan> {
         let previous = self
             .db
@@ -382,7 +404,8 @@ impl SourceStore<'_> {
             ..Default::default()
         };
         let mut live = HashSet::new();
-        for src in inventory.sources {
+        progress(0, &report);
+        for (index, src) in inventory.sources.into_iter().enumerate() {
             live.insert(src.path.clone());
             if let Err(err) = self.ingest(
                 &src,
@@ -397,6 +420,7 @@ impl SourceStore<'_> {
                     .errors
                     .push(format!("{}: {err:#}", src.path.display()));
             }
+            progress(index + 1, &report);
         }
         for ((file, agent), generation) in previous {
             let path = Path::new(&file);
@@ -447,6 +471,16 @@ impl SourceStore<'_> {
                 cwd:r.get(2)?
             })
         ).optional()?;
+        let before = stamp(src);
+        if let (Some((len, version)), Some(old)) = (&before, &prior)
+            && *len == old.offset as u64
+            && self.db.prepare_cached(
+                "SELECT 1 FROM source_file_stamp WHERE project=? AND agent=? AND path=? AND generation=? AND stamp=?",
+            )?.exists(params![self.project, src.agent, file, generation, version])?
+        {
+            report.unchanged += 1;
+            return Ok(());
+        }
         let mut records = vec![];
         let mut cwd = None;
         let mut offset = 0;
@@ -480,7 +514,7 @@ impl SourceStore<'_> {
                         break;
                     }
                     h.update(&line);
-                    if !line.iter().all(u8::is_ascii_whitespace) {
+                    if !line.iter().all(u8::is_ascii_whitespace) && !irrelevant(&src.agent, &line) {
                         let row: Value = serde_json::from_slice(&line)
                             .with_context(|| format!("bad JSON at byte {offset}"))?;
                         if let Some(r) = message(&src.agent, &row, &mut cwd, self.project, offset) {
@@ -519,7 +553,17 @@ impl SourceStore<'_> {
         }
         .to_hex()
         .to_string();
+        let stable = before.filter(|v| v.0 == offset as u64 && stamp(src).as_ref() == Some(v));
+        let cache = |db: &Connection, version: i64| -> Result<()> {
+            if let Some((_, stamp)) = &stable {
+                db.prepare_cached("INSERT OR REPLACE INTO source_file_stamp
+                    SELECT project,agent,path,generation,?5 FROM source_binding WHERE project=?1 AND agent=?2 AND path=?3 AND generation=?4")?
+                    .execute(params![self.project,src.agent,file,version,stamp])?;
+            }
+            Ok(())
+        };
         if prior.as_ref().is_some_and(|p| p.hash == hash) {
+            cache(self.db, generation)?;
             report.unchanged += 1;
             return Ok(());
         }
@@ -541,6 +585,7 @@ impl SourceStore<'_> {
             "INSERT OR REPLACE INTO source_cursor VALUES(?,?,?,?,?,?)",
             params![self.project, src.agent, file, hash, offset as i64, cwd],
         )?;
+        cache(&tx, generation + 1)?;
         tx.commit()?;
         if appended {
             report.appended += 1

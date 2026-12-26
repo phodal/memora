@@ -371,3 +371,50 @@ fn cross_project_review_requires_independent_live_user_evidence() -> Result<()> 
     );
     Ok(())
 }
+
+#[test]
+fn import_large_tool_blocks_and_same_size_rewrite() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let db = home.join("test.db");
+    let host = WorkbenchHandle::open(db.clone(), home.clone(), None)?;
+    let project = home.join("project");
+    fs::create_dir_all(&project)?;
+    let file = home.join(".codex/sessions/2026/01/01/large.jsonl");
+    let save = |label: &str| {
+        write(
+            &file,
+            &[
+                json!({"type":"session_meta","payload":{"cwd":project,"id":"session","extra":"x".repeat(2048)}}),
+                json!({"type":"response_item","payload":{"type":"function_call_output","output":"y".repeat(131072)}}),
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"image","data":"z".repeat(4096)},{"type":"input_text","text":label}]}}),
+                json!({"type":"turn_context","payload":{"cwd":home,"extra":"x".repeat(2048)}}),
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"outside"}]}}),
+            ],
+        )
+    };
+    save("original")?;
+    let time = file.metadata()?.modified()?;
+    assert_eq!(import(&host, &[&project])?[0]["messages"], 1);
+    assert_eq!(import(&host, &[&project])?[0]["unchanged"], 1);
+    let progress = host.dispatch_json(&json!({"op":"session_progress"}), None)?;
+    assert_eq!(progress["processed"], 1);
+    assert_eq!(progress["files"], 1);
+    std::thread::sleep(Duration::from_millis(20));
+    save("modified")?;
+    fs::File::options()
+        .write(true)
+        .open(&file)?
+        .set_modified(time)?;
+    let changed = import(&host, &[&project])?;
+    assert_eq!(changed[0]["snapshots"], 1);
+    assert_eq!(
+        Connection::open(db)?.query_row(
+            "SELECT group_concat(content) FROM source_messages",
+            [],
+            |r| r.get::<_, String>(0)
+        )?,
+        "modified"
+    );
+    Ok(())
+}

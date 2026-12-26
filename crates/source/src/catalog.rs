@@ -381,6 +381,17 @@ pub fn discover(db: &Connection, home: &Path, registered: &[String]) -> Result<C
                 continue;
             };
             let stamp = format!("{}:{}", meta.len(), at.as_nanos());
+            #[cfg(unix)]
+            let stamp = {
+                use std::os::unix::fs::MetadataExt;
+                format!(
+                    "{stamp}:{}:{}:{}:{}",
+                    meta.dev(),
+                    meta.ino(),
+                    meta.ctime(),
+                    meta.ctime_nsec()
+                )
+            };
             let cached = lookup
                 .query_row(params![agent, path, stamp], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))

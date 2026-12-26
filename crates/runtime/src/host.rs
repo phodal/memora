@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Clone)]
 pub struct WorkbenchHandle {
     inner: Arc<Mutex<Workbench>>,
+    catalog: Arc<Mutex<()>>,
     models: Arc<Mutex<models::Models>>,
 }
 
@@ -23,6 +24,7 @@ impl WorkbenchHandle {
     pub fn from_app(app: Workbench) -> Self {
         let models = app.models.clone();
         Self {
+            catalog: Default::default(),
             inner: Arc::new(Mutex::new(app)),
             models,
         }
@@ -55,7 +57,31 @@ impl WorkbenchHandle {
     }
 
     pub fn dispatch(&self, cmd: Command, scope: Option<i64>, now: i64) -> Result<Value> {
-        self.inner.lock().unwrap().dispatch(cmd, scope, now)
+        // Keep catalog mutations ordered with import preflight and detach,
+        // but never hold the general command lock during a directory walk.
+        let _catalog = matches!(
+            cmd,
+            Command::SessionCatalog
+                | Command::ImportSessions { .. }
+                | Command::DetachSessions { .. }
+        )
+        .then(|| self.catalog.lock().unwrap());
+        let mut app = self.inner.lock().unwrap();
+        if matches!(cmd, Command::SessionCatalog)
+            && let Some(path) = app
+                .library
+                .db
+                .path()
+                .filter(|p| !p.is_empty() && *p != ":memory:")
+        {
+            let database = path.to_owned();
+            let batch = app.session_batch.clone();
+            let home = app.library.home.clone();
+            drop(app);
+            let db = memora_storage::open(database)?;
+            return batch.catalog(&db, &home);
+        }
+        app.dispatch(cmd, scope, now)
     }
 
     /// Decode a workbench `Command` JSON object and dispatch it in-process.

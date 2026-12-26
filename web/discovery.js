@@ -149,8 +149,10 @@ async function showCatalog(notice = '') {
       busy(true);
       while (progress.running) {
         $('selectionCount').textContent = `正在导入 · ${progress.results.length} / ${progress.total} 个目录`;
-        note.textContent = '可关闭此面板，导入会在工作台后台继续。';
-        await new Promise(resolve => setTimeout(resolve, 400));
+        note.textContent = progress.files
+          ? `当前目录 · ${fmt(progress.processed)} / ${fmt(progress.files)} 个来源 · 新增 ${fmt(progress.messages)} 条消息 · 可在后台继续`
+          : '可关闭此面板，导入会在工作台后台继续。';
+        await new Promise(resolve => setTimeout(resolve, progress.processed ? 250 : 100));
         if (seq !== feedSeq) return;
         progress = await api('session_progress');
       }

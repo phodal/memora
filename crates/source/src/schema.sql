@@ -27,3 +27,10 @@ CREATE VIEW IF NOT EXISTS source_messages AS
         d.content,d.kind,d.observed_at
  FROM source_record r JOIN source_document d ON d.id=r.document_id
  WHERE r.live AND r.role IN ('user','assistant');
+
+-- Only complete plain transcripts with a stable Unix change stamp qualify.
+CREATE TABLE IF NOT EXISTS source_file_stamp(
+ project TEXT NOT NULL, agent TEXT NOT NULL, path TEXT NOT NULL,
+ generation INTEGER NOT NULL, stamp TEXT NOT NULL,
+ PRIMARY KEY(project,agent,path),
+ FOREIGN KEY(project,agent,path) REFERENCES source_cursor ON DELETE CASCADE);

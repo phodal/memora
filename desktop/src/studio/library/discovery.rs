@@ -94,22 +94,33 @@ impl Studio {
                     .unwrap_or_default();
                 if v["running"] == true {
                     d.busy = true;
-                    d.note = format!("正在导入 · {} / {} 个目录", rows.len(), v["total"]);
+                    d.note = format!(
+                        "正在导入 · 目录 {}/{} · 当前来源 {}/{} · 新增 {} 条消息",
+                        rows.len(),
+                        v["total"],
+                        v["processed"],
+                        v["files"],
+                        v["messages"]
+                    );
                     let serial = d.serial;
-                    self.later(400, cx, move |this, cx| {
-                        if serial != this.discovery.serial {
-                            return;
-                        }
-                        this.call(
-                            json!({"op":"session_progress"}),
-                            cx,
-                            move |this, result, cx| {
-                                if serial == this.discovery.serial {
-                                    this.track_sessions(result, cx)
-                                }
-                            },
-                        );
-                    });
+                    self.later(
+                        if v["processed"] == 0 { 100 } else { 250 },
+                        cx,
+                        move |this, cx| {
+                            if serial != this.discovery.serial {
+                                return;
+                            }
+                            this.call(
+                                json!({"op":"session_progress"}),
+                                cx,
+                                move |this, result, cx| {
+                                    if serial == this.discovery.serial {
+                                        this.track_sessions(result, cx)
+                                    }
+                                },
+                            );
+                        },
+                    );
                 } else {
                     let messages = rows
                         .iter()
