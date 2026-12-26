@@ -1,5 +1,6 @@
 //! One bounded cross-encoder pass for near misses. Only the
 //! task text and already eligible, opted-in grant text go to loopback.
+mod review;
 use super::{
     Rule,
     matching::MIN_COSINE,
@@ -7,6 +8,7 @@ use super::{
     vectors,
 };
 use memora_model::{LlamaRerank, Rerank, client_with_timeout};
+pub(super) use review::Review;
 use std::time::{Duration, Instant};
 
 const MAX_CANDIDATES: usize = 3;

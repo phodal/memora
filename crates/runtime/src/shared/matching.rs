@@ -218,6 +218,7 @@ fn score(
     texts.extend(context.as_deref());
     let (queries, conditions) = vectors::encode(db, settings.embedding, &texts, pending)?;
     let (raw, contextual) = queries.split_at(inputs.raw.len());
+    let mut primary = Vec::with_capacity(pending.len());
     let mut pools: Vec<_> = raw.iter().map(|_| second::Pool::default()).collect();
     let mut clauses: Vec<_> = if allow_second
         && pending.len() > 1
@@ -261,6 +262,9 @@ fn score(
             for (i, (query, text)) in raw.iter().zip(&inputs.raw).enumerate() {
                 let cross = across_languages(text, &rule.content);
                 let signals = similarities(query, &terms.original);
+                if i == 0 {
+                    primary.push(signals);
+                }
                 let fragment = i >= inputs.sentence_count;
                 let mut score = standalone(signals, cross, fragment);
                 if score < MIN_COSINE
@@ -331,6 +335,12 @@ fn score(
         scores[rule] = scores[rule].max(MIN_COSINE);
         // A runner-up in this clause is not an independent missing topic.
         pools[inputs.sentence_count + clause].covered = true;
+    }
+    if allow_second && let Some(review) = second::Review::plan(task, &primary, &scores) {
+        return match review.check(task, pending, settings.rerank, start, &mut scores) {
+            Ok(()) => Ok((scores, true, false)),
+            Err(_) => Ok((scores, false, false)),
+        };
     }
     if allow_second
         && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED
