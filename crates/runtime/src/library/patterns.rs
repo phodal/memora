@@ -12,6 +12,7 @@ use std::{
 };
 
 mod cluster;
+mod verification;
 pub(crate) use cluster::Discovery;
 mod extract;
 mod grant;
@@ -120,10 +121,23 @@ impl Pattern {
 }
 
 #[derive(Clone, Copy)]
-enum Mode {
+pub(crate) enum Mode {
     Legacy,
     Exact,
     Semantic,
+    Verified,
+}
+
+impl Mode {
+    pub(crate) fn requested(semantic: bool, verify: bool) -> Self {
+        if verify {
+            Self::Verified
+        } else if semantic {
+            Self::Semantic
+        } else {
+            Self::Exact
+        }
+    }
 }
 
 #[derive(Default)]
@@ -256,14 +270,10 @@ fn candidates(
     db: &Connection,
     paths: Vec<String>,
     now: i64,
-    discovery: Option<&mut Discovery>,
+    mode: Mode,
+    discovery: &mut Discovery,
     scan: bool,
-) -> Result<Vec<Pattern>> {
-    let mode = if discovery.is_some() {
-        Mode::Semantic
-    } else {
-        Mode::Exact
-    };
+) -> Result<(Vec<Pattern>, Value)> {
     // Earlier versions canonicalized whole turns. Do not re-propose the
     // same source under a new key after an approval, dismissal or revocation.
     let mut old = db.prepare(
@@ -302,11 +312,16 @@ fn candidates(
         "请至少选择两个不同项目，同一仓库的工作目录只算一个项目"
     );
     let mut pool = Vec::new();
-    let mut items = groups.finish(mode, discovery.is_some().then_some(&mut pool))?;
-    if let Some(d) = discovery {
-        d.extend(db, pool, scan, &mut items)?;
-    }
-    Ok(items)
+    let mut items = groups.finish(mode, (!matches!(mode, Mode::Exact)).then_some(&mut pool))?;
+    let info = match mode {
+        Mode::Verified => discovery.verification.review(db, pool, scan, &mut items)?,
+        Mode::Semantic => {
+            discovery.extend(db, pool, scan, &mut items)?;
+            json!(&discovery)
+        }
+        _ => Value::Null,
+    };
+    Ok((items, info))
 }
 
 // Replay only the pinned occurrences. A replacement, missing repository or
@@ -342,7 +357,7 @@ fn saved(db: &Connection, now: i64) -> Result<Vec<Pattern>> {
                     if matches!(mode, Mode::Legacy) {
                         Mode::Legacy
                     } else {
-                        Mode::Semantic
+                        Mode::Verified
                     },
                     now,
                 )?;
@@ -385,7 +400,7 @@ impl Workbench {
         paths: Vec<String>,
         key: String,
         occurrence: i64,
-        semantic: bool,
+        mode: Mode,
         now: i64,
     ) -> Result<Value> {
         self.session_batch.idle()?;
@@ -393,16 +408,11 @@ impl Workbench {
         catalog::ensure_schema(db)?;
         db.execute_batch(SCHEMA)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let item = candidates(
-            &tx,
-            paths.clone(),
-            now,
-            semantic.then_some(&mut self.discovery),
-            false,
-        )?
-        .into_iter()
-        .find(|p| p.key == key && p.state == "lead")
-        .ok_or_else(|| anyhow::anyhow!("线索已变化，请重新核对"))?;
+        let item = candidates(&tx, paths.clone(), now, mode, &mut self.discovery, false)?
+            .0
+            .into_iter()
+            .find(|p| p.key == key && p.state == "lead")
+            .ok_or_else(|| anyhow::anyhow!("线索已变化，请重新核对"))?;
         ensure!(
             !tx.prepare("SELECT 1 FROM pattern_review WHERE fingerprint=?")?
                 .exists([&key])?,
@@ -423,14 +433,14 @@ impl Workbench {
             now,
         )?;
         tx.commit()?;
-        self.session_patterns(paths, None, semantic, now)
+        self.session_patterns(paths, None, mode, now)
     }
 
     pub(crate) fn session_patterns(
         &mut self,
         paths: Vec<String>,
         decision: Option<(String, bool, bool)>,
-        semantic: bool,
+        mode: Mode,
         now: i64,
     ) -> Result<Value> {
         self.session_batch.idle()?;
@@ -442,11 +452,12 @@ impl Workbench {
         } else {
             TransactionBehavior::Deferred
         })?;
-        let mut items = candidates(
+        let (mut items, discovery) = candidates(
             &tx,
             paths,
             now,
-            semantic.then_some(&mut self.discovery),
+            mode,
+            &mut self.discovery,
             decision.is_none(),
         )?;
         let mut applied = false;
@@ -489,7 +500,7 @@ impl Workbench {
         ensure!(decision.is_none() || applied, "候选证据已变化，请重新提炼");
         tx.commit()?;
         items.retain(|p| p.state != "rejected");
-        Ok(json!({"items":items,"discovery":semantic.then_some(&self.discovery)}))
+        Ok(json!({"items":items,"discovery":discovery}))
     }
 
     pub(crate) fn saved_patterns(&mut self, revoke: Option<String>, now: i64) -> Result<Value> {

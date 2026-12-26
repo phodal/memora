@@ -65,6 +65,7 @@ async function check() {
   const embeddingModel = 'Qwen3-Embedding-0.6B-Q8_0';
   let offerEmbeddings = false;
   let embedded = false;
+  let incompleteVerification = true;
   const prompts = [], requests = [];
   const catalog = http.createServer((req, res) => {
     if (req.url === '/props') {
@@ -82,7 +83,7 @@ async function check() {
         const {input} = JSON.parse(raw);
         const data = [].concat(input).map((text, index) => {
           const embedding = Array(1024).fill(0);
-          embedding[text.includes('真实') ? 0 : index + 1] = 1;
+          embedding[text.includes('真实') ? 0 : text.includes('索引页') ? 1000 : index + 1] = 1;
           return {index, embedding};
         });
         res.end(JSON.stringify({ model: embeddingModel, data }));
@@ -105,7 +106,11 @@ async function check() {
         if (!body.stream) {
           const data = JSON.parse(body.messages[1].content);
           const props = body.response_format.json_schema.schema.properties;
-          const result = props.claims
+          const result = props.labels
+            ? { labels: incompleteVerification ? [] : data.map(([a,b]) =>
+                a.includes('真实') && b.includes('真实') ? 'same' :
+                a.includes('索引页') && b.includes('索引页') ? 'conflict' : 'other') }
+            : props.claims
             ? { claims: [{ title: 'Release', kind: 'constraint', content: 'Run tests before deployment', sources: [data[0].id] }] }
             : props.groups ? { groups: [{ keep: 1, same: [] }], conflicts: [] }
             : { ids: [data.quotes[0].id], aliases: 'deployment', same: 0, opposite: 0 };
@@ -334,7 +339,7 @@ async function check() {
     fs.mkdirSync(sessions, { recursive: true });
     fs.writeFileSync(join(sessions, 'review.jsonl'), [
       {type: 'session_meta', payload: {cwd: fs.realpathSync(third)}},
-      ...['自动生效的建议', '初步讨论', '请使用真实环境验证改动', '第四条', '第五条', '第六条', '最终保留人工审核'].map(
+      ...['自动生效的建议', '初步讨论', '请使用真实环境验证改动', '第四条', '索引页始终排在正文前面', '第六条', '最终保留人工审核'].map(
         (content, index) => ({type: 'response_item', payload: {type: 'message', role: index % 2 ? 'assistant' : 'user', content}})),
     ].map(row => JSON.stringify(row)).join('\n') + '\n');
     await page.locator('#home').click();
@@ -363,7 +368,7 @@ async function check() {
     fs.writeFileSync(join(claude, '1.jsonl'), [
       {type:'queue-operation'},
       ...Array.from({length:20},(_,i)=>({type:'user',cwd:fourth,sessionId:'s1',message:{role:'user',content:'pagination fixture '+i}})),
-      {type:'user',cwd:fourth,sessionId:'s1',message:{role:'user',content:'delta proof。请用真实数据测试新版本'}},
+      {type:'user',cwd:fourth,sessionId:'s1',message:{role:'user',content:'delta proof。请用真实数据测试新版本。索引页始终排在正文后面'}},
     ].map(row => JSON.stringify(row)).join('\n') + '\n');
     await click('发现会话');
     await page.locator('#catalogList [data-dir]').first().waitFor();
@@ -393,6 +398,17 @@ async function check() {
     assert.equal(await page.locator('.patternCard').count(), 0);
     await click('本机语义聚类');
     await page.locator('.patternCard').waitFor();
+    await click('本机核对');
+    await page.locator('#patternNote').filter({hasText:'未完成核对'}).waitFor();
+    assert.equal(await page.locator('.patternCard').count(), 0);
+    assert.equal(await page.locator('#verifyPatterns').getAttribute('aria-pressed'), 'false');
+    incompleteVerification = false;
+    await click('本机核对');
+    await page.locator('.patternCard').filter({hasText:'共同约定'}).waitFor();
+    const warning = page.locator('.patternCard').filter({hasText:'可能冲突'});
+    assert.equal(await warning.locator('aside').count(), 2);
+    assert.equal(await warning.locator('button').count(), 0);
+    assert.equal(await page.locator('#verifyPatterns').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('.patternSource').count(), 2);
     assert(await page.locator('.sessionPicker').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await page.locator('[data-context]').first().click();

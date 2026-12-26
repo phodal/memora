@@ -36,6 +36,24 @@ pub(super) fn claims(text: &str, mode: Mode) -> Vec<(&'static str, String, &str)
         let sentence = quote.to_lowercase();
         let has = |terms: &[&str]| terms.iter().any(|term| sentence.contains(term));
         let starts = |terms: &[&str]| terms.iter().any(|term| sentence.starts_with(term));
+        // Verbatim repetition cannot turn an explicit exception into
+        // a standing rule. Keep historical replay and model inputs intact.
+        if matches!(mode, Mode::Exact | Mode::Semantic)
+            && has(&[
+                "仅这次",
+                "仅本次",
+                "只限这次",
+                "这次先",
+                "今天先",
+                "临时改",
+                "just this once",
+                "this time only",
+                "for today only",
+                "for this one only",
+            ])
+        {
+            continue;
+        }
         let explicit = if starts(&[
             "我偏好",
             "我习惯",
@@ -82,6 +100,15 @@ pub(super) fn claims(text: &str, mode: Mode) -> Vec<(&'static str, String, &str)
                     out.push((kind, content.to_owned(), quote))
                 });
             }
+            continue;
+        }
+        // A conditional or negated rule can be evidence of a conflict.
+        // Keep it for explicit model verification only, never turn it
+        // into an unqualified positive recommendation.
+        if matches!(mode, Mode::Verified)
+            && !quote.contains(['=', '|', '#', '“', '”', '"', '「', '」'])
+        {
+            out.push(("procedural", quote.to_owned(), quote));
             continue;
         }
         if excluded(&sentence) {
@@ -178,5 +205,18 @@ fn discovery_preserves_each_source_and_never_uses_old_labels() {
         "Please use the API key below",
     ] {
         assert!(claims(private, Mode::Semantic).is_empty());
+        assert!(claims(private, Mode::Verified).is_empty());
     }
+}
+
+#[test]
+fn preserve_scope_for_verification_and_historical_replay() {
+    let quote = "请仅这次改用纸质票据";
+    for mode in [Mode::Exact, Mode::Semantic] {
+        assert!(claims(quote, mode).is_empty());
+    }
+    assert_eq!(claims(quote, Mode::Verified)[0].2, quote);
+    let negative = "如果缺少附件就不要归档";
+    assert!(claims(negative, Mode::Semantic).is_empty());
+    assert_eq!(claims(negative, Mode::Verified)[0].2, negative);
 }
