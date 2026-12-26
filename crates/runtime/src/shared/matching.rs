@@ -1,6 +1,11 @@
 //! Only opted-in conditions and their approved wording may be scored on
 //! loopback. The model never decides conflicts or permissions.
-use super::{Rule, vectors};
+use super::{
+    Rule,
+    queries::{Inputs, Script, script},
+    vectors,
+};
+use memora_model::Unit;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -130,89 +135,94 @@ fn rank(
         .collect()
 }
 
-// A client may include output instructions alongside the actual question.
-// Embed both the whole task and up to three independent sentences in one batch.
 fn score(db: &Connection, port: u16, task: &str, pending: &[&Rule]) -> anyhow::Result<Vec<f32>> {
-    let inputs = query_inputs(task);
-    let (queries, conditions) = vectors::encode(db, port, &inputs, pending)?;
+    let inputs = Inputs::new(task, pending.iter().any(|r| r.english()));
+    let (queries, conditions) = vectors::encode(db, port, &inputs.texts(), pending)?;
+    let (raw, contextual) = queries.split_at(inputs.raw.len());
     Ok(pending
         .iter()
         .zip(conditions)
         .map(|(rule, terms)| {
-            queries
-                .iter()
-                .zip(&inputs)
-                .map(|(q, text)| similarity(q, &terms, across_languages(text, &rule.content)))
-                .fold(0f32, f32::max)
+            let mut best = 0f32;
+            for (i, (query, text)) in raw.iter().zip(&inputs.raw).enumerate() {
+                let cross = across_languages(text, &rule.content);
+                let signals = similarities(query, &terms.original);
+                let fragment = i >= inputs.sentence_count;
+                let mut score = standalone(signals, cross, fragment);
+                if cross
+                    && score < MIN_COSINE
+                    && let Some(local) = &terms.contextual
+                    && let Some(j) = inputs.contextual.iter().position(|(index, _)| *index == i)
+                {
+                    let framed = &contextual[j];
+                    score = corroborated(
+                        signals,
+                        similarities(framed, &terms.original),
+                        cosine(query, local).min(cosine(framed, local)),
+                        fragment,
+                    );
+                }
+                best = best.max(score);
+            }
+            best
         })
         .collect())
 }
 
-fn query_inputs(task: &str) -> Vec<&str> {
-    let mut inputs = vec![task];
-    // Keep all three original sentence slots. With spare capacity also
-    // retain question punctuation when the client appends instructions.
-    let mut question = None;
-    for part in task.split_inclusive(['。', '！', '？', '\n', '?', '!']) {
-        let sentence = part.trim();
-        let stem = sentence
-            .trim_end_matches(['。', '！', '？', '?', '!'])
-            .trim_end();
-        if stem.chars().count() < 4 || inputs.contains(&stem) {
-            continue;
-        }
-        inputs.push(stem);
-        if inputs.len() == 4 {
-            return inputs;
-        }
-        if sentence.ends_with(['?', '？']) && sentence != task {
-            question.get_or_insert(sentence);
-        }
-    }
-    inputs.extend(question);
-    inputs
-}
-
-// Limit the bilingual path to clear Han/Latin pairs. Other scripts, code
-// fragments and same-language tasks keep the original matching threshold.
 fn across_languages(query: &str, summary: &str) -> bool {
-    let script = |s: &str| {
-        let han = s
-            .chars()
-            .filter(|c| matches!(*c, '\u{3400}'..='\u{9fff}'))
-            .count();
-        let latin = s.chars().filter(char::is_ascii_alphabetic).count();
-        if han >= 3 {
-            1
-        } else if han == 0 && latin >= 8 {
-            -1
-        } else {
-            0
-        }
-    };
-    script(query) * script(summary) == -1
+    matches!(
+        (script(query), script(summary)),
+        (Script::Han, Script::Latin) | (Script::Latin, Script::Han)
+    )
 }
 
-fn similarity(
-    query: &memora_model::Unit,
-    [trigger, statement, summary]: &vectors::Vectors,
-    cross: bool,
+fn cosine(q: &Unit, v: &Unit) -> f32 {
+    q.values().iter().zip(v.values()).map(|(x, y)| x * y).sum()
+}
+
+fn similarities(query: &Unit, terms: &[Unit; 3]) -> [f32; 3] {
+    terms.each_ref().map(|term| cosine(query, term))
+}
+
+// A subphrase has lost some of its original constraints. A topic alone
+// needs a stronger match, or the statement or action must also match.
+fn standalone(signals: [f32; 3], cross: bool, fragment: bool) -> f32 {
+    let [trigger, combined, summary] = signals;
+    if fragment && trigger < 0.70 && combined.max(summary) < MIN_COSINE {
+        return 0.;
+    }
+    similarity(signals, cross)
+}
+
+// Only compare the original and contextual forms of the same clause.
+// A generic shared prefix alone must never turn a miss into a hit.
+fn corroborated(
+    [trigger, combined, summary]: [f32; 3],
+    [a, b, c]: [f32; 3],
+    agreement: f32,
+    fragment: bool,
 ) -> f32 {
-    let cosine = |v: &memora_model::Unit| {
-        query
-            .values()
-            .iter()
-            .zip(v.values())
-            .map(|(x, y)| x * y)
-            .sum::<f32>()
-    };
-    let a = cosine(trigger);
-    let b = cosine(statement);
+    if !fragment && trigger >= 0.50 && combined >= 0.55 && summary >= 0.45 && agreement >= 0.64 {
+        return agreement;
+    }
+    // A broad title can be weak across scripts. Then require both the
+    // approved action and statement to match independently in both views.
+    let strong_action = combined.min(summary) >= MIN_COSINE && agreement >= MIN_COSINE;
+    if trigger >= 0.40
+        && combined.min(summary) >= 0.50
+        && (a >= 0.50 || strong_action)
+        && b.min(c) >= MIN_COSINE
+    {
+        return b.min(c);
+    }
+    0.
+}
+
+fn similarity([a, b, c]: [f32; 3], cross: bool) -> f32 {
     let base = if a.min(b) < 0.5 { 0. } else { (a + b) * 0.5 };
     if !cross || base >= MIN_COSINE {
         return base;
     }
-    let c = cosine(summary);
     // Cross-language paraphrases can describe the approved action without
     // translating its short trigger. Require corroboration in this sentence.
     // One of the three views must still meet the full cosine threshold.
@@ -326,19 +336,18 @@ mod tests {
     }
 
     #[test]
-    fn preserve_questions_with_output_instructions_and_bound_batch_size() {
-        let task = "What should we check? List previously recorded conventions.";
-        assert_eq!(
-            query_inputs(task),
-            [
-                task,
-                "What should we check",
-                "List previously recorded conventions.",
-                "What should we check?"
-            ]
-        );
-        let task = "First? Second! 第三条规则。Last.";
-        assert_eq!(query_inputs(task), [task, "First", "Second", "第三条规则"]);
+    fn contextual_evidence_is_only_supporting_and_fragments_need_stronger_matches() {
+        let neutral = [0.58, 0.59, 0.51];
+        assert!(corroborated(neutral, neutral, 0.65, false) >= MIN_COSINE);
+        assert!(corroborated(neutral, neutral, 0.65, true) < MIN_COSINE);
+        assert!(corroborated([0.2, 0.3, 0.4], [0.9; 3], 0.9, false) < MIN_COSINE);
+        assert!(corroborated(neutral, [0.51, 0.64, 0.65], 0.51, true) >= MIN_COSINE);
+        let broad = [0.42, 0.7, 0.68];
+        assert!(corroborated(broad, broad, 0.68, true) >= MIN_COSINE);
+        assert!(corroborated(broad, broad, 0.48, true) < MIN_COSINE);
+        let ambiguous = [0.66, 0.61, 0.55];
+        assert!(standalone(ambiguous, true, false) >= MIN_COSINE);
+        assert!(standalone(ambiguous, true, true) < MIN_COSINE);
     }
 
     #[test]
@@ -357,8 +366,8 @@ mod tests {
         };
         let q = unit(1.);
         let supported = [unit(0.48), unit(0.55), unit(0.66)];
-        assert!(similarity(&q, &supported, true) >= MIN_COSINE);
-        assert!(similarity(&q, &supported, false) < MIN_COSINE);
+        assert!(similarity(similarities(&q, &supported), true) >= MIN_COSINE);
+        assert!(similarity(similarities(&q, &supported), false) < MIN_COSINE);
         for weak in [
             [0.44, 0.56, 0.8],
             [0.6, 0.58, 0.61],
@@ -366,7 +375,7 @@ mod tests {
             [0.8, 0.49, 0.75],
             [0.65, 0.58, 0.51],
         ] {
-            assert!(similarity(&q, &weak.map(unit), true) < MIN_COSINE);
+            assert!(similarity(similarities(&q, &weak.map(unit)), true) < MIN_COSINE);
         }
     }
 
@@ -381,9 +390,9 @@ mod tests {
         let queries = [vector(0., 1.), vector(1., 0.)];
         let aligned = [vector(1., 0.), vector(1., 1.), vector(1., 0.)];
         let split = [vector(1., 0.), vector(0., 1.), vector(1., 0.)];
-        assert!(similarity(&queries[1], &aligned, false) > MIN_COSINE);
+        assert!(similarity(similarities(&queries[1], &aligned), false) > MIN_COSINE);
         for q in &queries {
-            assert_eq!(similarity(q, &split, true), 0.);
+            assert_eq!(similarity(similarities(q, &split), true), 0.);
         }
     }
 }
