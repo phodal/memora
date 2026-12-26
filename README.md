@@ -89,12 +89,15 @@ Your agent may send results to its model provider. [Privacy and storage](docs/gu
 
 ## Context Engine
 
-[![Memora searches code, Git history and approved rules, then selects excerpts that fit the task budget.](docs/assets/memora-overview.svg)](docs/assets/memora-overview.svg)
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/memora-overview-mobile.svg">
+  <img src="docs/assets/memora-overview.svg" width="100%" alt="Memora combines BM25 and optional vector search, follows verified calls, fuses file ranks and selects complementary blocks. Code, Git history, approved rules and opt-in CLI session excerpts share one JSON budget. A lexical search returned 282 source lines in 4,090 tokens.">
+</picture>
 
-Memora recognizes English and Chinese queries. [Choose an intent](docs/guide.md#compare-intent-and-budget) to prioritize code (`what`), history (`why`) or rules (`should`).
+[Query intent](docs/guide.md#compare-intent-and-budget) · [Symbol search](crates/code/src/search/pipeline.rs) · [File and block ranking](crates/code/src/navigation/compact/rank.rs) · [Packing](crates/code/src/navigation/compact/packing.rs) · [Response limits](crates/runtime/src/task.rs)
 
 <details>
-<summary>How does Memora choose what fits in 4,096 tokens?</summary>
+<summary>Lexical search · How do 489 candidates become 282 source lines?</summary>
 
 [![Memora ranks 489 symbol candidates, combines two file rankings and packs 282 source lines into a 4,090-token response.](docs/assets/memora-algorithm.svg)](docs/assets/memora-algorithm.svg)
 
@@ -103,7 +106,7 @@ Memora recognizes English and Chinese queries. [Choose an intent](docs/guide.md#
 </details>
 
 <details>
-<summary>How do optional local models change the ranking?</summary>
+<summary>Hybrid search · How does Context::trial move from definition rank 34 to first place?</summary>
 
 [![Lexical and vector search yield 355 distinct symbols. Reranking moves Context::trial to first place.](docs/assets/memora-fusion.svg)](docs/assets/memora-fusion.svg)
 

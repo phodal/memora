@@ -1,74 +1,118 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="374" viewBox="0 0 1120 374" role="img" aria-labelledby="title desc">
-  <title id="title">What reaches a coding agent?</title>
-  <desc id="desc">Memora draws on tracked code and tests, Git history, and approved project rules. It ranks evidence for the task and returns excerpts with file and line references, commits with SHAs, and rules with memory IDs.</desc>
-  <defs>
-    <linearGradient id="paper" x2="1" y2=".4">
-      <stop stop-color="#f2fbfa"/><stop offset=".55" stop-color="#eff6ff"/><stop offset="1" stop-color="#f5f4ff"/>
-    </linearGradient>
-    <linearGradient id="fold" x2=".8" y2="1">
-      <stop stop-color="#00ceb4"/><stop offset="1" stop-color="#164791"/>
-    </linearGradient>
-    <linearGradient id="wing" x2="1" y2="0">
-      <stop stop-color="#147ac5"/><stop offset="1" stop-color="#9067ef"/>
-    </linearGradient>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="775" viewBox="0 0 960 775" role="img" aria-labelledby="title desc">
+  <title id="title">How Memora builds task context</title>
+  <desc id="desc">BM25 and optional vector search nominate symbols. Memora follows verified calls, fuses file rankings and selects complementary source blocks. Git history, approved rules and optional CLI session excerpts share the response budget. A recorded lexical query returned 282 source lines in 4,090 tokens.</desc>
   <style>
-    text{font-family:Arial,Helvetica,sans-serif;fill:#192e49;font-size:23px;font-weight:600}
-    .label{font-size:17px;letter-spacing:2px;fill:#4a637c}
-    .detail{font-size:20px;font-weight:400;fill:#4c6179}
-    path,rect,circle{stroke-linejoin:round;stroke-linecap:round}
+    :root{--bg:#f4f8fc;--node:#fff;--ink:#152e49;--note:#435d79;--line:#c2d2e4;--edge:#617c99;--teal:#007768;--mint:#e2f6f1;--blue:#2556aa;--ice:#e7f0ff;--purple:#6940b8;--lilac:#f1ebff;--navy:#162f4c;--bright:#91f6dd;--white:#f7fbff;--pale:#ccdeef}
+    @media(prefers-color-scheme:dark){
+      :root{--bg:#101c2a;--node:#1c2c40;--ink:#f0f5fc;--note:#b9cce2;--line:#425b77;--edge:#93aec8;--teal:#53dfc8;--mint:#103e3f;--blue:#95beff;--ice:#1b365b;--purple:#c2acff;--lilac:#32294e;--navy:#203651;--bright:#78ead5;--white:#fff;--pale:#d0e1f5}
+    }
+    text{font:600 20px Arial,Helvetica,sans-serif;fill:var(--ink)}
+    .sub{font-size:17px;font-weight:400;fill:var(--note)}
+    .label{font-size:15px;letter-spacing:1.6px;fill:var(--note)}
+    .mono{font:16px Menlo,Consolas,monospace;fill:var(--note)}
+    .node{fill:var(--node);stroke:var(--line);stroke-width:1.4}
+    .opt{fill:var(--lilac);stroke:var(--purple);stroke-width:1.5;stroke-dasharray:6 5}
+    .edge,.dash,.icon{fill:none;stroke-linecap:round;stroke-linejoin:round}
+    .edge,.dash{stroke:var(--edge);stroke-width:2}
+    .dash{stroke-dasharray:5 5}
+    .teal{color:var(--teal)}.blue{color:var(--blue)}.purple{color:var(--purple)}
+    .icon{stroke:currentColor;stroke-width:2.6}
+    .bg{fill:var(--bg)}.mint{fill:var(--mint)}.ice{fill:var(--ice)}
+    .navy{fill:var(--navy)}.light{fill:var(--white)}.pale{fill:var(--pale)}.bright{fill:var(--bright)}
+    .stat{font-size:25px;fill:var(--bright)}
   </style>
-  <rect width="1120" height="374" rx="22" fill="url(#paper)"/>
-  <g text-anchor="middle" class="labels">
-    <text class="label" x="194" y="52">YOUR PROJECT</text>
-    <text class="label" x="546" y="52">LOCAL RETRIEVAL</text>
-    <text class="label" x="915" y="52">AGENT CONTEXT</text>
-  </g>
-  <g fill="none" stroke-width="3">
-    <path d="M347 111C413 111 384 206 447 206" stroke="#0ca198"/>
-    <path d="M347 206H447" stroke="#4178dd"/>
-    <path d="M347 301C413 301 384 206 447 206" stroke="#8863ca"/>
-    <path d="M647 206H736m-11-10 11 10-11 10" stroke="#416ca7"/>
-  </g>
-  <g fill="white" stroke="#c8dce6" stroke-width="1.5">
-    <rect x="38" y="76" width="311" height="70" rx="14"/>
-    <rect x="38" y="171" width="311" height="70" rx="14"/>
-    <rect x="38" y="266" width="311" height="70" rx="14"/>
-    <rect x="441" y="76" width="210" height="260" rx="22"/>
-  </g>
-  <g stroke-width="3" fill="none">
-    <path d="m77 102-10 9 10 9m17-18 10 9-10 9m-5-24-8 30" stroke="#007e7c"/>
-    <g stroke="#3268bf">
-      <path d="M72 197v18m26-18c0 13-26 3-26 16"/>
-      <circle cx="72" cy="193" r="4"/><circle cx="98" cy="193" r="4"/><circle cx="72" cy="219" r="4"/>
-    </g>
-    <g stroke="#7852b5">
-      <circle cx="85" cy="301" r="16"/><path d="m77 301 6 6 11-13"/>
-    </g>
-  </g>
-  <text x="124" y="119">Code and tests</text>
-  <text x="124" y="214">Git history</text>
-  <text x="124" y="309">Approved rules</text>
-  <g transform="translate(497 89) scale(.77)">
-    <path d="M18 95V43Q18 19 39 28L72 56V91L42 65V81Q42 101 18 95Z" fill="url(#fold)"/>
-    <path d="M86 94V64L57 90Q48 97 43 88V64L89 27Q110 17 110 42V82Q110 100 86 94Z" fill="url(#wing)"/>
-    <path d="M18 43Q18 18 40 29L85 66V85Q85 100 72 91L29 55Q18 46 18 43Z" fill="#affaff" opacity=".4"/>
-  </g>
-  <g text-anchor="middle">
-    <text x="546" y="203" style="font-size:30px">Memora</text>
-    <text x="546" y="247" class="detail">Rank for the task</text>
-    <text x="546" y="280" class="detail">Fit the budget</text>
-  </g>
-  <rect x="751" y="76" width="330" height="260" rx="18" fill="#172d4a"/>
-  <g transform="translate(783 102)">
-    <path d="M0 0v18m0 62v18m0 62v18" stroke="#5ce0d0" stroke-width="5"/>
-    <path d="M0 80v18" stroke="#84b3ff" stroke-width="5"/>
-    <path d="M0 160v18" stroke="#c0a2ff" stroke-width="5"/>
-    <text x="18" y="17" style="fill:white">Source excerpts</text>
-    <text x="18" y="46" class="detail" style="fill:#c2d5eb">File and line range</text>
-    <text x="18" y="97" style="fill:white">Commit messages</text>
-    <text x="18" y="126" class="detail" style="fill:#c2d5eb">Git SHA</text>
-    <text x="18" y="177" style="fill:white">Project decisions</text>
-    <text x="18" y="206" class="detail" style="fill:#c2d5eb">Memory ID</text>
-  </g>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--edge)" stroke-width="1.8"/></marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="775" rx="18" class="bg"/>
+  <g transform="translate(26 19) scale(0.72)" class="icon teal"><path d="M2 5L15 18L2 31M19 30H36"/></g>
+  <text x="68" y="41">task-context</text>
+  <text x="215" y="41" class="sub">EN / 中文   ·   what   /   why   /   should</text>
+  <rect x="794" y="24" width="34" height="18" rx="5" class="opt"/>
+  <text x="840" y="40" class="sub">Optional</text>
+  <text x="26" y="88" class="label">CODE &amp; TESTS</text>
+  <text x="674" y="88" class="label">OTHER EVIDENCE</text>
+  <rect x="24" y="104" width="292" height="82" rx="13" class="node"/>
+  <g transform="translate(39 130.0) scale(0.8)" class="icon teal"><path d="M1 4H30M1 12H19M1 20H12M1 28H9"/><circle cx="25" cy="23" r="8"/><path d="M31 29L37 35"/></g>
+  <text x="80" y="140.0">SQLite FTS5</text>
+  <text x="80" y="165.0" class="sub">BM25 · definitions + text</text>
+  <rect x="342" y="104" width="292" height="82" rx="13" class="opt"/>
+  <g transform="translate(357 130.0) scale(0.8)" class="icon purple"><circle cx="4" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="13" cy="5" r="2" fill="currentColor" stroke="none"/><circle cx="22" cy="5" r="3" fill="currentColor" stroke="none"/><circle cx="31" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="14" r="2" fill="currentColor" stroke="none"/><circle cx="13" cy="14" r="3" fill="currentColor" stroke="none"/><circle cx="22" cy="14" r="1" fill="currentColor" stroke="none"/><circle cx="31" cy="14" r="2" fill="currentColor" stroke="none"/><circle cx="4" cy="23" r="3" fill="currentColor" stroke="none"/><circle cx="13" cy="23" r="1" fill="currentColor" stroke="none"/><circle cx="22" cy="23" r="2" fill="currentColor" stroke="none"/><circle cx="31" cy="23" r="3" fill="currentColor" stroke="none"/><circle cx="4" cy="32" r="1" fill="currentColor" stroke="none"/><circle cx="13" cy="32" r="2" fill="currentColor" stroke="none"/><circle cx="22" cy="32" r="3" fill="currentColor" stroke="none"/><circle cx="31" cy="32" r="1" fill="currentColor" stroke="none"/></g>
+  <text x="398" y="140.0">Qwen3 embeddings</text>
+  <text x="398" y="165.0" class="sub">Cosine per symbol</text>
+  <path d="M170 186V203Q170 216 157 216H128Q116 216 116 228V242" class="edge" marker-end="url(#arrow)"/>
+  <path d="M488 186V201Q488 216 473 216H158" class="dash"/>
+  <rect x="24" y="244" width="182" height="115" rx="13" class="mint"/>
+  <g transform="translate(100 257) scale(0.8)" class="icon teal"><path d="M0 4H9C21 4 13 18 27 18H37M0 18H27M0 32H9C21 32 13 18 27 18M31 12L37 18L31 24"/></g>
+  <text x="115" y="313" text-anchor="middle">Rank fusion</text>
+  <text x="115" y="338" class="sub" text-anchor="middle">10 / (9 + rank)</text>
+  <rect x="238" y="244" width="182" height="115" rx="13" class="mint"/>
+  <g transform="translate(314 257) scale(0.8)" class="icon teal"><path d="M9 16L26 6M9 20L26 30"/><circle cx="5" cy="18" r="5"/><circle cx="30" cy="5" r="5"/><circle cx="30" cy="31" r="5"/></g>
+  <text x="329" y="313" text-anchor="middle">Call graph</text>
+  <text x="329" y="338" class="sub" text-anchor="middle">One verified hop</text>
+  <rect x="452" y="244" width="182" height="115" rx="13" class="opt"/>
+  <g transform="translate(528 257) scale(0.8)" class="icon purple"><path d="M0 5H6C18 5 19 30 30 30H36M0 30H6C18 30 19 5 30 5H36M30 0L36 5L30 10"/><path d="M0 17H35" opacity=".45"/></g>
+  <text x="543" y="313" text-anchor="middle">BGE rerank</text>
+  <text x="543" y="338" class="sub" text-anchor="middle">Up to 8 hits</text>
+  <path d="M206 301H235" class="edge" marker-end="url(#arrow)"/>
+  <path d="M420 301H449" class="dash" marker-end="url(#arrow)"/>
+  <path d="M329 359V373Q329 386 316 386H183Q170 386 170 399V411" class="edge" marker-end="url(#arrow)"/>
+  <path d="M543 359V373Q543 386 530 386H316" class="dash"/>
+  <rect x="24" y="414" width="292" height="82" rx="13" class="node"/>
+  <g transform="translate(39 440.0) scale(0.8)" class="icon teal"><path d="M7 9V3H25L34 12V28H28M25 3V12H34M1 10H18L27 19V35H1ZM18 10V19H27M7 23H19M7 29H16"/></g>
+  <text x="80" y="450.0">File fusion · RRF</text>
+  <text x="80" y="475.0" class="sub">Statements + functions</text>
+  <path d="M316 455H339" class="edge" marker-end="url(#arrow)"/>
+  <rect x="342" y="414" width="292" height="82" rx="13" class="node"/>
+  <g transform="translate(357 440.0) scale(0.8)" class="icon teal"><path d="M1 3H24M1 10H15M1 17H29M1 24H13M1 31H20"/><path d="M23 26L27 30L37 18"/></g>
+  <text x="398" y="450.0">Block selection · MMR</text>
+  <text x="398" y="475.0" class="sub">Reward new lines and roles</text>
+  <rect x="674" y="104" width="234" height="82" rx="13" class="ice"/>
+  <g transform="translate(689 114) scale(0.8)" class="icon blue"><circle cx="7" cy="5" r="4"/><circle cx="7" cy="31" r="4"/><circle cx="29" cy="7" r="4"/><path d="M7 9V27M7 25C7 16 29 25 29 11"/></g>
+  <text x="730" y="138">Git history</text>
+  <text x="690" y="166" class="sub">Term rarity per commit</text>
+  <path d="M908 145H930" class="edge"/>
+  <rect x="674" y="259" width="234" height="82" rx="13" class="ice"/>
+  <g transform="translate(689 269) scale(0.8)" class="icon blue"><path d="M18 1L32 6V17Q32 28 18 35Q4 28 4 17V6Z M11 17L16 22L25 12"/></g>
+  <text x="730" y="293">Approved rules</text>
+  <text x="690" y="321" class="sub">Match files and symbols</text>
+  <path d="M908 300H930" class="edge"/>
+  <rect x="674" y="414" width="234" height="82" rx="13" class="opt"/>
+  <g transform="translate(689 424) scale(0.8)" class="icon purple"><path d="M2 6Q2 3 6 3H31Q35 3 35 7V23Q35 27 31 27H15L6 34V27Q2 27 2 23ZM10 11H27M10 18H20"/></g>
+  <text x="730" y="448">Local sessions</text>
+  <text x="690" y="476" class="sub">CLI only · --sessions</text>
+  <path d="M908 455H930" class="dash"/>
+  <path d="M930 145V300" class="edge"/>
+  <path d="M930 300V501Q930 516 915 516H474" class="edge"/>
+  <path d="M488 496V503Q488 516 474 516H175Q162 516 162 529V540" class="edge" marker-end="url(#arrow)"/>
+  <rect x="24" y="543" width="912" height="85" rx="13" class="node"/>
+  <g transform="translate(43 570) scale(0.85)" class="icon blue"><path d="M1 7H35M1 18H35M1 29H35"/><path d="M22 1V35" stroke-dasharray="3 4"/></g>
+  <text x="89" y="580">Binary search</text>
+  <text x="89" y="606" class="sub">Fit a source prefix</text>
+  <g transform="translate(345 570) scale(0.85)" class="icon blue"><rect x="0" y="0" width="36" height="36" rx="5"/><path d="M0 14H36M20 0V14M13 14V36M25 14V36"/></g>
+  <text x="391" y="580">0/1 knapsack</text>
+  <text x="391" y="606" class="sub">Fill with whole blocks</text>
+  <g transform="translate(662 570) scale(0.85)" class="icon blue"><circle cx="18" cy="18" r="16"/><path d="M10 18L16 24L27 12"/></g>
+  <text x="708" y="580">Validate JSON</text>
+  <text x="708" y="606" class="sub">Token and byte limits</text>
+  <path d="M288 585H324" class="edge" marker-end="url(#arrow)"/>
+  <path d="M596 585H632" class="edge" marker-end="url(#arrow)"/>
+  <rect x="24" y="651" width="912" height="105" rx="13" class="navy"/>
+  <text x="46" y="683" class="label pale">LEXICAL TRACE</text>
+  <text x="225" y="683" class="mono light">ContextEngine::simulate recall preview tests</text>
+  <text x="913" y="683" class="mono pale" text-anchor="end">what  ·  3d19c5d</text>
+  <text x="46" y="730" class="stat">489</text>
+  <text x="96" y="730" class="sub light">symbols</text>
+  <text x="240" y="730" class="stat">32</text>
+  <text x="277" y="730" class="sub light">hits</text>
+  <text x="388" y="730" class="stat">12</text>
+  <text x="425" y="730" class="sub light">files</text>
+  <text x="529" y="730" class="stat">282</text>
+  <text x="579" y="730" class="sub light">lines</text>
+  <text x="701" y="730" class="stat">4,090</text>
+  <text x="774" y="730" class="sub light">/ 4,096 tokens</text>
+  <path d="M177 723h32" class="edge" marker-end="url(#arrow)"/>
+  <path d="M325 723h32" class="edge" marker-end="url(#arrow)"/>
+  <path d="M467 723h32" class="edge" marker-end="url(#arrow)"/>
+  <path d="M639 723h32" class="edge" marker-end="url(#arrow)"/>
 </svg>
