@@ -1,7 +1,7 @@
 //! Only opted-in conditions and their approved wording may be scored on
 //! loopback. The model never decides conflicts or permissions.
 use super::{
-    Channel, Rule, cache,
+    Channel, Rule, cache, coverage,
     queries::{Inputs, Script, question, script},
     second,
     vectors::{self, Focus},
@@ -86,7 +86,15 @@ pub(super) fn choose(
     rank(rules, task, semantic, |pending, no_exact| {
         let db = service.connection();
         let settings = memora_model::Settings::read(db)?;
-        let key = cache::key(service.project(), channel, rules, task, &settings);
+        // Only collapse response-only variants after exact matching,
+        // sensitivity and size checks. Exact hits change the pending set
+        // and disable reranking, so keep their full cache identity.
+        let score_key = if no_exact && task.len() <= 512 {
+            question(task)
+        } else {
+            task
+        };
+        let key = cache::key(service.project(), channel, rules, score_key, &settings);
         if let Some(scores) = service.shared_scores.get(key) {
             return Ok(scores);
         }
@@ -178,6 +186,18 @@ fn score(
     let (queries, conditions) = vectors::encode(db, settings.embedding, &texts, pending)?;
     let (raw, contextual) = queries.split_at(inputs.raw.len());
     let mut pools: Vec<_> = raw.iter().map(|_| second::Pool::default()).collect();
+    let mut clauses: Vec<_> = if allow_second
+        && pending.len() > 1
+        && raw.len() >= inputs.sentence_count + 2
+        && !super::queries::excluded(task)
+    {
+        raw.iter()
+            .skip(inputs.sentence_count)
+            .map(|_| coverage::Clause::default())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut scores: Vec<_> = pending
         .iter()
         .zip(conditions)
@@ -190,27 +210,34 @@ fn score(
                 let signals = similarities(query, &terms.original);
                 let fragment = i >= inputs.sentence_count;
                 let mut score = standalone(signals, cross, fragment);
-                if cross
-                    && score < MIN_COSINE
+                let mut context = None;
+                if score < MIN_COSINE
+                    && (cross || (fragment && !clauses.is_empty()))
                     && let Some([frame, purpose]) = &terms.contextual
                 {
-                    score = corroborated(
-                        signals,
-                        cosine(query, frame),
-                        cosine(query, purpose),
-                        focus,
-                        fragment,
-                    );
-                    if score < MIN_COSINE
+                    let evidence = [cosine(query, frame), cosine(query, purpose)];
+                    context = Some(evidence);
+                    if cross {
+                        score = corroborated(signals, evidence[0], evidence[1], focus, fragment);
+                    }
+                    if cross
+                        && score < MIN_COSINE
                         && i == 0
                         && let Some(other) = contextual.first()
                     {
                         score = mixed(
                             signals,
                             similarities(other, &terms.original),
-                            cosine(query, frame).min(cosine(other, frame)),
+                            evidence[0].min(cosine(other, frame)),
                         );
                     }
+                }
+                if fragment && !clauses.is_empty() {
+                    clauses[i - inputs.sentence_count].observe(
+                        signals,
+                        score >= MIN_COSINE,
+                        context,
+                    );
                 }
                 if allow_second {
                     pools[i].consider(index, signals, score >= MIN_COSINE);
@@ -220,6 +247,11 @@ fn score(
             best
         })
         .collect();
+    for (clause, rule) in coverage::promotions(&clauses) {
+        scores[rule] = scores[rule].max(MIN_COSINE);
+        // A runner-up in this clause is not an independent missing topic.
+        pools[inputs.sentence_count + clause].covered = true;
+    }
     if allow_second
         && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED
         && let Some((query, pool)) = second::pick(task, &inputs, pools, &scores)

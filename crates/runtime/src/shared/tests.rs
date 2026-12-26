@@ -259,7 +259,7 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
     // Seed a completed semantic score without starting a model or a prewarm worker.
     db.execute("UPDATE shared_policy SET semantic=1", [])?;
     let now = memora_storage::unix_now();
-    let mut req = memora_context::ContextRequest::new("validate the build", 4096);
+    let mut req = memora_context::ContextRequest::new("How do we validate the build?", 4096);
     let candidates = eligible(db, service.project(), Channel::Mcp, now)?;
     assert_eq!(candidates.len(), 1);
     let key = cache::key(
@@ -273,6 +273,8 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
     let recall = |req: &memora_context::ContextRequest| service.recall_for(req, Channel::Mcp, now);
     let reference = &candidates[0].reference;
     assert_eq!(recall(&req)?["shared_context"], json!([reference]));
+    // Reuse the score, but recompute delivery even when only formatting changed.
+    req.task.push_str(" Please reply in English.");
     req.budget = 1;
     assert!(!recall(&req)?["text"].as_str().unwrap().contains(reference));
     req.budget = 4096;

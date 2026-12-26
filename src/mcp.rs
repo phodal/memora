@@ -47,6 +47,7 @@ struct Server {
     search_index: OnceLock<search::Index>,
     feedback: Option<Mutex<feedback::Feedback>>,
     profile: ToolProfile,
+    recall_only: bool,
     // Direct calls use the filtered router. Delegated reads also require visibility.
     listed: Mutex<ListedTools>,
 }

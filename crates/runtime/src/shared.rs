@@ -2,6 +2,7 @@
 //! channel. Nothing in the task or MCP arguments selects a wider scope.
 use crate::MemoraService;
 mod cache;
+mod coverage;
 pub(crate) use cache::ScoreCache;
 mod matching;
 #[cfg(feature = "workbench")]
@@ -9,6 +10,7 @@ mod prewarm;
 #[cfg(feature = "workbench")]
 pub(crate) use prewarm::Prewarm;
 mod queries;
+pub(crate) use queries::asks_separately;
 mod second;
 mod vectors;
 use anyhow::Result;
