@@ -66,6 +66,8 @@ struct Desktop {
     url: String,
 }
 
+const SIDEBAR_MAX: f32 = 520.;
+
 impl Desktop {
     fn set_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dock = cx.new(|cx| {
@@ -79,7 +81,7 @@ impl Desktop {
                     cx.notify()
                 }
                 native::Navigation::Inspect(id) => {
-                    if this.studio.read(cx).dock_width > 590. {
+                    if this.studio.read(cx).dock_width > SIDEBAR_MAX {
                         this.dock_open = false;
                     }
                     this.studio.update(cx, |studio, cx| studio.inspect(*id, cx));
@@ -89,6 +91,9 @@ impl Desktop {
                     cx.notify();
                 }
                 native::Navigation::Propose(value) => {
+                    if this.studio.read(cx).dock_width > SIDEBAR_MAX {
+                        this.dock_open = false;
+                    }
                     this.pending_propose = Some(value.clone());
                     cx.notify();
                 }
@@ -113,7 +118,7 @@ impl Render for Desktop {
         let dock_width = if compact {
             width
         } else if self.dock_open {
-            (width * 0.39).clamp(390., 590.)
+            (width * 0.36).clamp(380., SIDEBAR_MAX)
         } else {
             0.
         };
@@ -183,7 +188,7 @@ impl Render for Desktop {
             .child(
                 studio::toolbar_button("open-folder", glass, cx)
                     .icon(studio::stroke_icon("folder"))
-                    .label("打开文件夹")
+                    .when(width >= 980., |b| b.label("打开文件夹"))
                     .tooltip("打开文件夹  ⌘O")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.studio
@@ -194,7 +199,7 @@ impl Render for Desktop {
                 studio::toolbar_button("dock", glass, cx)
                     .selected(self.dock_open)
                     .icon(studio::stroke_icon("panel"))
-                    .label("对话")
+                    .when(width >= 900., |b| b.label("对话"))
                     .tooltip("对话侧栏  ⌘J")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.dock_open = !this.dock_open;
@@ -242,7 +247,9 @@ impl Render for Desktop {
                         h_flex()
                             .flex_1()
                             .gap_2()
-                            .child(img(self.logo.clone()).size(px(34.)))
+                            .when(global || width >= 900., |row| {
+                                row.child(img(self.logo.clone()).size(px(34.)))
+                            })
                             .when(global, |row| {
                                 row.child(
                                     div()
@@ -254,7 +261,11 @@ impl Render for Desktop {
                             .when(!global, |row| {
                                 row.child(
                                     studio::toolbar_button("home", glass, cx)
-                                        .label(format!("‹  {}", short_label(&label)))
+                                        .label(if width >= 900. {
+                                            format!("‹  {}", short_label(&label))
+                                        } else {
+                                            "‹  项目".into()
+                                        })
                                         .tooltip("返回全部项目")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.studio.update(cx, |studio, cx| studio.go_home(cx));
@@ -291,22 +302,10 @@ impl Render for Desktop {
                                     .w(px(dock_width))
                                     .h_full()
                                     .min_h_0()
-                                    .pt(px(16.))
-                                    .pr(px(16.))
-                                    .pb(px(24.))
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .size_full()
-                                            .rounded(px(studio::Radius::PANE))
-                                            .overflow_hidden()
-                                            .child(studio::glass_fill(
-                                                studio::Radius::PANE,
-                                                true,
-                                                glass.dark,
-                                            ))
-                                            .child(dock),
-                                    ),
+                                    .flex_shrink_0()
+                                    .border_l_1()
+                                    .border_color(glass.line())
+                                    .child(dock),
                             )
                         })
                     }),
