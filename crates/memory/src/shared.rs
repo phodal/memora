@@ -94,6 +94,16 @@ struct Topic {
 }
 
 impl MemoryStore {
+    /// Conservative guard for a prompt-time lookup. Repository-scoped
+    /// records and independent MCP grants can require a separate query.
+    pub fn has_other_recall_sources(&self, now: i64) -> Result<bool> {
+        let scope = repository::recall_scope(&self.db, &self.project)?;
+        let key = target_key(Path::new(&self.project))?;
+        Ok(self.db.prepare_cached(&format!("{scope} SELECT 1 FROM scoped WHERE status='active'
+           UNION ALL SELECT 1 FROM shared_rule_grant WHERE target=?3 AND channel='mcp' AND withdrawn_at IS NULL LIMIT 1"))?
+           .exists(params![self.project,now,key])?)
+    }
+
     pub fn propose_shared(&self, p: Proposal, now: i64) -> Result<i64> {
         ensure!(
             field(&p.body, 2048)

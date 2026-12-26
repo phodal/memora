@@ -44,15 +44,21 @@ impl Intent {
         summary: &str,
         event: impl FnOnce() -> Option<[f32; 2]>,
     ) -> bool {
-        if trigger < 0.40 || combined < 0.45 || action < 0.50 {
+        if trigger < 0.35 || combined < 0.45 || action < 0.50 {
             return false;
         }
         // A generic tense marker alone must not qualify. Require both
         // the bare approved event and its completed form to agree.
-        if self.past && event().is_some_and(|[bare, done]| bare >= 0.56 && done >= 0.62) {
+        if self.past
+            && event().is_some_and(|[bare, done]| {
+                done >= 0.62
+                    && ((bare >= 0.56 && trigger >= 0.40)
+                        || (bare >= 0.50 && done - bare >= 0.10 && done - action >= 0.10))
+            })
+        {
             return true;
         }
-        if combined < 0.50 {
+        if trigger < 0.40 || combined < 0.50 {
             return false;
         }
         (self.sufficiency && action >= 0.58 && action - trigger >= 0.10)
@@ -127,15 +133,18 @@ pub(super) fn past_action(text: &str) -> bool {
     {
         return false;
     }
+    let words = words.strip_suffix(&["now"]).unwrap_or(&words);
     let past = |verb: &str| verb.len() >= 5 && verb.ends_with("ed");
-    match words.as_slice() {
+    match words {
         ["we" | "i", tail @ ..] => {
             let mut words = tail
                 .iter()
                 .skip_while(|w| matches!(**w, "have" | "already" | "just" | "recently"));
             words.next().is_some_and(|w| past(w)) && words.next().is_some()
         }
-        [subject @ .., "was" | "were" | "been", verb] => !subject.is_empty() && past(verb),
+        [subject @ .., "was" | "were" | "been" | "is" | "are", verb] => {
+            !subject.is_empty() && past(verb)
+        }
         _ => false,
     }
 }
@@ -194,5 +203,12 @@ mod tests {
         let intent = Intent::classify(task, task);
         assert!(intent.supports([0.45, 0.55, 0.60], "迁移前备份", || None));
         assert!(!intent.supports([0.55, 0.55, 0.60], "迁移前备份", || None));
+    }
+
+    #[test]
+    fn passive_result_with_optional_time_marker() {
+        assert!(past_action("The service is updated now"));
+        assert!(past_action("Two services are updated"));
+        assert!(!past_action("The service is not updated now"));
     }
 }

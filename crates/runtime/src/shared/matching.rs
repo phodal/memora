@@ -78,17 +78,31 @@ pub(super) fn resolve(rules: &[Rule]) -> (impl Iterator<Item = &Rule>, bool) {
     (resolved, disputed)
 }
 
+pub(super) struct Matches {
+    pub chosen: Vec<Rule>,
+    pub complete: bool,
+    pub checked_pair: bool,
+}
+
 pub(super) fn choose(
     service: &crate::MemoraService,
     channel: Channel,
     rules: &[Rule],
     task: &str,
     semantic: bool,
-) -> (Vec<Rule>, bool) {
+) -> Matches {
     // rank deliberately keeps exact hits when inference is skipped or fails.
     // A missing semantic result in that case is not a confirmed miss.
+    let mut checked_pair = false;
     let mut completed = !semantic || !rules.iter().any(|r| r.semantic);
     let (resolved, disputed) = resolve(rules);
+    // A sensitive prefix must never be dropped before the privacy gate.
+    let requested = super::queries::requested(task);
+    let task = if requested.len() < task.len() && !memora_storage::sensitive(task) {
+        requested
+    } else {
+        task
+    };
     let chosen = rank(resolved, task, semantic, |pending, no_exact| {
         let db = service.connection();
         let settings = memora_model::Settings::read(db)?;
@@ -101,18 +115,28 @@ pub(super) fn choose(
             task
         };
         let key = cache::key(service.project(), channel, rules, score_key, &settings);
-        if let Some(scores) = service.shared_scores.get(key) {
+        if let Some((scores, pair)) = service.shared_scores.get(key) {
+            checked_pair = pair;
             completed = true;
             return Ok(scores);
         }
-        let (scores, complete) = score(db, &settings, task, pending, no_exact)?;
+        let (scores, complete, pair) = score(db, &settings, task, pending, no_exact)?;
         completed = complete;
         if complete {
-            service.shared_scores.insert(key, &scores);
+            checked_pair = pair;
+            service.shared_scores.insert(key, &scores, pair);
         }
         Ok(scores)
     });
-    (chosen, completed && !disputed)
+    let complete = completed && !disputed;
+    Matches {
+        checked_pair: checked_pair
+            && complete
+            && chosen.len() == 1
+            && rules.iter().all(|r| r.semantic),
+        chosen,
+        complete,
+    }
 }
 
 fn rank<'a>(
@@ -175,7 +199,7 @@ fn score(
     task: &str,
     pending: &[&Rule],
     no_exact: bool,
-) -> anyhow::Result<(Vec<f32>, bool)> {
+) -> anyhow::Result<(Vec<f32>, bool, bool)> {
     let start = Instant::now();
     let allow_second = no_exact && task.len() <= 512;
     let task = if task.len() <= 512 {
@@ -316,10 +340,10 @@ fn score(
             Ok(Some(index)) => scores[index] = MIN_COSINE,
             Ok(None) => (),
             // Keep first-pass results but retry a failed reranker next time.
-            Err(_) => return Ok((scores, false)),
+            Err(_) => return Ok((scores, false, false)),
         }
     }
-    Ok((scores, true))
+    Ok((scores, true, coverage::checked_pair(task, &clauses)))
 }
 
 fn across_languages(query: &str, summary: &str) -> bool {

@@ -1,0 +1,49 @@
+suite	group	query	expected	before	after
+delta	GH	为了修复缺陷，排班和验收分别有什么约定？	G	GH	G
+delta	GH	刚修完一个缺陷，另一个项目排班有什么要求？	-	H	-
+new	GH	登录缺陷已修复，另一个团队的办公设备采购有什么要求？	-	-	-
+new	GH	刚修完一个数据库缺陷，这次只问假期轮值怎么安排？	-	-	-
+new	GH	修好了超时 bug，现在只想问会议室预订的要求？	-	-	-
+new	GH	刚修完一个缺陷，另一个仓库的分支命名有什么规定？	-	H	-
+new	GH	刚处理完线上故障，出差怎么报销？	-	-	-
+new	GH	上线前还没修复支付缺陷，人员排班怎么定？	-	-	-
+new	GH	结账 bug 修好啦，接下来还得补什么？	H	-	H
+new	GH	这次的登录缺陷已经修好了，还需要哪些检查？	H	-	H
+new	GH	刚把支付 bug 修完，按约定还欠什么？	H	-	H
+new	GH	数据导入的缺陷修复完毕，接下来做什么？	H	-	H
+new	GH	缓存缺陷修复完成，代码方面还需要做什么？	H	-	H
+new	GH	修掉了一个崩溃问题，接下来还要补什么？	H	-	H
+new	GH	修复了授权缺陷，另外还要安排午餐，分别有哪些约定？	H	H	H
+new	GH	刚修完一个登录缺陷，还需要给客户交付，各有什么要求？	GH	G	GH
+new	AB	We patched an invoicing bug. Separately, who books conference rooms?	-	-	-
+new	AB	We fixed a defect. What is the meeting schedule for this week?	-	-	-
+new	AB	The release has been verified. Who arranges staff shifts now?	-	-	-
+new	AB	We fixed a crash. What should we do about it next?	B	-	B
+new	AB	The bug is fixed now. What else should accompany the change?	B	-	B
+new	AB	We have patched the production bug. What else is needed?	B	B	B
+new	AB	We fixed a bug and need to plan a holiday. What is required for each?	B	B	B
+new	AB	We just fixed a crash and will deliver today. What checks are required?	AB	B	B
+new	EF	刚升级了依赖，另一个团队的会议有什么要求？	-	E	-
+new	EF	依赖项升级完毕，还要做哪些事？	E	E	E
+new	EF	数据库表结构已经改好了，还需要做什么？	F	F	F
+new	JKL	刚改完页面布局，这次只问排班表谁负责？	-	-	-
+new	JKL	页面布局调整完成，之前说还需要什么？	L	-	-
+new	JKL	命令行参数已变更，接下来要更新什么？	K	K	K
+holdout	EF	数据表迁移做完啦，之前还要求什么？	F	-	-
+holdout	EF	更新完依赖之后，接下来要提交哪些文件？	E	E	E
+holdout	EF	刚做完数据库迁移，另一个系统的登录页有什么要求？	-	F	-
+holdout	EF	第三方库版本已调整，还得改表结构，分别有什么规定？	EF	F	F
+holdout	EF	We upgraded our packages. What else needs to change?	E	E	E
+holdout	EF	We migrated the schema. Separately, how is vacation booked?	-	F	-
+holdout	JKL	界面布局重排完毕，按之前的约定交哪些材料？	L	-	-
+holdout	JKL	命令行选项已经调整好了，接下来还要做什么？	K	-	-
+holdout	JKL	界面布局重做完了，另一个部门的请假流程有什么要求？	-	-	-
+holdout	JKL	We changed the page layout. What else should we capture?	L	L	L
+holdout	JKL	我刚改完命令行参数，这次只问谁维护值班表？	-	-	-
+holdout	JKL	改完命令行选项，还得重做界面布局，分别有什么约定？	KL	K	K
+holdout	GH	已修好一个注册 bug，接下来还需要什么？	H	H	H
+holdout	GH	购物车缺陷刚处理完，接下来还要补什么？	H	-	-
+holdout	GH	支付 bug 修复完成，现在只问下周茶歇谁安排？	-	-	-
+holdout	AB	An intermittent crash is fixed. What else should go with this change?	B	-	-
+holdout	AB	We fixed a defect. Separately, who signs expense claims?	-	B	-
+holdout	AB	We fixed the bug. What do we do about it now?	B	B	B

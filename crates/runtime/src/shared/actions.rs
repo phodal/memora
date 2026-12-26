@@ -71,12 +71,21 @@ fn event_in(text: &str) -> Option<&str> {
 // prospective task, a bare topic or a time reference alone is insufficient.
 pub(super) fn completed(clause: &str) -> bool {
     if clause.contains([
-        '没', '未', '不', '否', '吗', '？', '?', '的', '，', ',', '。', '；', ';',
+        '没', '未', '不', '否', '吗', '？', '?', '，', ',', '。', '；', ';',
     ]) || [
         "如果", "假如", "为了", "准备", "计划", "打算", "将要", "是否", "一旦", "尚待",
     ]
     .iter()
     .any(|w| clause.contains(w))
+    {
+        return false;
+    }
+    // A possessive before the completion marker modifies the subject.
+    // A nominalized action after it ("…了的…") is not a completed request.
+    if let Some((_, tail)) = clause.rsplit_once('的')
+        && !tail.contains('已')
+        && !tail.ends_with("完毕")
+        && !tail.ends_with("完成")
     {
         return false;
     }
@@ -92,9 +101,11 @@ pub(super) fn completed(clause: &str) -> bool {
 // A result complement can precede the object or end the clause. Restrict
 // it to a completion marker or a temporal construction ("…完…后").
 fn resultative(text: &str) -> bool {
-    (text.starts_with('刚') || text.contains('已') || text.ends_with(['后', '了']))
-        && text.contains(['好', '完'])
-        && !text.starts_with(['好', '完'])
+    text.ends_with("完毕")
+        || text.ends_with("完成")
+        || (text.starts_with('刚') || text.contains('已') || text.ends_with(['后', '了', '啦']))
+            && text.contains(['好', '完'])
+            && !text.starts_with(['好', '完'])
 }
 
 // A leading completed action can also be followed by a question about
@@ -109,12 +120,19 @@ pub(super) fn asks_about_action(task: &str) -> bool {
     // Require a continuation ("what else ...") or an unqualified
     // question. A new subject asking for its own rules is independent.
     let tail = tail.trim();
+    // "按…还…" continues the action under a stated constraint.
+    let tail = if tail.starts_with('按') {
+        tail.find('还').map_or(tail, |i| &tail[i..])
+    } else {
+        tail
+    };
     let tail = ["之前说", "之前", "原来", "此前", "接下来"]
         .iter()
         .find_map(|prefix| tail.strip_prefix(prefix))
         .unwrap_or(tail);
     (tail.contains("什么") || tail.contains("哪些"))
         && ([
+            "做",
             "还要",
             "还欠",
             "还需",
@@ -137,14 +155,14 @@ pub(super) fn supports_result(
     focus: f32,
     [bare, done]: [f32; 2],
 ) -> bool {
-    (resultative(text) || text.contains('已'))
+    (resultative(text) || text.contains('已') || text.contains('了'))
         && trigger >= 0.35
         && combined.min(summary) >= 0.40
         && bare >= 0.55
         && done >= 0.65
         && done - combined.max(summary) >= 0.10
-        && ((focus >= 0.55 && (bare >= 0.65 || done - bare >= 0.08))
-            || (bare >= 0.60 && done - bare >= 0.10 && focus >= 0.45))
+        && ((focus >= 0.55 && (bare >= 0.60 || done - bare >= 0.08))
+            || (bare >= 0.60 && focus >= 0.45 && (resultative(text) || done - bare >= 0.10)))
 }
 
 // The completion prefix can match unrelated finished work. Require the
@@ -253,5 +271,15 @@ mod tests {
         assert!(asks_about_action("文档已更新，还要做什么？"));
         assert!(!asks_about_action("文档已更新，明天的聚会有什么要求？"));
         assert!(!asks_about_action("文档已更新，下周出差，还有哪些要求？"));
+    }
+
+    #[test]
+    fn distinguishes_subject_modifiers_from_nominalized_actions() {
+        for text in ["系统的迁移已经完成", "资料整理完毕", "界面改好啦"] {
+            assert!(completed(text), "{text}");
+        }
+        for text in ["已完成的迁移", "没有整理完毕", "如果界面改好啦"] {
+            assert!(!completed(text), "{text}");
+        }
     }
 }

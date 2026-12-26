@@ -4,6 +4,7 @@
 #[derive(Default)]
 pub(super) struct Clause {
     covered: bool,
+    plausible: bool,
     // Keep competitors even when their own evidence is weak.
     combined: Vec<f32>,
     supported: Option<usize>,
@@ -17,6 +18,9 @@ impl Clause {
         context: Option<[f32; 2]>,
     ) {
         self.covered |= hit;
+        // A near miss deserves an independent lookup. Do not infer
+        // absence from a failed rerank or just from the number of hits.
+        self.plausible |= hit || trigger >= 0.50 || combined.max(summary) >= 0.45;
         let consensus = trigger.min(combined).min(summary) >= 0.55;
         let contextual = context.is_some_and(|[frame, purpose]| {
             combined >= 0.50
@@ -60,6 +64,17 @@ pub(super) fn promotions(clauses: &[Clause]) -> impl Iterator<Item = (usize, usi
     })
 }
 
+// Require two actual action vectors and a trailing distributive question.
+// Never treat a capped list of clauses as exhaustive.
+pub(super) fn checked_pair(task: &str, clauses: &[Clause]) -> bool {
+    let [a, b, question] = clauses else {
+        return false;
+    };
+    !question.covered
+        && super::queries::explicit_pair(task)
+        && ((a.covered && !b.plausible) || (b.covered && !a.plausible))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,5 +112,18 @@ mod tests {
             promotions(&[clause(0.75, 0.34, true), c]).collect::<Vec<_>>(),
             [(1, 1)]
         );
+    }
+
+    #[test]
+    fn split_miss_needs_a_clear_gap_and_an_independent_hit() {
+        let q = "升级系统，整理文档，分别有什么要求？";
+        let hit = || clause(0.72, 0.2, true);
+        let miss = || clause(0.32, 0.33, false);
+        assert!(checked_pair(q, &[hit(), miss(), miss()]));
+        assert!(checked_pair(q, &[miss(), hit(), miss()]));
+        assert!(!checked_pair(q, &[hit(), clause(0.46, 0.3, false), miss()]));
+        assert!(!checked_pair(q, &[hit(), hit(), miss()]));
+        assert!(!checked_pair(q, &[miss(), miss(), miss()]));
+        assert!(!checked_pair(q, &[hit(), miss(), miss(), miss()]));
     }
 }
