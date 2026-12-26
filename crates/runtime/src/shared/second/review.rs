@@ -9,7 +9,7 @@ pub(in crate::shared) enum Review {
     CheckAnswer(usize),
 }
 
-fn retrospective(task: &str) -> bool {
+pub(super) fn retrospective(task: &str) -> bool {
     task.ends_with(['?', '？'])
         && (task
             .to_ascii_lowercase()

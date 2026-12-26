@@ -43,8 +43,10 @@ pub(super) fn plan<'a>(
 ) -> Option<Pass<'a>> {
     let recovery = pick(task, inputs, pools, scores).map(|(q, p)| Pass::Recover(q, p));
     // An uncovered clause takes priority over rechecking the one known hit.
-    // With no hits, prefer a whole-question review over legacy recovery.
-    if recovery.is_some() && scores.iter().any(|s| *s >= MIN_COSINE) {
+    // Only explicit retrospective questions may preempt an existing recovery.
+    if recovery.is_some()
+        && (scores.iter().any(|s| *s >= MIN_COSINE) || !review::retrospective(task.trim()))
+    {
         return recovery;
     }
     Review::for_rules(task, primary, scores, rules)
