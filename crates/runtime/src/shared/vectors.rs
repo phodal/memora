@@ -1,7 +1,7 @@
 //! Reusable vectors belong to one reviewed grant. Queries and scores are transient.
 //! A fixed probe in the same batch detects replacement of a loopback model even
 //! when its port and advertised alias have not changed.
-use super::Rule;
+use super::{Rule, actions::recurring_event};
 use anyhow::{Result, ensure};
 use memora_model::{DIM, Unit};
 use rusqlite::{Connection, params};
@@ -21,14 +21,16 @@ CREATE TRIGGER IF NOT EXISTS shared_vectors_revoke AFTER UPDATE OF revoked ON sh
 pub(super) struct Vectors {
     pub original: [Unit; 3],
     pub contextual: Option<[Unit; 2]>,
+    pub event: Option<Unit>,
 }
 
 impl Vectors {
-    fn take(rows: &mut impl Iterator<Item = Unit>, contextual: bool) -> Self {
+    fn take(rows: &mut impl Iterator<Item = Unit>, english: bool, event: bool) -> Self {
         // Both callers check the exact vector count before decoding.
         Self {
             original: std::array::from_fn(|_| rows.next().unwrap()),
-            contextual: contextual.then(|| std::array::from_fn(|_| rows.next().unwrap())),
+            contextual: english.then(|| std::array::from_fn(|_| rows.next().unwrap())),
+            event: event.then(|| rows.next().unwrap()),
         }
     }
 }
@@ -38,9 +40,11 @@ struct Entry {
     vectors: Vectors,
 }
 
-fn identity(port: u16, rule: &Rule) -> [u8; 32] {
+fn identity(port: u16, rule: &Rule, event: bool) -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
-    if rule.english() {
+    if event {
+        hash.update(b"shared-v4-event");
+    } else if rule.english() {
         hash.update(b"shared-v3-purpose");
     } else {
         hash.update(b"shared-v1");
@@ -64,16 +68,17 @@ pub(super) fn cached(db: &Connection, port: u16, rule: &Rule) -> bool {
 }
 
 fn read(db: &Connection, port: u16, rule: &Rule) -> Option<Entry> {
+    let event = recurring_event(rule).is_some();
     let mut stmt = db
         .prepare_cached("SELECT probe,vectors FROM shared_vectors WHERE grant_id=? AND identity=?")
         .ok()?;
     let (probe, raw): (Vec<u8>, Vec<u8>) = stmt
-        .query_row(params![rule.id, identity(port, rule)], |r| {
+        .query_row(params![rule.id, identity(port, rule, event)], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })
         .ok()?;
-    let contextual = rule.english();
-    let count = if contextual { 5 } else { 3 };
+    let english = rule.english();
+    let count = 3 + 2 * usize::from(english) + usize::from(event);
     if raw.len() != count * DIM * 4 || probe.len() != DIM * 4 {
         return None;
     }
@@ -91,7 +96,7 @@ fn read(db: &Connection, port: u16, rule: &Rule) -> Option<Entry> {
             Unit::new(values).ok()
         })
         .collect::<Option<Vec<_>>>()?;
-    let vectors = Vectors::take(&mut vectors.into_iter(), contextual);
+    let vectors = Vectors::take(&mut vectors.into_iter(), english, event);
     Some(Entry { probe, vectors })
 }
 
@@ -109,6 +114,7 @@ fn publish(db: &Connection, port: u16, probe: &Unit, updates: &[(&Rule, &Vectors
             .original
             .iter()
             .chain(vectors.contextual.iter().flatten())
+            .chain(vectors.event.iter())
             .flat_map(Unit::bytes)
             .collect::<Vec<_>>();
         tx.execute(
@@ -117,7 +123,7 @@ fn publish(db: &Connection, port: u16, probe: &Unit, updates: &[(&Rule, &Vectors
         WHERE g.id=?4 AND g.reference=?5 AND g.revoked IS NULL AND p.semantic
         AND g.trigger_text=?6 AND g.summary=?7",
             params![
-                identity(port, rule),
+                identity(port, rule, vectors.event.is_some()),
                 probe,
                 bytes,
                 rule.id,
@@ -211,18 +217,20 @@ fn batch(
                         focus(&r.content).text(),
                     ]
                 });
-                (r, statement, contextual)
+                let event = recurring_event(r).map(|event| format!("已完成：{event}"));
+                (r, statement, contextual, event)
             })
             .collect::<Vec<_>>();
         let mut inputs = queries.to_vec();
         inputs.push(PROBE);
-        for (rule, text, contextual) in &statements {
+        for (rule, text, contextual, event) in &statements {
             inputs.extend([
                 rule.condition.as_str(),
                 text.as_str(),
                 rule.content.as_str(),
             ]);
             inputs.extend(contextual.iter().flatten().map(String::as_str));
+            inputs.extend(event.as_deref());
         }
         let remaining = BUDGET.saturating_sub(start.elapsed());
         ensure!(!remaining.is_zero(), "shared embedding deadline");
@@ -244,12 +252,14 @@ fn batch(
         }
         let mut result = Vec::with_capacity(rules.len());
         let mut misses = vec![];
+        let mut uncached = statements.iter();
         for (i, entry) in cached.into_iter().enumerate() {
             result.push(match entry {
                 Some(hit) => hit.vectors,
                 None => {
                     misses.push(i);
-                    Vectors::take(&mut fresh, rules[i].english())
+                    let (_, _, contextual, event) = uncached.next().unwrap();
+                    Vectors::take(&mut fresh, contextual.is_some(), event.is_some())
                 }
             });
         }
@@ -373,6 +383,31 @@ mod tests {
         )?;
         assert!(read(&db, 123, &rule).is_none());
         db.execute("UPDATE shared_vectors SET vectors=zeroblob(20480)", [])?;
+        assert!(read(&db, 123, &rule).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn recurring_event_is_cached_separately_from_its_goal() -> Result<()> {
+        let (db, mut rule) = fixture()?;
+        rule.content = "Save a snapshot with each API rollout to support fast recovery".into();
+        db.execute("UPDATE shared_grant SET summary=?1", [&rule.content])?;
+        batch(&db, 123, &["first"], &[&rule], |texts, _| {
+            assert_eq!(
+                &texts[6..],
+                ["目标：support fast recovery", "已完成：API rollout"]
+            );
+            encoded(texts, 0)
+        })?;
+        let (_, hits) = batch(&db, 123, &["again"], &[&rule], |texts, _| {
+            assert_eq!(texts, ["again", PROBE]);
+            encoded(texts, 0)
+        })?;
+        assert!(hits[0].event.is_some());
+        db.execute(
+            "UPDATE shared_vectors SET vectors=substr(vectors,1,20480)",
+            [],
+        )?;
         assert!(read(&db, 123, &rule).is_none());
         Ok(())
     }

@@ -1,0 +1,27 @@
+suite	group	query	expected	before	after
+new	GH	刚修好了订单计算错误，还要安排下周的轮班，各有什么开发约定？	H	-	-
+new	GH	本轮解决了一个缺陷，给客户交付之前，测试与验收分别要做什么？	GH	G	GH
+new	GH	线上崩溃问题修复完了，之前要求补什么？	H	-	-
+new	GH	修完支付 bug 后，代码方面还欠什么？	H	-	-
+new	GH	清理告警、修复产品缺陷，需要满足哪些测试要求？	H	H	H
+new	GH	统计各团队上月修复的缺陷数量，谁负责？	-	-	-
+new	GH	这个缺陷还没修，排班表应该放在哪里？	-	-	-
+new	GH	修复工位旁的打印机以后，谁来值班？	-	-	-
+new	GH	把验收会从周二改到周五要通知谁？	-	-	-
+new	GH	How should we handle a fix for a checkout bug and prepare for delivery?	GH	GH	GH
+new	GH	Do we have a naming scheme for bug fix branches?	-	-	-
+new	GH	Which safeguards go along with a defect repair?	H	-	-
+new	AB	We fixed a billing defect and are delivering the result tomorrow. What checks are required?	AB	A	A
+new	AB	Who assigns tickets to the on-call team after an incident?	-	-	-
+new	AB	How do we stop a fixed crash from returning?	B	-	-
+new	AB	Will a mock run suffice before handoff?	A	-	-
+new	JKL	页面排版重做了，还得增加一个终端开关，有什么要求？	KL	-	-
+new	JKL	有人修改了命令行选项，需要更新哪些东西？	K	K	K
+new	JKL	谁负责给命令行选项的使用次数做统计？	-	-	-
+new	JKL	只改了布局，交付哪些材料？	L	-	-
+new	EF	系统刚升级了一个包版本，另外数据库得删列，有什么准备工作？	EF	F	F
+new	EF	谁维护依赖库的许可证清单？	-	-	-
+new	EF	我们要重命名两个表，迁移时提前备好什么？	F	F	F
+new	EF	Who maintains the history of migration durations?	-	-	-
+follow-up	GH	这次既修复了线上故障，又要做交付验收，测试和验收环境各有什么要求？	GH	G	GH
+follow-up	GH	修复了登录缺陷，还要给值班同事排班，分别有什么约定？	H	-	H

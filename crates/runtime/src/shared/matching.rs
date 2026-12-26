@@ -1,7 +1,7 @@
 //! Only opted-in conditions and their approved wording may be scored on
 //! loopback. The model never decides conflicts or permissions.
 use super::{
-    Channel, Rule, cache, coverage,
+    Channel, Rule, actions, cache, coverage,
     queries::{Inputs, Script, question, script},
     second,
     vectors::{self, Focus},
@@ -207,6 +207,7 @@ fn score(
     } else {
         Vec::new()
     };
+    let separate = task.len() <= 512 && super::queries::asks_separately(task);
     let mut scores: Vec<_> = pending
         .iter()
         .zip(conditions)
@@ -228,6 +229,16 @@ fn score(
                     context = Some(evidence);
                     if cross {
                         score = corroborated(signals, evidence[0], evidence[1], focus, fragment);
+                    }
+                    if cross
+                        && fragment
+                        && separate
+                        && score < MIN_COSINE
+                        && let Some(event) = &terms.event
+                        && actions::completed(text)
+                        && actions::supports(signals, evidence[1], cosine(query, event))
+                    {
+                        score = MIN_COSINE;
                     }
                     if cross
                         && score < MIN_COSINE

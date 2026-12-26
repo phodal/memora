@@ -1,6 +1,7 @@
 //! Shared delivery is opt-in per approved revision, exact target and host
 //! channel. Nothing in the task or MCP arguments selects a wider scope.
 use crate::MemoraService;
+mod actions;
 mod cache;
 mod coverage;
 pub(crate) use cache::ScoreCache;
