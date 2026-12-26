@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -97,7 +98,7 @@ def approve(home, target, api):
     return keys
 
 
-def run(home, binary, port):
+def run(home, binary, port, rerank_port=None, offline_port=18887):
     target, db = home / "consumer", home / "test.db"
     target.mkdir()
     with workbench(binary, home, db) as api:
@@ -118,6 +119,12 @@ def run(home, binary, port):
             assert len(hits) == len(result.get("shared_context", [])) == len(text.splitlines())
             return hits or "-"
 
+        # Previous suites retain their single-stage results. Keep only their
+        # second-stage changes and the two new complete sets in the companion TSV.
+        with (ROOT / "eval/memory-recall/two-stage.tsv").open(encoding="utf-8") as rows:
+            overrides = {(c["group"], c["query"]): c["after"]
+                         for c in csv.DictReader(rows, delimiter="\t") if c["suite"] == "old"}
+
         def check(filename, mode, suite=None, group=None):
             with (ROOT / "eval/memory-recall" / filename).open(encoding="utf-8") as rows:
                 cases = [c for c in csv.DictReader(rows, delimiter="\t")
@@ -125,7 +132,13 @@ def run(home, binary, port):
             assert cases
             hits = [recalled(c["query"]) for c in cases]
             exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))
-            changes = [(c["query"], c[mode], hit) for c, hit in zip(cases, hits) if hit != c[mode]]
+            changes = []
+            for case, hit in zip(cases, hits):
+                expected = case[mode]
+                if rerank_port and mode != "keywords" and filename != "two-stage.tsv":
+                    expected = overrides.get((labels, case["query"]), expected)
+                if expected != hit:
+                    changes.append((case["query"], expected, hit))
             print(filename, group or suite or mode, exact, "/", len(cases), "changed results", changes)
             assert not changes
 
@@ -146,7 +159,7 @@ def run(home, binary, port):
             revoke_all()
             if port:
                 with sqlite3.connect(db) as conn:
-                    settings = dict(chat=18884, embedding=port, rerank=18887, model="")
+                    settings = dict(chat=18884, embedding=port, rerank=rerank_port or offline_port, model="")
                     conn.execute("INSERT OR REPLACE INTO local_models VALUES(1,?)", (json.dumps(settings),))
                 for labels, suites in [
                     ("AB", ["holdout", "stress", "english", "en_final"]),
@@ -173,6 +186,8 @@ def run(home, binary, port):
                         check("intents.tsv", "focus", group=labels)
                     check("single.tsv", "after", group=labels)
                     check("models.tsv", "small", suite="new", group=labels)
+                    for suite in ("new", "final"):
+                        check("two-stage.tsv", "after" if rerank_port else "before", suite, labels)
                     assert cache_size() == len(labels)
                     revoke_all()
                     assert cache_size() == 0
@@ -194,6 +209,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=BIN)
     parser.add_argument("--embedding-port", type=int, help="Optional loopback Qwen3 embedding server")
+    parser.add_argument("--rerank-port", type=int, help="Optional loopback bge-reranker-v2-m3 server")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as tmp:
-        run(Path(tmp).resolve(), args.binary.resolve(), args.embedding_port)
+    if args.rerank_port and not args.embedding_port:
+        parser.error("--rerank-port requires --embedding-port")
+    # Reserve an unlistened port so unrelated services cannot affect the baseline.
+    with tempfile.TemporaryDirectory() as tmp, socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        run(Path(tmp).resolve(), args.binary.resolve(), args.embedding_port,
+            args.rerank_port, unused.getsockname()[1])
