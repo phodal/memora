@@ -63,6 +63,12 @@ pub enum Command {
         paths: Vec<String>,
     },
     SavedPatterns,
+    GrantShared {
+        grant: library::patterns::Grant,
+    },
+    UngrantShared {
+        reference: String,
+    },
     ConfirmPatternSource {
         paths: Vec<String>,
         key: String,
@@ -324,6 +330,8 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
         | Command::Models { .. }
         | Command::SessionCatalog
         | Command::SessionPatterns { .. }
+        | Command::GrantShared { .. }
+        | Command::UngrantShared { .. }
         | Command::SavedPatterns
         | Command::ConfirmPatternSource { .. }
         | Command::ReviewPattern { .. }
@@ -794,6 +802,8 @@ impl Workbench {
                 member,
                 revision,
             } => return self.pattern_member(key, project, member, revision, now),
+            Command::GrantShared { grant } => return self.grant_shared(grant, now),
+            Command::UngrantShared { reference } => return self.ungrant_shared(reference, now),
             Command::SavedPatterns => return self.saved_patterns(None, now),
             Command::RevokePattern { key } => return self.saved_patterns(Some(key), now),
             Command::SessionCatalog => return self.session_catalog(),

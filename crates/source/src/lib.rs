@@ -68,30 +68,24 @@ fn observe(
         .unwrap_or_else(|| classify(text));
     let digest = blake3::hash(text.as_bytes()).to_hex().to_string();
     let id = tx
-        .query_row(
-            "SELECT id FROM source_document WHERE project=? AND kind=? AND digest=?",
-            params![project, kind, digest],
-            |r| r.get::<_, i64>(0),
-        )
+        .prepare_cached("SELECT id FROM source_document WHERE project=? AND kind=? AND digest=?")?
+        .query_row(params![project, kind, digest], |r| r.get::<_, i64>(0))
         .optional()?;
     let id = if let Some(id) = id {
         id
     } else {
-        tx.execute("INSERT INTO library_identity DEFAULT VALUES", [])?;
+        tx.prepare_cached("INSERT INTO library_identity DEFAULT VALUES")?
+            .execute([])?;
         let id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO source_document VALUES(?,?,?,?,?,?)",
-            params![id, project, kind, text, digest, now],
-        )?;
-        tx.execute(
-            "INSERT INTO source_terms(rowid,body) VALUES(?,?)",
-            params![id, tokenize(text)],
-        )?;
+        tx.prepare_cached("INSERT INTO source_document VALUES(?,?,?,?,?,?)")?
+            .execute(params![id, project, kind, text, digest, now])?;
+        tx.prepare_cached("INSERT INTO source_terms(rowid,body) VALUES(?,?)")?
+            .execute(params![id, tokenize(text)])?;
         id
     };
     let revision = revision(&digest, &kind, &record.role, record.time.as_deref());
-    tx.execute("INSERT INTO source_record(project,document_id,agent,path,position,role,event_time,revision,live)
-         VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(project,agent,path,position,revision) DO UPDATE SET live=1",
+    tx.prepare_cached("INSERT INTO source_record(project,document_id,agent,path,position,role,event_time,revision,live)
+         VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(project,agent,path,position,revision) DO UPDATE SET live=1")?.execute(
          params![project,id,src.agent,src.path.to_str(),record.position,record.role,record.time,revision])?;
     Ok(true)
 }

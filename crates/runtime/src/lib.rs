@@ -61,6 +61,8 @@ mod graph_cross;
 mod handoff_ops;
 mod history;
 mod hook;
+mod shared;
+pub use shared::Channel;
 mod lifecycle;
 mod retrieval;
 #[cfg(feature = "code")]

@@ -14,9 +14,12 @@ struct Progress {
     running: bool,
     total: usize,
     results: Vec<Value>,
+    files: usize,
+    processed: usize,
+    messages: usize,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct SessionBatch(Arc<Mutex<Progress>>);
 impl SessionBatch {
     pub fn status(&self) -> Value {
@@ -26,23 +29,26 @@ impl SessionBatch {
         ensure!(!self.0.lock().unwrap().running, "正在导入会话，请稍候");
         Ok(())
     }
-}
 
-impl Workbench {
-    fn discover_sessions(&self) -> Result<catalog::Catalog> {
-        let db = &self.library.db;
+    fn discover(db: &rusqlite::Connection, home: &Path) -> Result<catalog::Catalog> {
         let registered = db
             .prepare("SELECT path FROM workspace")?
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        catalog::discover(db, &self.library.home, &registered)
+        catalog::discover(db, home, &registered)
     }
 
-    pub(crate) fn session_catalog(&self) -> Result<Value> {
-        let mut result = json!(self.discover_sessions()?);
-        result["batch"] = self.session_batch.status();
-        result["home"] = json!(self.library.home);
+    pub(crate) fn catalog(&self, db: &rusqlite::Connection, home: &Path) -> Result<Value> {
+        let mut result = json!(Self::discover(db, home)?);
+        result["batch"] = self.status();
+        result["home"] = json!(home);
         Ok(result)
+    }
+}
+impl Workbench {
+    pub(crate) fn session_catalog(&self) -> Result<Value> {
+        self.session_batch
+            .catalog(&self.library.db, &self.library.home)
     }
 
     fn ensure_session_idle(&self, path: &str) -> Result<()> {
@@ -77,8 +83,7 @@ impl Workbench {
         let paths = paths.into_iter().collect::<BTreeSet<_>>();
         ensure!(!paths.is_empty(), "请选择工作目录");
         // The browser never supplies transcript paths, agents or repository aliases.
-        let folders = self
-            .discover_sessions()?
+        let folders = SessionBatch::discover(&self.library.db, &self.library.home)?
             .folders
             .into_iter()
             .filter(|f| paths.contains(&f.path))
@@ -126,7 +131,7 @@ impl Workbench {
         *state.lock().unwrap() = Progress {
             running: true,
             total: folders.len(),
-            results: vec![],
+            ..Default::default()
         };
         std::thread::spawn(move || {
             for (folder, slot) in folders.into_iter().zip(slots) {
@@ -136,7 +141,13 @@ impl Workbench {
                         "工作目录已变化"
                     );
                     let mut store = writes.open(&database, folder.path.clone())?;
-                    let report = store.sync_sessions(&folder, now)?;
+                    let report =
+                        store.sync_sessions_with_progress(&folder, now, |processed, report| {
+                            let mut current = state.lock().unwrap();
+                            current.files = report.discovered;
+                            current.processed = processed;
+                            current.messages = report.observations;
+                        })?;
                     let changed =
                         report.snapshots + report.appended + report.withdrawn + report.observations
                             > 0;

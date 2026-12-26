@@ -401,7 +401,7 @@ fn main() -> Result<()> {
             if trace {
                 output(service.inspect(&request, t)?)
             } else {
-                output(service.context(&request, t)?)
+                output(service.recall_for(&request, memora::runtime::Channel::Cli, t)?)
             }
         }
         Command::Sessions {
@@ -530,7 +530,8 @@ fn main() -> Result<()> {
             };
             let mut nav = Default::default();
             let wire = if sources.is_empty() {
-                serde_json::to_string(&service.task_context_with_tokens(
+                serde_json::to_string(&service.task_for(
+                    memora::runtime::Channel::Cli,
                     request,
                     &mut nav,
                     t,

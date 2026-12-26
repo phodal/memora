@@ -35,6 +35,8 @@ pub struct TaskContext {
     /// instead of treating every non-empty pack as equally grounded.
     pub coverage: String,
     pub evidence: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shared_context: Vec<String>,
 }
 
 pub(crate) fn history_hits(commits: Vec<Lineage>, q: &str, files: &[String]) -> Vec<Value> {
@@ -207,6 +209,7 @@ impl TaskContext {
                 limit_tokens: self.limit_tokens.map(|n| n / 2),
                 omitted_lines: self.omitted_lines,
                 omitted: self.omitted,
+                shared_context: vec![],
                 evidence: vec![],
                 coverage: self.coverage.clone(),
             };
@@ -423,6 +426,7 @@ impl TaskContext {
 /// The runtime retains exact versions until the outer wire budget is final.
 /// This object is never serialized as part of a task response.
 pub struct TaskDelivery {
+    has_local_candidate: bool,
     project: String,
     versions: std::collections::HashMap<i64, String>,
 }
@@ -484,6 +488,39 @@ impl MemoraService {
         Ok(page)
     }
 
+    /// Only explicit, single-target host adapters use this path. Federation
+    /// and source-restricted queries retain their existing contracts.
+    pub fn task_for(
+        &self,
+        channel: crate::Channel,
+        request: TaskRequest<'_>,
+        nav: &mut NavigationSession,
+        now: i64,
+        limit_tokens: Option<usize>,
+    ) -> Result<TaskContext> {
+        let (mut page, delivery) = self.prepare_task_context(request, nav, now, limit_tokens)?;
+        if request.workspace == "default"
+            && !delivery.has_local_candidate
+            && let Some(rule) = self.shared_candidate(channel, request.query, now)
+        {
+            let old = page.coverage.clone();
+            page.shared_context.push(rule.reference.clone());
+            page.evidence
+                .push(json!({"source":"shared_memory","rule":rule}));
+            page.coverage = "evidence".into();
+            if !page.fits()?
+                || !self.confirm_shared(&rule, channel, "code.task", request.query, now)
+            {
+                page.shared_context.clear();
+                page.evidence.pop();
+                page.coverage = old;
+            }
+            page.measure()?;
+        }
+        delivery.record(self, &page, request.query, now);
+        Ok(page)
+    }
+
     pub fn prepare_task_context(
         &self,
         request: TaskRequest<'_>,
@@ -513,7 +550,7 @@ impl MemoraService {
         let head = plan.head().map(str::to_owned);
         let history = history_hits(commits, q, &plan.files);
         // Candidate recall must not count evidence dropped by the shared budget.
-        let memory_hits = ApprovedMemoryProvider.retrieve(
+        let local = ApprovedMemoryProvider.retrieve(
             self,
             ApprovedMemoryQuery {
                 query: q,
@@ -524,6 +561,7 @@ impl MemoraService {
             },
             now,
         )?;
+        let memory_hits = local.hits;
         let approved_ids: Vec<i64> = memory_hits.iter().map(|hit| hit.record.id).collect();
         let versions: std::collections::HashMap<_, _> = memory_hits
             .iter()
@@ -577,6 +615,7 @@ impl MemoraService {
             // Longest value first so budget measurement during assembly
             // already charges for the final coverage string.
             coverage: "undetermined".into(),
+            shared_context: vec![],
             evidence: vec![],
         };
         let abstained = plan.abstained;
@@ -591,6 +630,7 @@ impl MemoraService {
         };
         output.measure()?;
         let delivery = TaskDelivery {
+            has_local_candidate: local.has_local_candidate,
             project: self.project().to_owned(),
             versions,
         };
@@ -847,6 +887,7 @@ mod tests {
             omitted_lines: 0,
             omitted: 1,
             coverage: "evidence".into(),
+            shared_context: vec![],
             evidence: vec![json!({"source":"code"})],
         };
         // The record fits by itself, but used_bytes grows from three to

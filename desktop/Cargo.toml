@@ -39,3 +39,13 @@ gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
 
 [profile.dev]
 debug = 0
+
+# Large session imports spend most of a debug build hashing and parsing JSONL.
+[profile.dev.package.blake3]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.memora-source]
+opt-level = 2

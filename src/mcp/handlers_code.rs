@@ -114,6 +114,15 @@ impl Server {
                 p.expected_head.is_none() && p.review_base.is_none(),
                 "expected_head and review_base require sources"
             );
+            if alias == "default" {
+                return Ok(TaskReply::Legacy(db.task_for(
+                    crate::runtime::Channel::Mcp,
+                    request,
+                    &mut nav,
+                    now(),
+                    p.budget_tokens,
+                )?));
+            }
             Ok(TaskReply::Legacy(db.task_context_with_tokens(
                 request,
                 &mut nav,
