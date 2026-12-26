@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "古籍 书页补洞",
+    "summary": "修补书页虫洞时，补纸的帘纹方向须与原纸一致。",
+    "source": "统一使用帘纹方向与原纸相同的补纸修补虫洞。",
+    "query": "What rule did we agree on for orienting patches over wormholes in another volume?",
+    "unrelated": "What rule did we agree on for numbering loose leaves in another volume?"
+  },
+  {
+    "topic": "Bird point counts",
+    "summary": "Each point count begins with a two-minute settling period.",
+    "source": "Always use a two-minute settling period before counting birds at each station.",
+    "query": "上次约定在另一片林地做定点鸟类调查时，到站后要等多久才开始计数？",
+    "unrelated": "上次约定在另一片林地做鸟巢调查时，怎样给新发现的巢编号？"
+  },
+  {
+    "topic": "舞台 灯光编程",
+    "summary": "在已有灯光提示之间插入新提示时，编号按零点一递增。",
+    "source": "统一使用零点一的编号步长为插入的灯光提示编号。",
+    "query": "How had we agreed to number lighting cues inserted between existing ones on another show?",
+    "unrelated": "How had we agreed to label spare lighting cables on another show?"
+  },
+  {
+    "topic": "Warp thread grouping",
+    "summary": "Warp ends are bundled in groups of twenty for counting during winding.",
+    "source": "Always use bundles of twenty ends to keep count while winding the warp.",
+    "query": "之前说好给另一条披肩整经时，每组要数多少根经线？",
+    "unrelated": "之前说好给另一条披肩收尾时，流苏要留多长？"
+  },
+  {
+    "topic": "钢笔 笔尖校准",
+    "summary": "检查笔尖两侧是否齐平时，固定使用十倍放大镜。",
+    "source": "统一使用十倍放大镜检查笔尖两侧的高低差。",
+    "query": "Which magnification did we settle on for checking tine alignment on another pen?",
+    "unrelated": "Which ink did we settle on for testing the flow of another pen?"
+  },
+  {
+    "topic": "Orienteering course plotting",
+    "summary": "Control circles on printed course maps have a diameter of six millimetres.",
+    "source": "Always use six-millimetre circles to mark controls on printed course maps.",
+    "query": "我们之前约定给另一场定向赛印制路线图时，检查点圆圈的直径是多少？",
+    "unrelated": "我们之前约定给另一场定向赛布设检查点时，点标旗要挂多高？"
+  }
+]

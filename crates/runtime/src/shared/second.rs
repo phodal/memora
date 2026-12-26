@@ -38,15 +38,18 @@ pub(super) fn plan<'a>(
     inputs: &Inputs<'a>,
     pools: Vec<Pool>,
     primary: &[[f32; 3]],
+    rules: &[&Rule],
     scores: &[f32],
 ) -> Option<Pass<'a>> {
     let recovery = pick(task, inputs, pools, scores).map(|(q, p)| Pass::Recover(q, p));
     // An uncovered clause takes priority over rechecking the one known hit.
-    // With no hits, prefer a whole-question review over legacy recovery.
-    if recovery.is_some() && scores.iter().any(|s| *s >= MIN_COSINE) {
+    // Only explicit retrospective questions may preempt an existing recovery.
+    if recovery.is_some()
+        && (scores.iter().any(|s| *s >= MIN_COSINE) || !review::retrospective(task.trim()))
+    {
         return recovery;
     }
-    Review::plan(task, primary, scores)
+    Review::for_rules(task, primary, scores, rules)
         .map(Pass::Review)
         .or(recovery)
 }
@@ -223,7 +226,7 @@ impl Pool {
 mod tests {
     use super::*;
 
-    fn rule(i: i64) -> Rule {
+    pub(super) fn rule(i: i64) -> Rule {
         Rule {
             id: i,
             condition: format!("topic {i}"),
@@ -233,6 +236,27 @@ mod tests {
             semantic: true,
             group: false,
         }
+    }
+
+    #[test]
+    fn an_implicit_cross_language_question_preserves_actionable_recovery() {
+        let task = "In the previous project, which approvals did we need?";
+        let inputs = Inputs::new(task, true);
+        let mut grant = rule(1);
+        grant.content = "送交前需要两名同事批准".into();
+        let signals = [[0.53, 0.56, 0.51]];
+        let choose = |actionable| {
+            let mut pools: Vec<_> = inputs.raw.iter().map(|_| Pool::default()).collect();
+            if actionable {
+                pools[0].consider(0, signals[0], false);
+            }
+            plan(task, &inputs, pools, &signals, &[&grant], &[0.])
+        };
+        assert!(matches!(choose(true), Some(Pass::Recover(_, _))));
+        assert!(matches!(
+            choose(false),
+            Some(Pass::Review(Review::Question(_, false)))
+        ));
     }
 
     #[test]
@@ -249,7 +273,7 @@ mod tests {
             Some(Review::CheckHit(0))
         ));
         assert!(matches!(
-            plan(task, &inputs, pools, &signals, &scores),
+            plan(task, &inputs, pools, &signals, &[], &scores),
             Some(Pass::Recover("review the docs", _))
         ));
     }
