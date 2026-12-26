@@ -324,21 +324,73 @@ impl Studio {
                         .on_click(cx.listener(|this, _, _, cx| this.go_home(cx))),
                 )
             });
-        theme::pane(false,p).size_full().p(px(20.)).gap(px(12.))
+        let note = if d.note.is_empty() {
+            "按目录导入所有工具的会话，包括已有会话的最新消息。搜索只筛选目录，采纳前不会成为项目记忆。".into()
+        } else {
+            d.note.clone()
+        };
+        let scope = format!(
+            "{count} 个项目 · 匹配 {found}/{} 个目录 · 按近期活跃度排序",
+            folders.len()
+        );
+        let extract = theme::button("find-patterns", "提炼共同经验", Btn::Secondary, p).on_click(
+            cx.listener(move |this, _, _, cx| {
+                if ready {
+                    this.request_patterns(
+                        json!({"op":"session_patterns","paths":this.discovery.selected}),
+                        false,
+                        cx,
+                    );
+                } else if !this.discovery.busy {
+                    this.discovery.note = format!(
+                        "请只勾选已导入的目录，至少来自两个不同仓库。当前满足 {repos} 个仓库。"
+                    );
+                    cx.notify();
+                }
+            }),
+        );
+        let import = theme::button(
+            "import-sessions",
+            if d.busy {
+                "处理中…"
+            } else {
+                "导入并查看原话"
+            },
+            Btn::Primary,
+            p,
+        )
+        .aria_label(format!("导入并查看原话，{selected}"))
+        .when(!enabled, |b| {
+            b.opacity(0.48).tab_stop(false).cursor_default()
+        })
+        .when(enabled, |b| {
+            b.on_click(cx.listener(|this, _, _, cx| this.start_sessions(cx)))
+        });
+        theme::pane(false, p)
+            .size_full()
+            .p(px(20.))
+            .gap(px(12.))
             .child(actions)
-            .child(theme::h(14.).child(theme::search_box(&self.session_filter,"search",p).flex_1())
-                .child(theme::muted(format!("{count} 个项目 · 匹配 {found}/{} 个目录 · 按近期活跃度排序",folders.len()),p)))
+            .child(
+                theme::h(14.)
+                    .child(theme::search_box(&self.session_filter, "search", p).flex_1())
+                    .child(theme::muted(scope, p)),
+            )
             .child(marks)
-            .child(div().id(format!("session-list-{}",!term.is_empty())).flex_1().min_h(px(0.)).overflow_y_scrollbar().child(listing))
-            .child(status(if d.note.is_empty(){"按目录导入所有工具的会话，包括已有会话的最新消息。搜索只筛选目录，采纳前不会成为项目记忆。".into()}else{d.note.clone()},p))
-            .child(theme::h(10.).child(theme::heading(selected,15.,p).flex_1())
-                .child(theme::button("find-patterns","提炼共同经验",Btn::Secondary,p)
-                    .on_click(cx.listener(move|this,_,_,cx|{
-                        if ready{this.request_patterns(json!({"op":"session_patterns","paths":this.discovery.selected}),false,cx);}
-                        else if !this.discovery.busy{this.discovery.note=format!("请只勾选已导入的目录，至少来自两个不同仓库。当前满足 {repos} 个仓库。");cx.notify();}
-                    })))
-                .child(theme::button("import-sessions",if d.busy{"处理中…"}else{"导入并查看原话"},Btn::Primary,p)
-                    .when(!enabled,|b|b.opacity(0.48).tab_stop(false).cursor_default())
-                    .when(enabled,|b|b.on_click(cx.listener(|this,_,_,cx|this.start_sessions(cx))))))
+            .child(
+                div()
+                    .id(format!("session-list-{}", !term.is_empty()))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scrollbar()
+                    .child(listing),
+            )
+            .child(status(note, p))
+            .child(
+                theme::h(10.)
+                    .child(theme::heading(selected, 15., p).flex_1())
+                    .child(extract)
+                    .child(import),
+            )
     }
 }

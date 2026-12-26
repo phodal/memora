@@ -236,7 +236,7 @@ impl Studio {
                     )),
             )
             .child(theme::muted(
-                "下次检索「怎么安装依赖」时，可以追溯到这段对话。",
+                "下次检索关键词「pnpm」，可以追溯到这段对话。",
                 p,
             ));
         let wide = window.viewport_size().width > px(870.);

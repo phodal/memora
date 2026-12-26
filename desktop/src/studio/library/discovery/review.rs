@@ -20,6 +20,22 @@ pub(super) struct Review {
     loading: bool,
 }
 
+// The offline index treats unspaced Han text as a phrase. Show the
+// exact example term to the user and run the standard, editable lab query.
+fn preview_term(content: &str) -> String {
+    if let Some(token) = content
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .find(|s| (3..=20).contains(&s.len()) && s.chars().any(|c| c.is_ascii_alphabetic()))
+    {
+        return token.to_owned();
+    }
+    let first = content
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    first.chars().take(8).collect()
+}
+
 fn outcome(row: &Value) -> String {
     if let Some(e) = row["error"].as_str() {
         return e.into();
@@ -143,8 +159,16 @@ impl Studio {
             r.loading = false;
             match res {
                 Ok(data) => {
+                    let previous = r
+                        .records
+                        .get(r.current)
+                        .and_then(|v| v["occurrence"].as_i64());
                     r.records = data["items"].as_array().cloned().unwrap_or_default();
-                    r.current = 0;
+                    r.current = r
+                        .records
+                        .iter()
+                        .position(|v| v["occurrence"].as_i64() == previous)
+                        .unwrap_or(0);
                     r.more = data["more"] == true;
                     r.offset = offset;
                 }
@@ -414,7 +438,12 @@ impl Studio {
                 ));
             if let Some((id, content)) = &draft.accepted {
                 let project = row["workspace"].as_i64().unwrap();
-                let text = content.clone();
+                let text = preview_term(content);
+                let action = if text.is_empty() {
+                    "打开检索".to_owned()
+                } else {
+                    format!("检索「{text}」")
+                };
                 let id = *id;
                 editor = editor
                     .child(
@@ -425,18 +454,17 @@ impl Studio {
                     .child(
                         theme::h(8.)
                             .flex_wrap()
-                            .child(
-                                theme::button("recall", "试试检索", Btn::Primary, p).on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.open_project(project, None, cx);
-                                        this.task_preview = false;
-                                        this.task.update(cx, |s, cx| {
-                                            s.set_value(format::preview(&text, 100), window, cx)
-                                        });
-                                        this.show_lab(cx);
-                                    }),
-                                ),
-                            )
+                            .child(theme::button("recall", action, Btn::Primary, p).on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    this.open_project(project, None, cx);
+                                    this.quote_filter
+                                        .update(cx, |s, cx| s.set_value("", window, cx));
+                                    this.task_preview = false;
+                                    this.task
+                                        .update(cx, |s, cx| s.set_value(text.clone(), window, cx));
+                                    this.show_lab(cx);
+                                }),
+                            ))
                             .child(
                                 theme::button(
                                     "inspect-memory",
@@ -445,8 +473,10 @@ impl Studio {
                                     p,
                                 )
                                 .on_click(cx.listener(
-                                    move |this, _, _, cx| {
+                                    move |this, _, window, cx| {
                                         this.open_project(project, None, cx);
+                                        this.quote_filter
+                                            .update(cx, |s, cx| s.set_value("", window, cx));
                                         this.inspect(id, cx);
                                     },
                                 )),
@@ -570,5 +600,34 @@ impl Studio {
         panel
             .child(body)
             .when(!d.note.is_empty(), |r| r.child(status(d.note.clone(), p)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_writes_are_not_necessarily_current() {
+        let mut row = json!({"messages":0,"unchanged":1,"appended":0,"snapshots":0});
+        assert!(outcome(&row).contains("已是最新"));
+        for key in [
+            "skipped",
+            "unfinished",
+            "withdrawn",
+            "errors",
+            "snapshots",
+            "appended",
+        ] {
+            row[key] = json!(1);
+            assert!(!outcome(&row).contains("已是最新"), "{key}");
+            row[key] = json!(0);
+        }
+    }
+    #[test]
+    fn preview_uses_literal_terms() {
+        assert_eq!(preview_term("用 pnpm 安装依赖"), "pnpm");
+        assert_eq!(preview_term("依赖管理，使用中文"), "依赖管理");
+        assert_eq!(preview_term("。"), "");
     }
 }
