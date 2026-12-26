@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "凝乳铜锅加热",
+    "summary": "凝乳加热阶段统一使用铜锅",
+    "source": "统一使用铜锅完成凝乳加热",
+    "query": "On the earlier cheese project, which vessel had been agreed for heating the curds?",
+    "unrelated": "On the earlier cheese project, which tool was agreed for stirring rennet into the milk?"
+  },
+  {
+    "topic": "Outdoor radio interview setup",
+    "summary": "Outdoor radio interviews use foam windscreens on handheld microphones.",
+    "source": "Always use foam windscreens on handheld microphones for outdoor radio interviews.",
+    "query": "在早先的项目中，进行户外广播采访时，大家约定要如何配置手持麦克风？",
+    "unrelated": "在早先的项目中，录制棚内新闻旁白时，大家约定要如何摆放桌面麦克风？"
+  },
+  {
+    "topic": "备用桨甲板系留",
+    "summary": "横渡航段统一用桨绳把备用桨系在甲板挂点",
+    "source": "统一使用桨绳将横渡时的备用桨固定在甲板挂点",
+    "query": "On the prior sea kayaking project, what had been agreed for securing the spare paddle?",
+    "unrelated": "On the prior sea kayaking project, what had been agreed for fastening the deck hatch?"
+  },
+  {
+    "topic": "Wool jacket panel basting",
+    "summary": "Wool jacket panels are always basted with silk thread before assembly.",
+    "source": "Always use silk basting thread when tacking wool jacket panels.",
+    "query": "在之前的定制项目里，大家约定给羊毛外套疏缝时要选用什么线？",
+    "unrelated": "在之前的定制项目里，大家约定给牛仔布裤子锁边时要选用什么线？"
+  },
+  {
+    "topic": "自由辩论计时",
+    "summary": "自由辩论每轮统一用双铃计时器计时并提示剩余三十秒",
+    "source": "统一使用双铃计时器为自由辩论每轮计时并提示剩余三十秒",
+    "query": "In the prior student debate project, what was agreed about timing free debate rounds?",
+    "unrelated": "In the prior debate project, what was agreed about keeping order in cross-examination?"
+  },
+  {
+    "topic": "Deep-sky imaging focus setup",
+    "summary": "Deep-sky imaging sessions start with focus set using a diffraction focus mask.",
+    "source": "Always use a diffraction focus mask when focusing the telescope before imaging.",
+    "query": "在之前的观测项目里，深空拍摄前大家约定用什么方法完成对焦？",
+    "unrelated": "在之前的观测项目里，架设望远镜时大家约定用什么方法完成赤道仪极轴校准？"
+  }
+]

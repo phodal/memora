@@ -20,7 +20,8 @@ def paired(suite, data, project, db, binaries, index):
 
     rows = []
     with ExitStack() as stack:
-        calls = [stack.enter_context(client(project, db, "codex", binary=exe)) for exe in binaries]
+        calls = [stack.enter_context(client(project, db, "codex", binary=exe, recall_only=True))
+                 for exe in binaries]
         for kind in ("query", "unrelated"):
             for i, case in enumerate(data, 1):
                 query = case[kind]
@@ -33,6 +34,8 @@ def paired(suite, data, project, db, binaries, index):
                         row[f"{stage}_{arm}_ms"] = round((time.perf_counter() - start) * 1000, 2)
                         actual = labels(result["text"])
                         assert not result["selected"]
+                        if actual == "-" and not result.get("follow_up"):
+                            raise RuntimeError(f"Incomplete lookup in {suite} {kind} {i} ({arm}, {stage})")
                         assert len(result.get("shared_context", [])) == sum(
                             c["summary"] in result["text"] for c in data)
                         assert row.setdefault(arm, actual) == actual, row
@@ -81,12 +84,23 @@ def run(args):
             print(arm, "correct", positive, "false positives", wrong,
                   "median ms", *[statistics.median(r[f"{stage}_{arm}_ms"] for r in rows)
                                   for stage in ("cold", "repeat")])
+        if args.output:
+            columns = ("suite case type expected before after cold_before_ms cold_after_ms "
+                       "repeat_before_ms repeat_after_ms").split()
+            if args.rounds > 1:
+                columns[0] = "round"
+            with args.output.open("w", encoding="utf-8", newline="") as dest:
+                writer = csv.DictWriter(dest, columns, delimiter="\t", lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(rows)
         # Keep the MCP service warm across revocation to catch stale score reuse.
         with client(project, db, "codex", binary=args.binary, recall_only=True) as call:
-            probe = next(data[r["case"] - 1]["query"] for r in rows
+            probe = next((data[r["case"] - 1]["query"] for r in rows
                          if r["type"] == "query" and r["after"] == r["expected"]
                          and all(c["topic"].lower() not in data[r["case"] - 1]["query"].lower()
-                                 for c in data))
+                                 for c in data)), None)
+            if probe is None:
+                raise RuntimeError("No correct nonliteral hit to verify warm revocation")
             result = call("memory.recall", task=probe)
             assert result.get("shared_context") and "follow_up" in result
             assert "follow_up" not in call("memory.recall", task=probe, budget=1)
@@ -97,15 +111,6 @@ def run(args):
             assert not call("memory.recall", task=probe).get("shared_context")
             with sqlite3.connect(db) as cx:
                 assert not cx.execute("SELECT 1 FROM shared_vectors LIMIT 1").fetchone()
-        if args.output:
-            columns = ("suite case type expected before after cold_before_ms cold_after_ms "
-                       "repeat_before_ms repeat_after_ms").split()
-            if args.rounds > 1:
-                columns[0] = "round"
-            with args.output.open("w", encoding="utf-8", newline="") as dest:
-                writer = csv.DictWriter(dest, columns, delimiter="\t", lineterminator="\n")
-                writer.writeheader()
-                writer.writerows(rows)
 
 
 if __name__ == "__main__":
@@ -115,7 +120,7 @@ if __name__ == "__main__":
     parser.add_argument("--embedding-port", type=int, required=True)
     parser.add_argument("--rerank-port", type=int, required=True)
     parser.add_argument("--chat-port", type=int)
-    parser.add_argument("--suite", choices=["discovery", "equivalence", "holdout", "granted", "transfer"],
+    parser.add_argument("--suite", choices=["discovery", "equivalence", "holdout", "granted", "transfer", "alignment"],
                         default="transfer")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--rounds", type=int, default=1, help="Reopen both MCP servers and alternate order")

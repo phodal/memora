@@ -4,7 +4,7 @@ use super::*;
 use crate::shared::{matching::across_languages, queries::asks_separately};
 
 pub(in crate::shared) enum Review {
-    Question(Vec<usize>),
+    Question(Vec<usize>, bool),
     CheckHit(usize),
     CheckAnswer(usize),
 }
@@ -60,6 +60,19 @@ fn statement(task: &str) -> bool {
                         | "can"
                         | "is"
                         | "should"
+                        | "did"
+                        | "will"
+                        | "would"
+                        | "could"
+                        | "may"
+                        | "might"
+                        | "are"
+                        | "am"
+                        | "was"
+                        | "were"
+                        | "has"
+                        | "have"
+                        | "had"
                 )
         }
         Script::Other => false,
@@ -139,9 +152,16 @@ impl Review {
             })
             .collect();
         candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let truncated = candidates.len() > MAX_CANDIDATES;
         candidates.truncate(MAX_CANDIDATES);
         (!candidates.is_empty())
-            .then(|| Self::Question(candidates.into_iter().map(|(i, _)| i).collect()))
+            .then(|| Self::Question(candidates.into_iter().map(|(i, _)| i).collect(), truncated))
+    }
+
+    // A tie between plausible answers is unresolved. Two clearly
+    // irrelevant answers, however, can still establish a negative.
+    fn conclusive(&self, logits: &[f32], ambiguous: bool) -> bool {
+        !matches!(self, Self::Question(_, true)) && (!ambiguous || logits.iter().all(|&v| v < -0.5))
     }
 
     pub(in crate::shared) fn check(
@@ -151,7 +171,7 @@ impl Review {
         port: u16,
         start: Instant,
         scores: &mut [f32],
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         // Score the same approved answer with and without the short
         // topic. Matching the topic alone cannot justify a new result.
         let views = |i: usize| {
@@ -169,7 +189,7 @@ impl Review {
             }
         };
         let docs: Vec<_> = match &self {
-            Self::Question(ids) => ids.iter().copied().flat_map(views).collect(),
+            Self::Question(ids, _) => ids.iter().copied().flat_map(views).collect(),
             Self::CheckAnswer(i) => views(*i).into(),
             Self::CheckHit(i) => vec![format!("{}\n{}", rules[*i].condition, rules[*i].content)],
         };
@@ -183,8 +203,10 @@ impl Review {
             Ok(logits)
         };
         let logits = batch(task, &docs)?;
-        let Some(answer) = self.answer(&logits) else {
-            return Ok(());
+        let decision = self.answer(&logits);
+        let complete = self.conclusive(&logits, decision.is_none());
+        let Some(answer) = decision else {
+            return Ok(complete);
         };
         let rule = rules[answer.index];
         let follow = answer.follow_up(task, &rule.content);
@@ -208,7 +230,7 @@ impl Review {
             None => answer.accepted,
         };
         answer.commit(accepted, scores);
-        Ok(())
+        Ok(complete)
     }
 
     #[cfg(test)]
@@ -218,23 +240,24 @@ impl Review {
         }
     }
 
-    fn answer(self, logits: &[f32]) -> Option<Answer> {
+    fn answer(&self, logits: &[f32]) -> Option<Answer> {
         match self {
             Self::CheckHit(index) => Some(Answer {
-                index,
+                index: *index,
                 accepted: logits[0] >= -2.,
                 confidence: None,
             }),
             Self::CheckAnswer(index) => Some(Answer {
-                index,
+                index: *index,
                 accepted: logits[0].max(logits[1]) >= 0.,
                 confidence: Some(((logits[0] + logits[1]) * 0.5, logits[0].min(logits[1]))),
             }),
-            Self::Question(ids) => {
+            Self::Question(ids, _) => {
                 // Require positive average evidence and a lead over the
                 // nearest rival. Never turn a tie into multiple deliveries.
                 let mut ranked: Vec<_> = ids
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .zip(logits.as_chunks::<2>().0)
                     .map(|(i, p)| (i, (p[0] + p[1]) * 0.5, p[0].min(p[1])))
                     .collect();
@@ -312,6 +335,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn truncated_and_competing_answers_do_not_certify_a_miss() {
+        let tied = Review::Question(vec![0, 1], false);
+        for (logits, complete) in [([1.0, 1.0, 1.1, 1.2], false), ([-3., -3., -3., -3.2], true)] {
+            let decision = tied.answer(&logits);
+            assert!(decision.is_none());
+            assert_eq!(tied.conclusive(&logits, decision.is_none()), complete);
+        }
+        let capped = Review::Question(vec![0, 1, 2], true);
+        assert!(!capped.conclusive(&[-7.; 6], true));
+        assert!(!capped.conclusive(&[-4., -4., -6., -6., -8., -8.], false));
+        assert!(!statement("Would we retain the previous forms"));
+    }
+
+    #[test]
     fn implicit_questions_need_cross_language_agreement_on_all_views() {
         let task = "Under the earlier policy, how should the minutes be signed?";
         let mut rule = super::super::tests::rule(1);
@@ -319,7 +356,7 @@ mod tests {
         let plan = |q, terms, rule| Review::for_rules(q, &[terms], &[0.], &[rule]);
         assert!(matches!(
             plan(task, [0.54; 3], &rule),
-            Some(Review::Question(_))
+            Some(Review::Question(_, false))
         ));
         assert!(plan(task, [0.56, 0.52, 0.31], &rule).is_none());
         assert!(plan("How should we sign without ink?", [0.55; 3], &rule).is_none());
@@ -333,7 +370,7 @@ mod tests {
     fn only_borderline_evidence_earns_one_more_comparison() {
         let q = "At the previous meeting, how did we agree to sign the minutes?";
         let summary = "会议纪要必须使用蓝色墨水签字";
-        let pick = |logits: &[f32]| Review::Question(vec![0]).answer(logits).unwrap();
+        let pick = |logits: &[f32]| Review::Question(vec![0], false).answer(logits).unwrap();
         let weak = pick(&[0.5, -0.3]);
         assert!(!weak.accepted);
         assert!(matches!(weak.follow_up(q, summary), Some(Probe::Contrast)));
@@ -344,7 +381,7 @@ mod tests {
         assert!(pick(&[-3., -3.]).follow_up(q, summary).is_none());
         assert!(pick(&[3., 4.]).follow_up(q, summary).is_none());
         assert!(
-            Review::Question(vec![0, 1])
+            Review::Question(vec![0, 1], false)
                 .answer(&[0., 0., -0.1, -0.1])
                 .is_none()
         );
@@ -380,7 +417,8 @@ mod tests {
     fn bounded_whole_question_review_preserves_exclusions_and_independent_requests() {
         let candidates = [[0.5, 0.51, 0.52]; 10];
         let plan = |q| Review::plan(q, &candidates, &[0.; 10]);
-        let Some(Review::Question(ids)) = plan("上次约定的清点步骤是什么？") else {
+        let Some(Review::Question(ids, true)) = plan("上次约定的清点步骤是什么？")
+        else {
             panic!()
         };
         assert_eq!(ids.len(), MAX_CANDIDATES);

@@ -239,6 +239,27 @@ mod tests {
     }
 
     #[test]
+    fn an_implicit_cross_language_question_preserves_actionable_recovery() {
+        let task = "In the previous project, which approvals did we need?";
+        let inputs = Inputs::new(task, true);
+        let mut grant = rule(1);
+        grant.content = "送交前需要两名同事批准".into();
+        let signals = [[0.53, 0.56, 0.51]];
+        let choose = |actionable| {
+            let mut pools: Vec<_> = inputs.raw.iter().map(|_| Pool::default()).collect();
+            if actionable {
+                pools[0].consider(0, signals[0], false);
+            }
+            plan(task, &inputs, pools, &signals, &[&grant], &[0.])
+        };
+        assert!(matches!(choose(true), Some(Pass::Recover(_, _))));
+        assert!(matches!(
+            choose(false),
+            Some(Pass::Review(Review::Question(_, false)))
+        ));
+    }
+
+    #[test]
     fn a_weak_hit_cannot_consume_the_pass_for_an_uncovered_action() {
         let task = "Run the checks and review the docs";
         let inputs = Inputs::new(task, true);

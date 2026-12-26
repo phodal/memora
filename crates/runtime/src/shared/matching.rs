@@ -343,7 +343,7 @@ fn score(
         let (query, pool) = match pass {
             second::Pass::Review(review) => {
                 return match review.check(task, pending, settings.rerank, start, &mut scores) {
-                    Ok(()) => Ok((scores, true, false)),
+                    Ok(complete) => Ok((scores, complete, false)),
                     Err(_) => Ok((scores, false, false)),
                 };
             }
