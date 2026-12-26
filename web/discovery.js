@@ -228,12 +228,16 @@ async function showPatterns(picker, seq, paths) {
         const active = grants.filter(g => g.key === item.key);
         return `<details class="patternGrant"><summary>Agent 召回授权 · ${active.length}</summary>
           ${active.map(g => `<div><b>${esc(g.channel.toUpperCase())} · ${esc(g.target)}</b>
-            <div>${esc(g.condition)} → ${esc(g.summary)} · 已送达 ${g.deliveries} 次</div>
+            <div>${g.semantic ? '关键词及语义' : '仅关键词'} · ${esc(g.condition)} → ${esc(g.summary)} · 已送达 ${g.deliveries} 次</div>
+            <small>决策主题 · ${esc(g.topic)}${g.conflict ? ' · 同级授权存在分歧，此主题暂停召回。请核对后撤销不适用的授权。' : g.overridden ? ' · 同一主题已有项目组约定，暂停此个人授权。' : ''}</small>
             <button data-ungrant="${esc(g.reference)}">撤销授权</button></div>`).join('')}
-          <small>任务包含关键词且无项目记忆命中时，才会发送关键词与摘要。请去掉项目名、路径和敏感信息。</small>
+          <small>项目记忆优先。不同主题可一起召回，同一主题优先采用项目组约定，同级分歧暂缓发送。请移除来源细节。</small>
           <label>目标项目<select name="target"><option value="">选择项目</option>${targets.map(t=>`<option>${esc(t)}</option>`).join('')}</select></label>
           <label>渠道<select name="channel"><option value="mcp">MCP · Codex / Claude Code</option><option value="cli">CLI</option><option value="hook">Hook</option></select></label>
           <label>任务关键词<input name="condition" maxlength="64" placeholder="例如，交付验收"></label>
+          <label>匹配方式<select name="semantic"><option value="false">仅关键词</option><option value="true">关键词及本机语义匹配</option></select></label>
+          <small>语义匹配将任务、关键词和摘要发送给已配置的本机向量服务。服务离线时仅匹配关键词。</small>
+          <label>决策主题<input name="topic" maxlength="64" placeholder="可选，同一决策填相同主题，默认用关键词"></label>
           <label>脱敏摘要<input name="summary" maxlength="160" placeholder="用自己的话改写这条经验"></label>
           <button data-grant="${i}">授权召回</button></details>`;
       }
@@ -271,6 +275,7 @@ async function showPatterns(picker, seq, paths) {
         if (b.dataset.grant != null) {
           const grant = {key:items[b.dataset.grant].key};
           for (const field of b.closest('details').querySelectorAll('[name]')) grant[field.name] = field.value.trim();
+          grant.semantic = grant.semantic === 'true';
           if (!grant.target || !grant.condition || !grant.summary) {
             note.textContent = '请选择目标项目，填写关键词和脱敏摘要。';
             return;

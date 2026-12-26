@@ -325,9 +325,15 @@ async function check() {
     await page.locator('.patternGrant summary').click();
     await page.locator('.patternGrant [name=target]').selectOption({index:1});
     await page.locator('.patternGrant [name=condition]').fill('交付验收');
+    const mode = page.locator('.patternGrant [name=semantic]');
+    assert.equal(await mode.inputValue(), 'false');
+    await mode.selectOption('true');
+    await page.locator('.patternGrant [name=topic]').fill('发布前检查');
     await page.locator('.patternGrant [name=summary]').fill('交付前使用真实环境验收');
     await page.locator('[data-grant]').click();
     await page.locator('.patternGrant summary').filter({hasText:'授权 · 1'}).click();
+    await page.locator('.patternGrant').getByText(/决策主题 · 发布前检查/).waitFor();
+    await page.locator('.patternGrant').getByText(/关键词及语义 · 交付验收/).waitFor();
     await page.locator('[data-ungrant]').click();
     await page.locator('.patternGrant summary').filter({hasText:'授权 · 0'}).waitFor();
     await page.locator('.patternGroup summary').click();
