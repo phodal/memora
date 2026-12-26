@@ -77,6 +77,8 @@ fn validate(advice: &Advice, inputs: &Evidence) -> Result<()> {
                     " but ",
                     "仅",
                     "只有",
+                    "才可",
+                    "才允许",
                     "除非",
                     "例外",
                     "如果",

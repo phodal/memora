@@ -107,7 +107,7 @@ pub(crate) fn sweep_batch(
 ) -> Result<(LifecycleSweepReport, i64, usize)> {
     anyhow::ensure!(limit > 0, "empty review budget");
     let db = store.connection();
-    let scope = memora_memory::repository::recall_scope(db, store.project())?;
+    let scope = memora_memory::repository::comparison_scope(db, store.project())?;
     let mut ids = db
         .prepare(&format!(
             "{scope} SELECT id FROM scoped WHERE status='active' AND id>?3 ORDER BY id LIMIT ?4"
@@ -311,7 +311,8 @@ fn conflict_ids(store: &MemoryStore, memory_id: i64, now: i64) -> Result<Vec<i64
         row.get::<_, i64>(0)
     })? {
         let peer = peer?;
-        let scope = memora_memory::repository::recall_scope(store.connection(), store.project())?;
+        let scope =
+            memora_memory::repository::comparison_scope(store.connection(), store.project())?;
         if store
             .connection()
             .prepare(&format!(

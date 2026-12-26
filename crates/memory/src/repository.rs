@@ -63,6 +63,16 @@ pub fn identity(project: &str) -> Option<String> {
 /// source inspection, export and mutation. The only substitution is a locally
 /// computed hex digest. Keep the original query plan for private databases.
 pub fn recall_scope(db: &Connection, project: &str) -> Result<String> {
+    scope(db, project, false)
+}
+
+/// Compare two published decisions even when local topic precedence selects
+/// just one for delivery. A private local override continues to mask peers.
+pub fn comparison_scope(db: &Connection, project: &str) -> Result<String> {
+    scope(db, project, true)
+}
+
+fn scope(db: &Connection, project: &str, comparing: bool) -> Result<String> {
     let local = crate::curation::scope(db, project)?;
     if !db
         .prepare_cached("SELECT 1 FROM repository_memory LIMIT 1")?
@@ -73,6 +83,13 @@ pub fn recall_scope(db: &Connection, project: &str) -> Result<String> {
     let Some(key) = identity(project) else {
         return Ok(local);
     };
+    let private_only = if comparing {
+        format!(
+            "AND NOT EXISTS (SELECT 1 FROM repository_memory r WHERE r.memory_id=l.id AND r.repository_key='{key}')"
+        )
+    } else {
+        String::new()
+    };
     // Start with the same set of local rows as SCOPED. Only add reviewed
     // foreign rules. Local decisions override a repository default by topic.
     Ok(format!(
@@ -82,7 +99,7 @@ pub fn recall_scope(db: &Connection, project: &str) -> Result<String> {
                  (SELECT memory_id FROM repository_memory WHERE repository_key='{key}')),
               scoped AS (SELECT * FROM local UNION ALL
                 SELECT * FROM published p WHERE NOT EXISTS (
-                    SELECT 1 FROM local l WHERE l.status='active' AND l.topic=p.topic
+                    SELECT 1 FROM local l WHERE l.status='active' AND l.topic=p.topic {private_only}
                 )) ",
         local,
         crate::store::GLOBAL

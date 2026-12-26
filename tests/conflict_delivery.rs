@@ -78,3 +78,95 @@ fn repository_conflicts_have_one_pair_and_no_actionable_text() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn shared_topic_links_a_short_exception_without_matching_words() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let a = repo(tmp.path())?;
+    let b = tmp.path().join("linked");
+    git(&a, &["worktree", "add", "--detach", "../linked", "HEAD"]);
+    for (dir, rule) in [
+        (&a, "支付重试沿用原幂等键"),
+        (&b, "只有原订单已撤销时才生成新键"),
+    ] {
+        let id = read(
+            dir,
+            &[
+                "store",
+                rule,
+                "--scope",
+                "repository",
+                "--kind",
+                "constraint",
+                "--topic",
+                "billing.retry",
+            ],
+        )
+        .to_string();
+        if dir == &b {
+            assert_eq!(
+                read(dir, &["reconcile", "--pending", &id])["matches"][0]["relation"],
+                "condition_change"
+            );
+        }
+        read(dir, &["review", &id, "approve"]);
+    }
+    for dir in [&a, &b] {
+        let pairs = read(dir, &["reconcile"]);
+        assert_eq!(pairs[0]["relation"], "condition_change", "{pairs}");
+        let report = read(
+            dir,
+            &["reconcile", "--inspect", &pairs[0]["id"].to_string()],
+        );
+        let peer = if dir == &a { 1 } else { 0 };
+        assert_eq!(report["records"][peer]["references"], serde_json::json!([]));
+        assert_eq!(
+            report["records"][peer]["verification"]["state"],
+            "repository_approved"
+        );
+        let local = if dir == &a { 1 } else { 2 };
+        let result = read(dir, &["recall", "支付重试 原订单"]);
+        assert_eq!(result["selected"], serde_json::json!([local]));
+    }
+    Ok(())
+}
+
+#[test]
+fn private_topic_override_remains_local_during_comparison() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let a = repo(tmp.path())?;
+    let b = tmp.path().join("linked");
+    git(&a, &["worktree", "add", "--detach", "../linked", "HEAD"]);
+    for (dir, scope, rule) in [
+        (
+            &a,
+            "repository",
+            "Keep the original token on callback retries.",
+        ),
+        (&b, "worktree", "Use a fresh token on callback retries."),
+    ] {
+        let id = read(
+            dir,
+            &[
+                "store",
+                rule,
+                "--scope",
+                scope,
+                "--kind",
+                "constraint",
+                "--topic",
+                "callback.retry",
+            ],
+        );
+        read(dir, &["review", &id.to_string(), "approve"]);
+    }
+    for (dir, local) in [(&a, 1), (&b, 2)] {
+        read(dir, &["lifecycle", "sweep"]);
+        assert_eq!(read(dir, &["reconcile"]), serde_json::json!([]));
+        assert_eq!(
+            read(dir, &["recall", "callback retries"])["selected"],
+            serde_json::json!([local])
+        );
+    }
+    Ok(())
+}

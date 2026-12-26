@@ -40,7 +40,7 @@ def exercise(binary, base, split):
     assert cli(writer, "reconcile", "--pending", right)["matches"] == [
         {"approved": left, "relation": "possible_conflict"}]
 
-    def check(repo, state, mcp):
+    def check(repo, state, mcp, second=second, right=right):
         surfaces = [
             cli(repo, "recall", query)["text"],
             json.dumps(cli(repo, "context-pack", query)),
@@ -54,6 +54,8 @@ def exercise(binary, base, split):
             if state == "blocked":
                 assert "conflict" in text and f"#{left}" in text and f"#{right}" in text, text
                 assert first not in text and second not in text, text
+            elif state == "both":
+                assert "conflict" not in text and first in text and second in text, text
             else:
                 assert "conflict" not in text and second not in text, text
                 assert (first in text) == (state == "one"), text
@@ -80,6 +82,29 @@ def exercise(binary, base, split):
         cli(writer, "review", right, "revoke")
         check(b, "one", send)
         assert cli(b, "reconcile") == []
+
+        # Keep the same MCP process alive as each alternate claim enters and
+        # leaves scope. Check both sides of the decision before any sweep.
+        for change, relation in [
+            ("use a fresh idempotency key", "possible_conflict"),
+            ("generate a new trace ID", None),
+            ("never generate a new idempotency key", None),
+            ("use a fresh key only if the order is cancelled", "condition_change"),
+        ]:
+            alternative = f"In pay.rs {change} on payment retries."
+            key = add(writer, alternative)
+            expected = [{"approved": left, "relation": relation}] if relation else []
+            assert cli(writer, "reconcile", "--pending", key)["matches"] == expected
+            cli(writer, "review", key, "approve")
+            state = "blocked" if relation == "possible_conflict" else "both"
+            check(b, state, send, alternative, key)
+            for repo in (a, b):
+                cli(repo, "lifecycle", "sweep")
+                pairs = cli(repo, "reconcile")
+                assert [p["relation"] for p in pairs] == ([relation] if relation else []), pairs
+            check(b, state, send, alternative, key)
+            cli(writer, "review", key, "revoke")
+            check(b, "one", send, alternative, key)
 
 
 if __name__ == "__main__":

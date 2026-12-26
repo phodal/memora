@@ -1,0 +1,10 @@
+possible_conflict	upload retries	On upload retries keep the original request token.	On upload retries issue a fresh request token.
+possible_conflict	callback attempts	Retain the callback nonce across callback attempts.	Use a brand-new callback nonce across callback attempts.
+possible_conflict	重发通知	重发通知时须保留原有消息编号。	重发通知时须改用新的消息编号。
+possible_conflict	同步重试	同步重试应复用原请求标识。	同步重试应换用全新的请求标识。
+condition_change	导入重试	导入重试沿用原批次号	导入重试只有源数据改变时才创建新号
+condition_change	upload retries	Keep the upload session key for upload retries.	Only issue a fresh key for upload retries if the session expired.
+none	batch reruns	In worker.py preserve the task ID for batch reruns.	In worker.py generate a new attempt ID for batch reruns.
+none	补发邮件	补发邮件时应沿用原会话标识。	补发邮件时应重新生成发送标识。
+none	webhook retries	Always preserve the delivery token for webhook retries.	Never use a fresh delivery token for webhook retries.
+none	webhook retries	Always preserve the delivery token for webhook retries.	Always create a new span token for webhook retries.

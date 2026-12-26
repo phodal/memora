@@ -276,3 +276,135 @@ fn review_notice_has_room_before_other_matching_text() -> Result<()> {
     assert!(context.over_budget.contains(&neutral));
     Ok(())
 }
+
+fn check_relation(first: &str, second: &str, query: &str, expected: Option<&str>) -> Result<()> {
+    for (left, right) in [(first, second), (second, first)] {
+        let temp = tempfile::tempdir()?;
+        let mut s = MemoraService::open(":memory:", temp.path())?;
+        let a = add(&mut s, left, true)?;
+        let b = add(&mut s, right, false)?;
+        let pending = s.compare_pending(b, 2)?;
+        assert_eq!(
+            pending["matches"][0]["relation"].as_str(),
+            expected,
+            "{left} / {right}"
+        );
+        s.review(b, Review::Approve, "local", 3)?;
+        let q = memora::ContextRequest::new(query, 4096);
+        let before = s.recall(&q, 4)?;
+        let sweep = s.lifecycle_sweep("local", 5)?;
+        let pairs = s.reconcile(6)?;
+        assert_eq!(pairs.first().map(|p| p.relation.as_str()), expected);
+        assert_eq!(pairs.len(), usize::from(expected.is_some()));
+        let blocked = expected == Some("possible_conflict");
+        assert_eq!(sweep.queued, if blocked { 2 } else { 0 });
+        for r in [before, s.recall(&q, 7)?] {
+            assert_eq!(r.selected.contains(&a), !blocked, "{left} / {right}");
+            assert_eq!(r.selected.contains(&b), !blocked, "{left} / {right}");
+            assert_eq!(r.conflicts.len(), usize::from(blocked));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn fresh_and_original_actions_on_the_same_object_conflict() -> Result<()> {
+    check_relation(
+        "In payment.rs always reuse the original idempotency key on payment retries.",
+        "In payment.rs always use a fresh idempotency key on payment retries.",
+        "payment retries",
+        Some("possible_conflict"),
+    )?;
+    check_relation(
+        "支付重试时必须沿用原幂等键",
+        "支付重试时必须使用全新的幂等键",
+        "支付重试",
+        Some("possible_conflict"),
+    )
+}
+
+#[test]
+fn shared_context_is_not_an_action_target() -> Result<()> {
+    let first = "In payment.rs preserve the idempotency key on payment retries.";
+    for other in [
+        "In payment.rs generate a new trace ID on payment retries.",
+        "In payment.rs generate a new signing key on payment retries.",
+        "In payment.rs do not generate a new idempotency key on payment retries.",
+    ] {
+        check_relation(first, other, "payment retries", None)?;
+    }
+    check_relation(
+        "支付重试时必须沿用原幂等键",
+        "支付重试时必须生成新追踪编号",
+        "支付重试",
+        None,
+    )
+}
+
+#[test]
+fn shorthand_requires_context_and_preserves_conditions() -> Result<()> {
+    check_relation(
+        "支付重试沿用原幂等键",
+        "支付重试只有原订单已撤销时才生成新键",
+        "支付重试",
+        Some("condition_change"),
+    )?;
+    check_relation(
+        "支付重试沿用原幂等键",
+        "支付重试只有原订单已撤销时才生成新签名键",
+        "支付重试",
+        None,
+    )
+}
+
+#[test]
+fn changed_classification_refreshes_a_pending_pair_but_respects_dismissal() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut s = MemoraService::open(":memory:", temp.path())?;
+    add(&mut s, "Keep the original upload token for retries.", true)?;
+    add(&mut s, "Use a fresh upload token for retries.", true)?;
+    let id = s.reconcile(3)?[0].id;
+    s.connection().execute(
+        "UPDATE memory_comparison SET relation='related' WHERE id=?",
+        [id],
+    )?;
+    let refreshed = s.reconcile(4)?;
+    assert_eq!(refreshed.len(), 1);
+    assert_eq!(refreshed[0].id, id);
+    assert_eq!(refreshed[0].relation, "possible_conflict");
+    s.dismiss_comparison(id, 5)?;
+    assert!(s.reconcile(6)?.is_empty());
+    assert_eq!(
+        s.recall(&memora::ContextRequest::new("upload token", 4096), 7)?
+            .selected
+            .len(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn insufficient_context_does_not_promote_a_short_name_to_a_conflict() -> Result<()> {
+    check_relation(
+        "Keep the idempotency key on payment retries.",
+        "Use a fresh key on payment retries.",
+        "payment retries",
+        Some("related"),
+    )?;
+    check_relation(
+        "In payment.rs preserve the idempotency key.",
+        "In payment.rs only use a fresh key if the invoice changed.",
+        "payment.rs",
+        None,
+    )
+}
+
+#[test]
+fn frozen_directive_cases_in_both_orders() -> Result<()> {
+    for line in include_str!("../eval/continuous/conflict-cases.tsv").lines() {
+        let [relation, query, left, right]: [&str; 4] =
+            line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        check_relation(left, right, query, (relation != "none").then_some(relation))?;
+    }
+    Ok(())
+}
