@@ -19,14 +19,7 @@ impl Studio {
             .flatten()
             .filter(|g| g["key"] == key)
             .collect::<Vec<_>>();
-        let status = if grants.iter().any(|g| g["conflict"] == true) {
-            " · 有冲突待处理"
-        } else if grants.iter().any(|g| g["overridden"] == true) {
-            " · 项目组约定优先"
-        } else {
-            ""
-        };
-        let title = format!("Agent 召回授权 · {}{status}", grants.len());
+        let title = if open { "取消" } else { "授权给 Agent" };
         let mut card = theme::v(8.).child(theme::h(6.).child(
             theme::button(format!("grant-{i}"), title, Btn::Secondary, p).on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -41,35 +34,30 @@ impl Studio {
                 },
             )),
         ));
-        if !open {
-            return card;
-        }
         for (j, g) in grants.iter().enumerate() {
             let req = json!({"op":"ungrant_shared","reference":g["reference"]});
             let info = format!(
-                "{} · {} · 已送达 {} 次",
+                "{} · {} · 送达 {} 次",
                 g["channel"].as_str().unwrap_or_default().to_uppercase(),
                 g["target"].as_str().unwrap_or_default(),
                 g["deliveries"]
             );
             let mode = if g["semantic"] == true {
-                "关键词及语义"
+                "关键词 + 本机语义"
             } else {
                 "仅关键词"
             };
             let warning = if let Some(other) = g["conflicting_summary"].as_str() {
-                format!(
-                    " · 另一条约定要求“{other}”。同级授权存在分歧，已暂停此主题。请核对并撤销不适用的授权。"
-                )
+                format!(" · 已暂停 · 与“{other}”冲突")
             } else if g["overridden"] == true {
-                " · 同一主题已有项目组约定，暂停此个人授权。".into()
+                " · 项目组优先，已暂停".into()
             } else {
                 String::new()
             };
             card = card
                 .child(theme::muted(
                     format!(
-                        "{} · 决策主题 · {}{}",
+                        "{} · {}{}",
                         mode,
                         g["topic"].as_str().unwrap_or_default(),
                         warning
@@ -92,7 +80,9 @@ impl Studio {
                     p,
                 ));
         }
-        card=card.child(theme::muted("项目记忆优先。互斥建议请填相同主题，项目组约定优先，同级分歧暂缓发送。Agent 会收到关键词与摘要，请移除来源细节。",p));
+        if !open {
+            return card;
+        }
         for (j, t) in data["projects"]
             .as_array()
             .into_iter()
@@ -149,7 +139,7 @@ impl Studio {
         let toggle = theme::button(
             format!("semantic-{i}"),
             if semantic {
-                "关键词及语义 ✓"
+                "关键词 + 本机语义 ✓"
             } else {
                 "仅关键词"
             },
@@ -162,9 +152,8 @@ impl Studio {
         }));
         card = card
             .child(row.child(toggle))
-            .child(theme::muted("点击匹配方式切换。语义匹配将任务、关键词和摘要发送给本机向量服务，离线时仅匹配关键词。",p))
-            .child(theme::search_box(&self.grant_topic,"book",p))
             .child(theme::search_box(&self.grant_trigger, "filter", p))
+            .child(theme::search_box(&self.grant_topic, "book", p))
             .child(theme::search_box(&self.grant_summary, "book", p));
         if let Some(target) = d.target.clone() {
             card=card.child(theme::h(6.).child(theme::button(format!("allow-{i}"),"授权召回",Btn::Primary,p).on_click(cx.listener(move|this,_,_,cx|{

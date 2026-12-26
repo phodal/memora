@@ -62,13 +62,14 @@ impl Studio {
             d.busy = false;
             match result {
                 Ok(data) => {
+                    d.note.clear();
                     d.patterns = Some(data);
-                    d.note =
-                        "至少两个项目采纳后，才能审核跨项目记忆。默认仅在本机查看，授权后可召回脱敏摘要。".into();
                 }
                 Err(e) => {
                     d.note = e;
-                    if !saved {d.patterns = None;}
+                    if !saved {
+                        d.patterns = None;
+                    }
                 }
             }
             cx.notify();
@@ -90,9 +91,9 @@ impl Studio {
         if items.is_empty() {
             list = list.child(theme::muted(
                 if d.saved {
-                    "暂无已采纳的跨项目记忆。选择两个已导入的项目，提炼共同经验。"
+                    "暂无已采纳的跨项目记忆"
                 } else {
-                    "没有可审核的共同经验。只保留至少两个项目中重复出现的明确要求。"
+                    "暂未发现共同经验。"
                 },
                 p,
             ));
@@ -107,7 +108,7 @@ impl Studio {
             let status = if active {
                 "已采纳"
             } else if lead {
-                "待项目确认"
+                "待项目采纳"
             } else {
                 "待审核"
             };
@@ -122,7 +123,15 @@ impl Studio {
                 .rounded(px(14.))
                 .bg(p.glass())
                 .child(theme::muted(
-                    format!("{kind} · {} 个项目 · {status}", evidence.len()),
+                    if d.saved {
+                        if item["group"].is_null() {
+                            format!("{kind} · 个人")
+                        } else {
+                            kind.to_owned()
+                        }
+                    } else {
+                        format!("{kind} · {} 个项目 · {status}", evidence.len())
+                    },
                     p,
                 ))
                 .child(theme::heading(
@@ -146,6 +155,10 @@ impl Studio {
                     .next()
                     .unwrap_or_default();
                 let pos = e["position"].as_str().unwrap_or_default();
+                let memory = e["memory"]
+                    .as_i64()
+                    .map(|id| format!(" · #{id}"))
+                    .unwrap_or_default();
                 let context = d.context.as_ref().filter(|(id, _)| e["occurrence"] == *id);
                 let reference = e.clone();
                 card = card.child(
@@ -156,15 +169,16 @@ impl Studio {
                                 .flex_1()
                                 .min_w(px(0.))
                                 .child(theme::muted(
-                                    format!("{} · {short}", format::agent(agent)),
+                                    format!("{} · {short}{memory}", format::agent(agent)),
                                     p,
                                 ))
-                                .child(
-                                    div()
-                                        .text_size(px(14.))
-                                        .text_color(p.ink())
-                                        .child(e["quote"].as_str().unwrap_or_default().to_owned()),
-                                ),
+                                .when(!d.saved || e["quote"] != item["content"], |row| {
+                                    row.child(
+                                        div().text_size(px(14.)).text_color(p.ink()).child(
+                                            e["quote"].as_str().unwrap_or_default().to_owned(),
+                                        ),
+                                    )
+                                }),
                         )
                         .child(
                             theme::button(
@@ -182,9 +196,7 @@ impl Studio {
                             )),
                         ),
                 );
-                if let Some(memory) = e["memory"].as_i64() {
-                    card = card.child(theme::muted(format!("已采纳为项目记忆 #{memory}"), p));
-                } else if lead {
+                if lead && e["memory"].is_null() {
                     let action = format!("local-{i}-{j}");
                     let label = if d.confirm.as_ref() == Some(&action) {
                         "确认采纳，允许本项目 Agent 召回"
@@ -248,7 +260,6 @@ impl Studio {
                         cx.notify();
                     })));
                     if expanded {
-                        card = card.child(theme::muted("调整范围不会授予 Agent 访问权限。", p));
                         let registered = data["projects"]
                             .as_array()
                             .map(Vec::as_slice)
@@ -273,8 +284,6 @@ impl Studio {
                             );
                         }
                     }
-                } else {
-                    actions = actions.child(theme::muted("适用范围 · 个人", p));
                 }
                 card = card.child(self.share_card(item, data, i, p, cx));
                 let key = item["key"].clone();
@@ -329,7 +338,7 @@ impl Studio {
                                     return;
                                 }
                                 d.patterns = None;
-                                d.note = "选择不同项目的已导入目录，可提炼共同经验。".into();
+                                d.note.clear();
                                 cx.notify();
                             }),
                         ),
@@ -343,6 +352,8 @@ impl Studio {
                     .overflow_y_scrollbar()
                     .child(list),
             )
-            .child(theme::muted(d.note.clone(), p))
+            .when(!d.note.is_empty(), |panel| {
+                panel.child(theme::muted(d.note.clone(), p))
+            })
     }
 }

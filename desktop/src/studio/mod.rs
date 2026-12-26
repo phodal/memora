@@ -183,14 +183,10 @@ impl Studio {
         })
         .detach();
         let find_all = cx.new(|cx| InputState::new(window, cx).placeholder("跨项目搜索记忆…"));
-        let grant_topic = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("决策主题，可选。同一决策填相同主题，默认用关键词")
-        });
+        let grant_topic = cx.new(|cx| InputState::new(window, cx).placeholder("决策主题（可选）"));
         let grant_trigger =
             cx.new(|cx| InputState::new(window, cx).placeholder("任务关键词，例如交付验收"));
-        let grant_summary =
-            cx.new(|cx| InputState::new(window, cx).placeholder("用自己的话改写脱敏摘要"));
+        let grant_summary = cx.new(|cx| InputState::new(window, cx).placeholder("脱敏摘要"));
         let folder_filter = cx.new(|cx| InputState::new(window, cx).placeholder("查找项目…"));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索记忆…"));
         let budget_input = cx.new(|cx| InputState::new(window, cx));
