@@ -20,6 +20,14 @@ pub struct Comparison {
     pub suggestion: &'static str,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Signal {
+    Positive,
+    Negative,
+    Keep,
+    Replace,
+}
+
 struct Claim {
     row: Memory,
     normalized: String,
@@ -100,6 +108,23 @@ impl Claim {
             conditional,
         }
     }
+    // Each pair is (this claim's signal, the signal to look up). Only
+    // unconditional claims can yield possible_conflict in compare().
+    fn signals(&self) -> impl Iterator<Item = (Signal, Signal)> {
+        use Signal::*;
+        [
+            (!self.conditional).then_some(if self.negative {
+                (Negative, Positive)
+            } else {
+                (Positive, Negative)
+            }),
+            (!self.conditional && !self.negative && self.keep).then_some((Keep, Replace)),
+            (!self.conditional && !self.negative && self.replace).then_some((Replace, Keep)),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     fn compare(&self, other: &Self) -> Option<&'static str> {
         if self.row.kind != other.row.kind
             && (self.row.kind == memora_memory::Kind::Episodic
@@ -139,8 +164,8 @@ fn revision(a: &Memory, b: &Memory, approvals: &BTreeMap<i64, i64>) -> Result<St
         .to_string())
 }
 
-/// A bounded inverted index avoids all-pairs comparison for common terms.
-/// Exact duplicates also have a dedicated key. Never compare raw sources.
+/// Never compare raw sources. The recent window is only a discovery heuristic
+/// for duplicates and changes of condition, not a cutoff for live conflicts.
 pub(crate) fn scan(store: &MemoryStore, now: i64) -> Result<()> {
     compare_visible(store, now, None, None)?;
     Ok(())
@@ -175,6 +200,20 @@ pub(crate) fn compare_visible(
             &claims.iter().map(|c| &c.row).collect::<Vec<_>>(),
         )?
     };
+    // A stream of neutral notes must not evict an opposing rule. During
+    // delivery index only ranked hits, but check them against every visible
+    // peer, even when the peer did not match the query.
+    let mut signals: BTreeMap<(&str, Signal), Vec<usize>> = BTreeMap::new();
+    for (pos, claim) in claims.iter().enumerate() {
+        if query.is_some_and(|ids| !ids.contains(&claim.row.id)) {
+            continue;
+        }
+        for (signal, _) in claim.signals() {
+            for term in &claim.terms {
+                signals.entry((term, signal)).or_default().push(pos);
+            }
+        }
+    }
     let mut index: BTreeMap<&str, std::collections::VecDeque<usize>> = BTreeMap::new();
     let mut active = BTreeSet::new();
     let mut existing = tx
@@ -192,26 +231,37 @@ pub(crate) fn compare_visible(
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
     for (pos, b) in claims.iter().enumerate() {
         let mut candidates = BTreeSet::new();
-        for key in b.terms.iter().chain(std::iter::once(&b.normalized)) {
-            let rows = index.entry(key.as_str()).or_default();
-            candidates.extend(rows.iter().copied());
-            if rows.len() == 64 {
-                rows.pop_front();
+        let in_window = window.is_none_or(|w| w.contains(&b.row.id));
+        if query.is_none() {
+            for key in b.terms.iter().chain(std::iter::once(&b.normalized)) {
+                let rows = index.entry(key.as_str()).or_default();
+                if in_window {
+                    candidates.extend(rows.iter().copied());
+                }
+                if rows.len() == 64 {
+                    rows.pop_front();
+                }
+                rows.push_back(pos);
             }
-            rows.push_back(pos);
         }
-        if window.is_some_and(|w| !w.contains(&b.row.id)) {
+        if !in_window {
             continue;
+        }
+        let indexed = query.is_none_or(|ids| ids.contains(&b.row.id));
+        for (_, opposite) in b.signals() {
+            for term in &b.terms {
+                if let Some(rows) = signals.get(&(term, opposite)) {
+                    // When both endpoints are indexed the higher ID owns the pair.
+                    candidates.extend(rows.iter().copied().take_while(|&i| !indexed || i < pos));
+                }
+            }
         }
         candidates.extend(neighbors.get(&pos).copied());
         for i in candidates {
             if i == pos {
                 continue;
             }
-            let a = &claims[i];
-            if query.is_some_and(|ids| !ids.contains(&a.row.id) && !ids.contains(&b.row.id)) {
-                continue;
-            }
+            let (a, b) = (&claims[i.min(pos)], &claims[i.max(pos)]);
             let Some(kind) = a
                 .compare(b)
                 .or_else(|| (neighbors.get(&pos) == Some(&i)).then_some("related"))

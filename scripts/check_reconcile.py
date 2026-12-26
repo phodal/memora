@@ -42,6 +42,9 @@ class Handler(BaseHTTPRequestHandler):
                 revision += " Unless the network is offline."
             if len(evidence) > 2:
                 citations.append({"source": "worktree:pay.rs", "quote": evidence["worktree:pay.rs"]})
+        if self.server.case == "retire" and "worktree:pay.rs" in evidence:
+            action = "review_retirement"
+            citations.append({"source": "worktree:pay.rs", "quote": evidence["worktree:pay.rs"]})
         if self.server.case == "loss":
             action = "review_revision"
             revision = "Generate a new key."
@@ -118,7 +121,7 @@ def run(binary, root, server):
     assert "Preserve the idempotency" not in cli("recall", "payment retries")["text"]
 
 
-def check_owner(binary, root, server):
+def check_owner(binary, root, server, case):
     # Separate locally trusted Git roots, shared DB, no access to owner source rows.
     a, b = root / "owner", root / "linked"
     def git(*args):
@@ -147,16 +150,31 @@ def check_owner(binary, root, server):
     cli(a, "locus", 1, "--path", "pay.rs")
     pair, = cli(a, "reconcile")
     args = ("reconcile", "--inspect", pair["id"], "--chat-port", server.server_port, "--stage-for")
-    server.case = "grounded"
+    server.case = case
     before = len(server.inputs)
     cli(a, *args, 2, denied=True)
     assert len(server.inputs) == before
     suggestion = cli(a, *args, 1)["suggestion"]
     assert cli(b, "reconcile", "--suggestions") == []
     cli(b, "reconcile", "--approve-suggestion", suggestion, denied=True)
-    replacement = cli(a, "reconcile", "--approve-suggestion", suggestion)["memory"]
-    assert cli(b, "explain", replacement)["evidence"] == []
-    assert "Preserve" not in cli(b, "recall", "payment retries")["text"]
+    for repo in (a, b):
+        assert "conflict" in cli(repo, "recall", "payment retries")["text"]
+    result = cli(a, "reconcile", "--approve-suggestion", suggestion)["memory"]
+    cli(a, "reconcile", "--approve-suggestion", suggestion, denied=True)
+    local = cli(a, "recall", "payment retries")["text"]
+    linked = cli(b, "recall", "payment retries")["text"]
+    if case == "ok":
+        # Deciding that two rules can coexist only affects this worktree.
+        assert result is None and "Preserve" in local and "Generate" in local, local
+        assert "conflict" in linked and "Generate" not in linked, linked
+        return
+    for text in [local, linked]:
+        assert "Preserve" not in text and "Generate" in text and "conflict" not in text, text
+    if case == "retire":
+        assert result == 1 and cli(a, "explain", 1)["memory"]["state"] == "revoked"
+    else:
+        assert cli(b, "explain", result)["evidence"] == []
+        assert cli(a, "explain", 1)["memory"]["state"] == "superseded"
 
 
 if __name__ == "__main__":
@@ -166,8 +184,9 @@ if __name__ == "__main__":
         try:
             binary = sys.argv[1] if len(sys.argv) > 1 else "target/debug/memora"
             run(binary, Path(tmp), server)
-            with tempfile.TemporaryDirectory() as extra:
-                check_owner(binary, Path(extra), server)
+            for case in ("grounded", "ok", "retire"):
+                with tempfile.TemporaryDirectory() as extra:
+                    check_owner(binary, Path(extra), server, case)
         finally:
             server.shutdown()
             thread.join()
