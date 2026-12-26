@@ -15,7 +15,8 @@ pub use memora_code::{
     CompactSnapshotQuery, DefResult, ExplainResult, FileChecks, GitRepo, HealthReport, Hit,
     ImpactReport, IndexProfile, Location, Navigation, NavigationOptions, NavigationSession,
     NeighborResult, Report, Results as CodeResults, RevisionGraph, RevisionPathRules, SymbolCard,
-    TrackedTree, fingerprint, query_compact_snapshot, token_count,
+    TrackedTree, contracts, fingerprint, invariants, is_markdown, query_compact_snapshot,
+    token_count,
 };
 use memora_code::{CodeIndex, Hint, Results};
 use serde::Serialize;

@@ -145,6 +145,7 @@ pub struct Evidence {
 }
 #[derive(Debug, Serialize)]
 pub struct Explanation {
+    pub scope: &'static str,
     pub strength: crate::Strength,
     pub memory: Memory,
     pub evidence: Vec<Evidence>,

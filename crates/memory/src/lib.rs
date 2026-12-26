@@ -1,12 +1,15 @@
 //! Project-scoped storage, import, review and optional local indexing. No UI or agent runtime.
 pub mod applicability;
 mod collect;
+pub mod curation;
 pub mod domain;
 pub mod knowledge_read;
 pub mod lifecycle;
 mod locus;
 pub mod passage;
+pub mod repository;
 pub mod retrieval;
+pub mod shared;
 pub use retrieval::MemoryRecallRequest;
 pub mod store;
 mod strength;
@@ -29,3 +32,14 @@ pub mod models;
 pub mod reflection;
 #[cfg(feature = "local-model")]
 pub use memora_model;
+
+#[cfg(feature = "local-model")]
+pub use embedding::cached_neighbors;
+#[cfg(not(feature = "local-model"))]
+pub fn cached_neighbors(
+    _: &rusqlite::Connection,
+    _: &str,
+    _: &[&Memory],
+) -> anyhow::Result<std::collections::BTreeMap<usize, usize>> {
+    Ok(Default::default())
+}

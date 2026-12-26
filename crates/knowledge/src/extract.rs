@@ -161,6 +161,22 @@ fn ingest_extracted(
             break;
         }
         let source = crate::docs::document_source(&rel, doc.format, &block.anchor);
+        // A cell or slide is context for review. A tab called "Rules" or
+        // an isolated "must" is insufficient to declare project policy.
+        if matches!(doc.format, "xlsx" | "pptx") {
+            extracted.add_node(doc_node_from(
+                project,
+                NodeKind::Concept,
+                &block.heading,
+                &block.body,
+                &rel,
+                &digest,
+                &source,
+                Modality::Intended,
+                ReviewState::Pending,
+            ));
+            continue;
+        }
         if block.heading.len() >= 3 {
             let (kind, modality, review_state) = classify_heading(&block.heading, adr);
             let evidence = if block.body.trim().is_empty() {

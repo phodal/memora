@@ -159,7 +159,24 @@ impl MemoryStore {
             db: Self::database(path)?,
         })
     }
-    pub fn propose(&mut self, actor: &str, mut p: Proposal, now: i64) -> Result<i64> {
+    pub fn propose(&mut self, actor: &str, p: Proposal, now: i64) -> Result<i64> {
+        self.propose_with_scope(actor, p, now, false)
+    }
+    pub fn propose_with_scope(
+        &mut self,
+        actor: &str,
+        mut p: Proposal,
+        now: i64,
+        repository: bool,
+    ) -> Result<i64> {
+        let key = if repository {
+            Some(
+                crate::repository::identity(&self.project)
+                    .context("repository scope requires a verified Git worktree root")?,
+            )
+        } else {
+            None
+        };
         p.content = p.content.trim().into();
         p.topic = p.topic.map(|s| s.trim().to_lowercase());
         p.validate(now)?;
@@ -175,7 +192,21 @@ impl MemoryStore {
             }
             ensure!(prev.topic == p.topic, "topic mismatch");
         }
-        let id = insert(&tx, &self.project, &p, now, actor, "proposal")?;
+        let origin = key.as_ref().map(|k| format!("repository:{k}"));
+        let id = insert(
+            &tx,
+            &self.project,
+            &p,
+            now,
+            actor,
+            origin.as_deref().unwrap_or("proposal"),
+        )?;
+        if let Some(key) = key {
+            tx.execute(
+                "INSERT OR IGNORE INTO repository_memory VALUES(?,?)",
+                params![id, key],
+            )?;
+        }
         tx.execute(
             "INSERT OR IGNORE INTO evidence VALUES(?,?,'proposal',?,'author',NULL,?,1)",
             params![
@@ -381,13 +412,41 @@ impl MemoryStore {
     /// Check the exact contents of a saved reference, including expiry and
     /// source withdrawal, independently of any search result limit.
     pub fn matches_active(&self, id: i64, content: &str, now: i64) -> Result<bool> {
+        let scope = crate::repository::recall_scope(&self.db, &self.project)?;
         Ok(self.db.prepare_cached(&format!(
-            "{SCOPED}SELECT EXISTS(SELECT 1 FROM scoped WHERE id=?3 AND status='active' AND content=?4)"
+            "{scope}SELECT EXISTS(SELECT 1 FROM scoped WHERE id=?3 AND status='active' AND content=?4)"
         ))?.query_row(params![self.project, now, id, content], |row| row.get(0))?)
     }
 
     pub fn explain(&self, id: i64, now: i64) -> Result<Explanation> {
-        let m = get(&self.db, &self.project, id, now)?;
+        let m = match get(&self.db, &self.project, id, now) {
+            Ok(m) => m,
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<rusqlite::Error>(),
+                    Some(rusqlite::Error::QueryReturnedNoRows)
+                ) =>
+            {
+                let Some(mut memory) = crate::repository::shared(&self.db, &self.project, id, now)?
+                else {
+                    return Err(error);
+                };
+                memory.replaces = None;
+                return Ok(Explanation {
+                    scope: "repository",
+                    memory,
+                    strength: Default::default(),
+                    observations: vec![],
+                    current_topic_owner: None,
+                    evidence: vec![],
+                    audit: vec![],
+                    successors: vec![],
+                    lifecycle: None,
+                    applicability: None,
+                });
+            }
+            Err(error) => return Err(error),
+        };
         let evidence=self.db.prepare("SELECT agent,path,position,role,event_time,hash,live FROM support_evidence WHERE owner=?1 ORDER BY agent,path,position")?
             .query_map([id],|r|Ok(Evidence{agent:r.get(0)?,path:r.get(1)?,position:r.get(2)?,role:r.get(3)?,event_time:r.get(4)?,hash:r.get(5)?,live:r.get(6)?}))?.collect::<rusqlite::Result<_>>()?;
         let audit = self
@@ -413,7 +472,12 @@ impl MemoryStore {
         } else {
             None
         };
+        let repository = self
+            .db
+            .prepare_cached("SELECT 1 FROM repository_memory WHERE memory_id=?")?
+            .exists([id])?;
         Ok(Explanation {
+            scope: if repository { "repository" } else { "worktree" },
             strength: crate::Strength::load(&self.db, &self.project, id)?,
             observations,
             current_topic_owner: owner(&self.db, &self.project, &m, now)?,

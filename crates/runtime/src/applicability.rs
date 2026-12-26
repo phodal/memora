@@ -102,9 +102,9 @@ pub fn evaluate_at(
     id: i64,
     now: i64,
 ) -> Result<MemoryApplicability> {
-    use memora_memory::store::SCOPED;
+    let scope = memora_memory::repository::recall_scope(db, project)?;
     let review_state: String = db.query_row(
-        &format!("{SCOPED} SELECT status FROM scoped WHERE id=?3"),
+        &format!("{scope} SELECT status FROM scoped WHERE id=?3"),
         rusqlite::params![project, now, id],
         |row| row.get(0),
     )?;

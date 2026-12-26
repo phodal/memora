@@ -1,8 +1,9 @@
 //! Discover and extract non-Markdown project documentation with provenance.
 //!
 //! Markdown ingestion stays in `extract`. This module covers structured text,
-//! ticket/spec records, DOCX, and PDF, and never panics on malformed files.
+//! ticket/spec records, Office documents and PDF, and never panics on malformed files.
 
+mod office;
 use crate::extract::read_project_bytes;
 use anyhow::Result;
 use std::collections::BTreeSet;
@@ -54,11 +55,11 @@ pub fn collect_project_docs(root: &Path) -> Result<Vec<PathBuf>> {
 }
 
 const DOC_EXTENSIONS: &[&str] = &[
-    "md", "txt", "rst", "adoc", "json", "yaml", "yml", "docx", "pdf",
+    "md", "txt", "rst", "adoc", "json", "yaml", "yml", "docx", "pdf", "xlsx", "pptx",
 ];
 const TEXT_EXTENSIONS: &[&str] = &["txt", "rst", "adoc"];
 const STRUCTURED_EXTENSIONS: &[&str] = &["json", "yaml", "yml"];
-const OFFICE_EXTENSIONS: &[&str] = &["docx", "pdf"];
+const OFFICE_EXTENSIONS: &[&str] = &["docx", "pdf", "xlsx", "pptx"];
 const DOC_DIRS: &[&str] = &[
     "docs",
     "adr",
@@ -237,6 +238,7 @@ pub fn extract_document(root: &Path, path: &Path) -> ExtractOutcome {
         "json" => structured_blocks("json", &bytes, true),
         "yaml" | "yml" => structured_blocks("yaml", &bytes, false),
         "docx" => docx_blocks(&bytes),
+        "xlsx" | "pptx" => office::extract(&bytes, ext == "xlsx"),
         "pdf" => pdf_blocks(&bytes),
         _ => ExtractOutcome::Skip("unsupported"),
     }

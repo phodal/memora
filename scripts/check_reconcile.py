@@ -1,0 +1,107 @@
+"""Offline CLI contract check. The loopback stub is not a model quality test."""
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def respond(self, data):
+        payload = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):
+        assert self.path == "/v1/models"
+        self.respond({"data": [{"id": "fixture"}]})
+
+    def do_POST(self):
+        assert self.path == "/v1/chat/completions"
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        evidence = json.loads(request["messages"][1]["content"])
+        self.server.inputs.append(evidence)
+        action = "insufficient" if len(evidence) == 2 else "retain_both"
+        citations = [{"source": k, "quote": evidence[k]} for k in ["left", "right"]]
+        revision = ""
+        if self.server.case == "fabricated":
+            citations[0]["quote"] = "a fabricated quote"
+        if self.server.case in ("invented", "grounded"):
+            action = "review_revision"
+            revision = evidence["right"]
+            if self.server.case == "invented":
+                revision += " Unless the network is offline."
+            if len(evidence) > 2:
+                citations.append({"source": "worktree:pay.rs", "quote": evidence["worktree:pay.rs"]})
+        if self.server.case == "loss":
+            action = "review_revision"
+            revision = "Generate a new key."
+        reply = dict(action=action, citations=citations, explanation="check conditions", revision=revision)
+        self.respond({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(reply)}}]})
+
+
+def run(binary, root, server):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "-c", "commit.gpgsign=false", *args], cwd=root, check=True)
+
+    def cli(*args):
+        proc = subprocess.run([binary, "--db", root / "db.sqlite", "--project", root, "--home", root,
+                               *map(str, args)], capture_output=True, text=True, timeout=10)
+        assert not proc.returncode, proc.stderr
+        return json.loads(proc.stdout)
+
+    git("init", "-q")
+    (root / "pay.rs").write_text("fn payment(key: String) -> String { key }")
+    git("add", "pay.rs")
+    git("commit", "-qm", "add payment")
+    a = cli("store", "Preserve the idempotency key on payment retries.")
+    b = cli("store", "Only generate a new idempotency key on payment retries if the order is closed.")
+    for key in [a, b]:
+        cli("review", key, "approve")
+    cli("locus", a, "--path", "pay.rs")
+    pair, = cli("reconcile")
+    assert pair["relation"] == "condition_change", pair
+    inspect = ("reconcile", "--inspect", pair["id"])
+    assert "preview" not in cli(*inspect)
+    args = (*inspect, "--chat-port", server.server_port)
+    server.inputs = []
+    server.case = "ok"
+    preview = cli(*args)["preview"]
+    assert preview["stages"] == ["claims", "code"] and not preview["applied"], preview
+    assert set(server.inputs[0]) == {"left", "right"}
+    assert "worktree:pay.rs" in server.inputs[1]
+    server.case = "invented"
+    advice = cli(*args)["preview"]["advice"]
+    assert advice["action"] == "insufficient" and not advice["revision"], advice
+    server.case = "grounded"
+    preview = cli(*args)["preview"]
+    assert preview["stages"] == ["claims", "code"]
+    assert preview["advice"]["action"] == "review_revision" and not preview["applied"]
+    for server.case, reason in [("fabricated", "citation is not supported"), ("loss", "omits a condition")]:
+        advice = cli(*args)["preview"]["advice"]
+        assert advice["action"] == "insufficient" and reason in advice["explanation"], advice
+        assert not advice["revision"] and not advice["citations"]
+    assert all(cli("explain", key)["memory"]["state"] == "active" for key in [a, b])
+    assert cli("inbox") == []
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            run(sys.argv[1] if len(sys.argv) > 1 else "target/debug/memora", Path(tmp), server)
+        finally:
+            server.shutdown()
+            thread.join()
+    print("Local comparison preview, evidence escalation and invalid output rejection passed")

@@ -103,6 +103,17 @@ pub(super) enum MemoryGuideCmd {
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// Configure continuous memory and run initial maintenance for explicit sources.
+    Init(crate::maintenance::Plan),
+    /// Show maintenance, source, comparison and review counts.
+    Status,
+    /// Check project maintenance and suggest repairs.
+    Doctor,
+    /// Start, stop or run the configured maintenance plan once.
+    Daemon {
+        #[command(subcommand)]
+        action: crate::maintenance::Action,
+    },
     /// List source paths without persisting their contents.
     Discover {
         #[arg(long)]
@@ -212,7 +223,39 @@ pub(super) enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// Preview or apply a project budget for approved automatic memories.
+    Curate {
+        /// Maximum automatic entries, default 96.
+        #[arg(long, conflicts_with = "reset")]
+        limit: Option<usize>,
+        /// Ordinary entries per topic, plus one exception. Default 2.
+        #[arg(long, conflicts_with = "reset")]
+        per_topic: Option<usize>,
+        #[arg(long, conflicts_with = "reset")]
+        apply: bool,
+        /// Remove the budget and restore all eligible records.
+        #[arg(long)]
+        reset: bool,
+    },
+    /// Queue metadata for signed, explicitly initiated delivery.
+    Webhook {
+        #[command(subcommand)]
+        action: webhook::WebhookCmd,
+    },
+    /// Exchange reviewed group rules with a configured Git remote.
+    Team {
+        #[command(subcommand)]
+        action: team_cli::TeamCmd,
+    },
+    /// Manage personal and project-group revisions and channel grants.
+    Shared {
+        #[command(subcommand)]
+        action: shared_cli::SharedCmd,
+    },
     Recall {
+        /// Include specifically authorized personal and group rules.
+        #[arg(long, conflicts_with = "trace")]
+        shared: bool,
         task: String,
         #[arg(long, default_value_t = 4096)]
         budget: usize,
@@ -229,6 +272,9 @@ pub(super) enum Command {
     },
     Store {
         content: String,
+        /// Repository rules can be recalled by other linked Git worktrees after approval.
+        #[arg(long, default_value = "worktree", value_parser = ["worktree", "repository"])]
+        scope: String,
         #[arg(long, value_enum, default_value = "semantic")]
         kind: KindArg,
         #[arg(long)]
@@ -238,9 +284,30 @@ pub(super) enum Command {
         #[arg(long)]
         valid_until: Option<i64>,
     },
+    /// Review a proposal, or compare historical code claims with the current tree.
     Review {
-        id: i64,
-        action: ReviewArg,
+        #[arg(
+            required_unless_present = "against_memory",
+            conflicts_with = "against_memory"
+        )]
+        id: Option<i64>,
+        #[arg(
+            required_unless_present = "against_memory",
+            conflicts_with = "against_memory"
+        )]
+        action: Option<ReviewArg>,
+        /// Report suspected regressions without a diff. Optionally filter by a task or identifier.
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        against_memory: Option<String>,
+        /// Include unreviewed local session messages.
+        #[arg(long, requires = "against_memory")]
+        sessions: bool,
+        /// Also flag missing writes where a read of the same field survives.
+        #[arg(long, requires = "against_memory")]
+        include_deleted: bool,
+        /// Suppress both historical and current code in the report.
+        #[arg(long, requires = "against_memory")]
+        location_only: bool,
     },
     /// Propose a concise summary grounded in one or more imported observations.
     Distill {
@@ -382,6 +449,21 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: PatternsCmd,
     },
+    /// Compare rules without changing their review state.
+    Reconcile {
+        /// Compare one unapproved local proposal against approved rules without queueing it.
+        #[arg(long, conflicts_with_all = ["inspect","dismiss"])]
+        pending: Option<i64>,
+        /// Inspect sources, linked commits and live code applicability for a pair.
+        #[arg(long, conflicts_with = "dismiss")]
+        inspect: Option<i64>,
+        /// Preview with a loopback model. May include tracked code and pinned original records.
+        #[arg(long, requires = "inspect", value_parser=clap::value_parser!(u16).range(1..))]
+        chat_port: Option<u16>,
+        /// Stop suggesting this pair for these revisions.
+        #[arg(long)]
+        dismiss: Option<i64>,
+    },
     /// Inspect or sweep confirmed-memory lifecycle health without deleting records.
     Lifecycle {
         #[command(subcommand)]
@@ -417,6 +499,9 @@ pub(super) enum Command {
     },
     /// Silent harness hooks for coding agents.
     Hook {
+        /// Opt this hook into matching rules granted to its project and channel.
+        #[arg(long)]
+        shared: bool,
         #[command(subcommand)]
         action: HookCmd,
     },
@@ -487,6 +572,22 @@ pub(super) enum LifecycleCmd {
 
 #[derive(Subcommand)]
 pub(super) enum PatternsCmd {
+    /// Preview validation skills, install a reviewed digest, or attach a later checkpoint.
+    Skills {
+        /// A repeated_skill memory from patterns run.
+        id: Option<i64>,
+        /// Confirm installation of this exact preview in .agents/skills.
+        #[arg(
+            long,
+            requires = "id",
+            conflicts_with = "record",
+            value_name = "DIGEST"
+        )]
+        install: Option<String>,
+        /// Record the result of a new, confirmed checkpoint against an installed skill.
+        #[arg(long, requires = "id", value_name = "CHECKPOINT")]
+        record: Option<String>,
+    },
     /// Detect recurring patterns and store pending candidates with evidence.
     Run,
     /// List distilled candidates and the sessions, checkpoints, and symbols that support them.
@@ -498,6 +599,13 @@ pub(super) enum PatternsCmd {
 
 #[derive(Subcommand)]
 pub(super) enum GraphCmd {
+    /// Match committed provider contracts to callers and tests in explicit peer worktrees.
+    Contracts {
+        #[arg(long, required = true)]
+        peer: Vec<std::path::PathBuf>,
+        #[arg(long)]
+        base: Option<String>,
+    },
     #[command(flatten)]
     Evidence(graph_cli::Command),
     /// Rebuild cross-domain nodes and edges from current domain tables.

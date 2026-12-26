@@ -4,6 +4,7 @@ use memora::mcp;
 use memora::{Kind, MemoraService, Proposal, Review, State};
 mod agent_guide;
 mod graph_cli;
+mod maintenance;
 #[cfg(feature = "p2p")]
 mod p2p_cli;
 
@@ -16,7 +17,13 @@ use std::{
 mod checkpoint_cli;
 mod code_cli;
 mod commands;
+mod comparison;
 mod handoff_cli;
+mod historical_review;
+mod shared_cli;
+mod skills;
+mod team_cli;
+mod webhook;
 use checkpoint_cli::{CheckpointCmd, CheckpointHookCmd, checkpoint_publish_worker};
 use code_cli::{CodeGraph, snapshot_query, write_graph_artifact};
 use commands::*;
@@ -162,14 +169,16 @@ fn main() -> Result<()> {
         app.run();
         return Ok(());
     }
-    if let Command::Hook { action } = &args.command {
+    if let Command::Hook { action, shared } = &args.command {
         let stdin = memora::runtime::read_hook_stdin();
         let project = args.project.clone().unwrap_or_else(|| PathBuf::from("."));
         if let Ok(service) = MemoraService::open(&db, project) {
-            let output_hook = match action {
-                HookCmd::PreEdit => service.hook_pre_edit(&stdin, now()),
-                HookCmd::PostFailure => service.hook_post_failure(&stdin, now()),
-            };
+            let output_hook = service.hook_context(
+                &stdin,
+                matches!(action, HookCmd::PostFailure),
+                *shared,
+                now(),
+            );
             if !output_hook.text.is_empty() {
                 println!("{}", output_hook.text);
             }
@@ -267,6 +276,10 @@ fn main() -> Result<()> {
     let mut service = MemoraService::open(&db, args.project.unwrap_or_else(|| PathBuf::from(".")))?;
     let t = now();
     match args.command {
+        Command::Init(plan) => maintenance::initialize(&mut service, &db, &home, plan),
+        Command::Status => maintenance::status(&service, &db, false),
+        Command::Doctor => maintenance::status(&service, &db, true),
+        Command::Daemon { action } => maintenance::run(&mut service, &db, &home, action),
         Command::Memory { .. } => unreachable!("agent guidance runs before opening the workspace"),
         Command::SourceInventory => unreachable!("inventory runs before opening the workspace"),
         Command::Discover { archives } => output(service.discover(&home, archives)),
@@ -384,7 +397,24 @@ fn main() -> Result<()> {
         }
         Command::Sources => output(service.counts()?),
         Command::Inbox { limit } => output(service.inbox(limit, t)?),
+        Command::Curate {
+            limit,
+            per_topic,
+            apply,
+            reset,
+        } => {
+            if reset {
+                service.reset_curation()?;
+                output(serde_json::json!({"enabled":false}))
+            } else {
+                output(service.curate(limit, per_topic, apply, t)?)
+            }
+        }
+        Command::Webhook { action } => webhook::run(&service, action),
+        Command::Team { action } => output(team_cli::run(&service, action, t)?),
+        Command::Shared { action } => shared_cli::run(&service, action, t),
         Command::Recall {
+            shared,
             task,
             budget,
             files,
@@ -401,7 +431,12 @@ fn main() -> Result<()> {
             if trace {
                 output(service.inspect(&request, t)?)
             } else {
-                output(service.recall_for(&request, memora::runtime::Channel::Cli, t)?)
+                output(service.recall_with_rules(
+                    &request,
+                    memora::runtime::Channel::Cli,
+                    shared,
+                    t,
+                )?)
             }
         }
         Command::Sessions {
@@ -426,12 +461,13 @@ fn main() -> Result<()> {
         } => output(service.engine().session_window(occurrence, before, after)?),
         Command::Explain { id } => output(service.explain(id, t)?),
         Command::Store {
+            scope,
             content,
             kind,
             topic,
             replaces,
             valid_until,
-        } => output(service.propose(
+        } => output(service.propose_with_scope(
             "local",
             Proposal {
                 content,
@@ -441,8 +477,34 @@ fn main() -> Result<()> {
                 valid_until,
             },
             t,
+            scope == "repository",
         )?),
-        Command::Review { id, action } => output(service.review(id, action.into(), "local", t)?),
+        Command::Review {
+            id,
+            action,
+            against_memory,
+            sessions,
+            include_deleted,
+            location_only,
+        } => {
+            if let Some(query) = against_memory {
+                output(historical_review::run(
+                    &service,
+                    &query,
+                    sessions,
+                    include_deleted,
+                    location_only,
+                    t,
+                )?)
+            } else {
+                output(service.review(
+                    id.context("missing memory id")?,
+                    action.context("missing review action")?.into(),
+                    "local",
+                    t,
+                )?)
+            }
+        }
         Command::Distill {
             content,
             observations,
@@ -455,6 +517,23 @@ fn main() -> Result<()> {
                 service.consolidate_with_port(port, |i, n| eprintln!("Local inference {i}/{n}"))?;
             let _ = service.lifecycle_sweep("local", t);
             output(report)
+        }
+        Command::Reconcile {
+            pending,
+            inspect,
+            dismiss,
+            chat_port,
+        } => {
+            if let Some(id) = pending {
+                output(service.compare_pending(id, t)?)
+            } else if let Some(id) = inspect {
+                output(comparison::inspect(&service, id, chat_port)?)
+            } else if let Some(id) = dismiss {
+                service.dismiss_comparison(id, t)?;
+                output(serde_json::json!({"dismissed": id}))
+            } else {
+                output(service.reconcile(t)?)
+            }
         }
         Command::Lifecycle { action } => match action {
             LifecycleCmd::Status { id } => output(service.lifecycle_status(id, t)?),
@@ -608,11 +687,21 @@ fn main() -> Result<()> {
         Command::Handoff { action } => handoff_cli::run(&mut service, *action, t),
         Command::Verify => output(service.verify("local", t)?),
         Command::Patterns { action } => match action {
+            PatternsCmd::Skills {
+                id,
+                install,
+                record,
+            } => output(skills::run(&service, id, install, record, t)?),
             PatternsCmd::Run => output(service.distill_patterns(t)?),
             PatternsCmd::List { id } => output(service.distill_candidates(id, t)?),
         },
         Command::Graph { action } => match action {
             GraphCmd::Evidence(command) => graph_cli::run(&service, command, t),
+            GraphCmd::Contracts { peer, base } => output(memora::code::contracts::impact(
+                service.project(),
+                &peer,
+                base.as_deref(),
+            )?),
             GraphCmd::Backfill => output(service.graph_sync(t)?),
             GraphCmd::Traverse {
                 kind,

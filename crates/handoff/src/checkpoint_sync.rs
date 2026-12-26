@@ -1,5 +1,7 @@
 //! Publish reviewed checkpoint evidence through a dedicated Git ref.
 
+pub mod team;
+
 use crate::checkpoint::{CheckpointCommit, CheckpointDraft, CheckpointSlice, CheckpointStore};
 use crate::checkpoint_export::{
     IntentCorrelationPacket, PACKET_SCHEMA, PacketCheckpoint, packet_from_views,
@@ -100,7 +102,14 @@ fn publish_checkpoint(
             "remote checkpoint has a newer or conflicting publication"
         );
     }
-    let revision = write_revision(transport.path(), &bytes, parent.as_deref(), timestamp)?;
+    let revision = write_revision(
+        transport.path(),
+        &bytes,
+        parent.as_deref(),
+        timestamp,
+        PACKET_PATH,
+        "Publish Memora checkpoint",
+    )?;
     let refspec = format!("{revision}:{reference}");
     let lease = format!(
         "--force-with-lease={reference}:{}",
@@ -497,9 +506,11 @@ fn write_revision(
     packet: &[u8],
     parent: Option<&str>,
     timestamp: i64,
+    path: &str,
+    message: &str,
 ) -> Result<String> {
     let blob = git_stdin(repo, &["hash-object", "-w", "--stdin"], packet)?;
-    let tree_line = format!("100644 blob {blob}\t{PACKET_PATH}\n");
+    let tree_line = format!("100644 blob {blob}\t{path}\n");
     let tree = git_stdin(repo, &["mktree"], tree_line.as_bytes())?;
     let mut command = git(repo);
     let date = format!("@{timestamp} +0000");
@@ -510,13 +521,7 @@ fn write_revision(
         .env("GIT_COMMITTER_EMAIL", "checkpoint@memora.invalid")
         .env("GIT_AUTHOR_DATE", &date)
         .env("GIT_COMMITTER_DATE", &date)
-        .args([
-            "commit-tree",
-            &tree,
-            "--no-gpg-sign",
-            "-m",
-            "Publish Memora checkpoint",
-        ]);
+        .args(["commit-tree", &tree, "--no-gpg-sign", "-m", message]);
     if let Some(parent) = parent {
         command.args(["-p", parent]);
     }

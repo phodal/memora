@@ -44,7 +44,7 @@ code = ["memora-context/code", "memora-runtime/code"]
 mcp = ["dep:tool-retrieval", "code", "local-model", "dep:rmcp", "dep:tokio", "dep:schemars"]
 # CLI binary, including the MCP subcommand.
 mcp-cli = ["mcp", "dep:clap"]
-cli = ["mcp-cli", "dep:tempfile"]
+cli = ["mcp-cli", "dep:tempfile", "dep:ring", "dep:ureq"]
 # ACP stdio server for IDEs and coding agents. Pulls harness without requiring the web UI.
 acp = ["cli", "code", "local-model", "memora-runtime/acp"]
 # Optional iroh P2P handoff and collaborative session transport.
@@ -68,6 +68,7 @@ required-features = ["acp"]
 
 [dependencies]
 tool-retrieval = { path = "crates/tool-retrieval", optional = true }
+ring = { version = "0.17", optional = true }
 ureq = { version="3.5", default-features=false, features=["json","rustls"], optional=true }
 memora-decision = { path = "crates/decision", optional=true }
 memora-memory = { path = "crates/memory" }

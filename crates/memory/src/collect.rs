@@ -13,6 +13,16 @@ impl MemoryStore {
     pub fn scan(&mut self, home: &Path, archives: bool, now: i64) -> Result<Scan> {
         self.source_store().scan(home, archives, now)
     }
+    pub fn scan_selected(
+        &mut self,
+        home: &Path,
+        archives: bool,
+        now: i64,
+        agents: &[String],
+    ) -> Result<Scan> {
+        self.source_store()
+            .scan_selected(home, archives, now, agents)
+    }
     pub fn sync_sessions(
         &mut self,
         folder: &memora_source::catalog::Folder,

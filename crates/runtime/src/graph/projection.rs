@@ -108,6 +108,7 @@ pub(super) fn project_code(db: &Connection, project: &str, now: i64) -> Result<(
            lower(path) LIKE '%.md' OR lower(path) LIKE '%.txt' OR lower(path) LIKE '%.rst'
            OR lower(path) LIKE '%.adoc' OR lower(path) LIKE '%.json' OR lower(path) LIKE '%.yaml'
            OR lower(path) LIKE '%.yml' OR lower(path) LIKE '%.docx' OR lower(path) LIKE '%.pdf'
+           OR lower(path) LIKE '%.xlsx' OR lower(path) LIKE '%.pptx'
          )",
         params![project, now],
     )?;
