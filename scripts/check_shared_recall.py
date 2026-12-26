@@ -101,7 +101,7 @@ def approve(home, target, api):
 
 
 def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, *,
-        baseline=False, suffixes=False):
+        baseline=False, suffixes=False, prompt_hook=False):
     target, db = home / "consumer", home / "test.db"
     target.mkdir()
     with workbench(binary, home, db) as api:
@@ -109,9 +109,9 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
         keys.update(G=keys["A"], H=keys["B"])
         grants_by_label = dict(RULES, **ENGLISH)
 
-        def grant(label, topic="", semantic=False):
+        def grant(label, topic="", semantic=False, channel="mcp"):
             _, _, trigger, summary = grants_by_label[label]
-            return api("grant_shared", grant=dict(key=keys[label], target=str(target), channel="mcp",
+            return api("grant_shared", grant=dict(key=keys[label], target=str(target), channel=channel,
                         condition=trigger, summary=summary, semantic=semantic, topic=topic))
 
         def recalled(task):
@@ -129,6 +129,7 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
                          for c in csv.DictReader(rows, delimiter="\t") if c["suite"] == "old"}
 
         timings = [[], []]
+        hook_queries, hook_times = [], []
         formatted = {}
         pending = []
 
@@ -158,6 +159,8 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
             assert cases
             run_case = measure if repeat and mode != "keywords" else recalled
             hits = [run_case(c["query"]) for c in cases]
+            if prompt_hook and mode != "keywords":
+                hook_queries.extend((c["query"], hit) for c, hit in zip(cases, hits))
             exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))
             changes = []
             for case, hit in zip(cases, hits):
@@ -182,11 +185,41 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
                     return 0
                 return conn.execute("SELECT count(*) FROM shared_vectors").fetchone()[0]
 
+        def submit(prompt, cwd=target):
+            event = dict(hook_event_name="UserPromptSubmit", cwd=str(cwd), prompt=prompt)
+            return subprocess.check_output(
+                [binary, "--db", db, "--project", target, "hook", "prompt-submit"],
+                input=json.dumps(event), text=True, timeout=5)
+
+        def compare_hook(labels):
+            for label in labels:
+                grant(label, semantic=True, channel="hook")
+            for query, expected in hook_queries:
+                start = time.perf_counter()
+                raw = submit(query)
+                hook_times.append((time.perf_counter() - start) * 1000)
+                text = json.loads(raw)["hookSpecificOutput"]["additionalContext"] if raw else ""
+                hits = "".join(k for k, v in grants_by_label.items() if v[3] in text)
+                assert len(hits) == text.count("[shared:") and str(home) not in text
+                assert (hits or "-") == expected, (query, expected, hits)
+            hook_queries.clear()
+
         with client(target, db, "codex", binary=binary) as call:
             for label in "AB":
                 grant(label)
             check("shared.tsv", "keywords")
+            if not baseline:
+                _, _, trigger, summary = RULES["A"]
+                assert not submit(trigger)  # MCP alone cannot populate the hook.
+                grant("A", channel="hook")
+                assert not submit(trigger, home)
+                assert not submit("unrelated")
+                output = json.loads(submit(trigger))["hookSpecificOutput"]
+                assert output["hookEventName"] == "UserPromptSubmit"
+                assert summary in output["additionalContext"] and str(home) not in str(output)
             revoke_all()
+            if not baseline:
+                assert not submit(trigger)
             if port:
                 with sqlite3.connect(db) as conn:
                     settings = dict(chat=18884, embedding=port, rerank=rerank_port or offline_port, model="")
@@ -226,8 +259,13 @@ def run(home, binary, port, rerank_port=None, offline_port=18887, repeat=False, 
                         check_suffix(*item)
                     pending.clear()
                     assert cache_size() == len(labels)
+                    if prompt_hook:
+                        compare_hook(labels)
                     revoke_all()
                     assert cache_size() == 0
+                if hook_times:
+                    p95 = sorted(hook_times)[math.ceil(len(hook_times) * 0.95) - 1]
+                    print(f"hook n={len(hook_times)} p50={statistics.median(hook_times):.2f} ms p95={p95:.2f} ms")
                 if repeat:
                     for name, samples in zip(("first", "repeat"), timings):
                         p95 = sorted(samples)[math.ceil(len(samples) * 0.95) - 1]
@@ -260,7 +298,10 @@ if __name__ == "__main__":
     parser.add_argument("--repeat", action="store_true", help="Check identical MCP retries and report timings")
     parser.add_argument("--baseline-binary", type=Path, help="Also check the pre-optimization query cache build")
     parser.add_argument("--suffixes", action="store_true", help="Append presentation instructions to earlier questions")
+    parser.add_argument("--prompt-hook", action="store_true", help="Compare fresh prompt hooks with MCP results")
     args = parser.parse_args()
+    if args.prompt_hook and not args.embedding_port:
+        parser.error("--prompt-hook requires --embedding-port")
     if (args.baseline_binary or args.suffixes) and not args.rerank_port:
         parser.error("--baseline-binary and --suffixes require --rerank-port")
     if args.repeat and not args.embedding_port:
@@ -278,7 +319,8 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory() as tmp:
                 results.append(run(Path(tmp).resolve(), binary.resolve(), args.embedding_port,
                                    args.rerank_port, unused.getsockname()[1], args.repeat,
-                                   baseline=baseline, suffixes=args.suffixes))
+                                   baseline=baseline, suffixes=args.suffixes,
+                                   prompt_hook=args.prompt_hook and not baseline))
         if args.suffixes and len(results) == 2:
             before, after = results
             assert before.keys() == after.keys()

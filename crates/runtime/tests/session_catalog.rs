@@ -424,8 +424,35 @@ fn cross_project_review_requires_independent_live_user_evidence() -> Result<()> 
     assert_eq!(saved()?["grants"][0]["deliveries"], 1);
     let hook = r#"{"symbol":"交付验收"}"#;
     assert!(service.hook_pre_edit(hook, now).text.is_empty());
+    let prompt = |text: &str| service.hook_prompt_submit(text, now).text;
+    let event = |cwd: &Path, text: &str| {
+        json!({"hook_event_name":"UserPromptSubmit","cwd":cwd,"prompt":text}).to_string()
+    };
+    let question = event(&c, "交付验收需要什么？");
+    assert!(prompt(&question).is_empty());
     grant("hook", rule)?;
     assert!(service.hook_pre_edit(hook, now).text.contains(rule));
+    for invalid in [
+        hook.to_owned(),
+        "not JSON".to_owned(),
+        question.replace("UserPromptSubmit", "PreToolUse"),
+        event(&linked, trigger),
+        event(Path::new("."), trigger),
+        event(&c, ""),
+        event(&c, "unrelated"),
+        event(&c, "交付验收 Authorization: Bearer example"),
+        event(&c, &trigger.repeat(350)),
+    ] {
+        assert!(prompt(&invalid).is_empty());
+    }
+    let response: Value = serde_json::from_str(&prompt(&question))?;
+    let output = &response["hookSpecificOutput"];
+    assert_eq!(output["hookEventName"], "UserPromptSubmit");
+    let text = output["additionalContext"].as_str().unwrap();
+    assert_eq!(text.matches(rule).count(), 1);
+    assert!(!text.contains("需要什么"));
+    assert!(!text.contains(home.to_str().unwrap()));
+    assert_eq!(saved()?["grants"][1]["deliveries"], 2);
     grant("mcp", rule)?;
     assert!(
         recall(Channel::Mcp, trigger, 4096)?["text"]
@@ -470,6 +497,7 @@ fn cross_project_review_requires_independent_live_user_evidence() -> Result<()> 
     );
     let blocked = service.task_for(Channel::Mcp, small, &mut Default::default(), now, None)?;
     assert!(blocked.shared_context.is_empty());
+    assert!(prompt(&event(&c, trigger)).is_empty());
     writer.review(id, Review::Revoke, "local", now)?;
     let wrong = MemoraService::open(&db, &linked)?;
     assert!(
@@ -492,6 +520,7 @@ fn cross_project_review_requires_independent_live_user_evidence() -> Result<()> 
     change(&c, false, group()?["revision"].as_i64().unwrap())?;
     change(&c, true, group()?["revision"].as_i64().unwrap())?;
     assert_eq!(saved()?["grants"], json!([]));
+    assert!(prompt(&question).is_empty());
     assert!(
         recall(Channel::Mcp, trigger, 4096)?
             .get("shared_context")

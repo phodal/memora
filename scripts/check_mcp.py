@@ -39,6 +39,12 @@ def run(binary, root, server=None):
                                  input="", capture_output=True, text=True, timeout=5)
         assert refused.returncode and "--code-only" in refused.stderr, refused
 
+    for flags in (["--code"], ["--context-only"], ["--code-only"], ["--pin-tool", "memory.search"],
+                  ["--allow-tool-call", "memory.list"], ["--tool-task", "example"]):
+        refused = subprocess.run([server or binary, *base[1:], "mcp", "--recall-only", *flags],
+                                 input="", capture_output=True, text=True, timeout=5)
+        assert refused.returncode and "--recall-only" in refused.stderr, refused
+
     def configured(flags, check, project_base=base, trace=None):
         env = dict(os.environ, MEMORA_TASK_TRACE="0", MEMORA_TASK_EVIDENCE_TRACE="1") if trace else None
         proc = subprocess.Popen([server or binary, *project_base[1:], "mcp", *flags],
@@ -69,6 +75,19 @@ def run(binary, root, server=None):
         finally:
             proc.stdin.close()
             assert proc.wait(timeout=5) == 0
+
+    def recall_only(catalog, call, find):
+        assert set(catalog()) == {"memory.recall"}
+        for name, args in [("tool.search", {"query": "memory"}),
+                           ("memory.search", {"query": "review"}),
+                           ("memory.store", {"content": "no write", "kind": "decision"})]:
+            denied = call(name, **args)
+            assert "code" in denied or denied.get("isError"), denied
+        assert set(catalog()) == {"memory.recall"}
+        result = call("memory.recall", task="review")
+        assert not result.get("isError") and "text" in json.loads(result["content"][0]["text"])
+
+    configured(["--recall-only"], recall_only)
 
     with tempfile.TemporaryDirectory() as tmp:
         args = [binary, "--db", str(pathlib.Path(tmp) / "test.db"), "--project", tmp]
