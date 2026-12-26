@@ -2,6 +2,8 @@
 
 本文描述当前实现。职责划分、旧数据迁移和分阶段验收见 [Source、Memory 与 Context 的领域模型和架构调整](source-memory-context.md)。
 
+跨项目记忆仍在提议中，设计与验收范围见 [ADR-0001 从多 Agent 会话发现项目，按范围共享经验](adr/0001-cross-project-memory.md)。
+
 ## 一个项目，两种读者
 
 人需要查找原始历史，判断证据是否充分。Agent 只需要获得这次任务可以使用的片段。两者共用一个绑定项目的运行时服务，开放的读取范围不同。多客户端只需各自运行 stdio 进程，使用同一 SQLite 文件。嵌入其他宿主时直接使用 Rust 库：兼容入口是 `Center`，统一入口是 `MemoraService`。
