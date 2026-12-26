@@ -73,7 +73,9 @@ pub use model::{
     ENVELOPE_SCHEMA, GIT_REF_PREFIX, Handoff, HandoffDraft, HandoffEnvelope, HandoffPayload,
     HandoffStatus, TargetConstraints, content_hash,
 };
-pub use pack::{empty_content, freshness_from_sources, seal_pack, verify_pack_digest};
+pub use pack::{
+    empty_content, freshness_from_sources, seal_pack, section_value, verify_pack_digest,
+};
 pub use store::HandoffStore;
 pub use work::WorkStore;
 

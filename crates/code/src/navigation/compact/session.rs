@@ -14,6 +14,20 @@ pub(in crate::navigation) struct Cursor {
 }
 
 impl NavigationSession {
+    /// Unlike federation, the SDK submits only handles from this repository.
+    pub fn verify_selected(&self, project: &str, handles: &HashSet<String>) -> Result<()> {
+        if handles.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            handles
+                .iter()
+                .all(|h| self.issued.iter().any(|loc| &loc.handle == h)),
+            "unknown selected handle"
+        );
+        self.verify_task_files(project, handles)
+    }
+
     /// Recheck selected files after the other repositories have finished.
     pub fn verify_task_files(&self, project: &str, handles: &HashSet<String>) -> Result<()> {
         let allowed = visible(project)?;

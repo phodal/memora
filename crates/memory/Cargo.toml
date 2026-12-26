@@ -10,6 +10,7 @@ default = []
 local-model = ["dep:memora-model"]
 
 [dependencies]
+memora-source = { path = "../source" }
 memora-storage = { path = "../storage" }
 memora-model = { path = "../model", optional = true }
 anyhow = "1"

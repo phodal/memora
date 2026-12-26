@@ -67,10 +67,9 @@ impl Strength {
     pub fn load(db: &Connection, project: &str, id: i64) -> Result<Self> {
         let mut stmt = db.prepare_cached(
             "SELECT e.agent,e.path,e.position,e.role,m.content
-             FROM evidence e JOIN memory m ON m.id=e.memory_id
-             WHERE m.project=?1 AND e.live AND m.state IN ('active','pending')
-             AND (m.id=?2 OR m.id IN (SELECT observation FROM support WHERE summary=?2
-                 AND EXISTS (SELECT 1 FROM memory WHERE id=?2 AND project=?1)))",
+             FROM support_evidence e JOIN library_memory m ON m.id=e.memory_id
+             WHERE m.project=?1 AND e.live AND m.state IN ('active','pending','source')
+             AND e.owner=?2 AND EXISTS (SELECT 1 FROM library_memory WHERE id=?2 AND project=?1)",
         )?;
         let mut rows = stmt.query(params![project, id])?;
         let mut explicit = BTreeSet::new();

@@ -108,7 +108,13 @@ pub(super) enum Command {
         #[arg(long)]
         archives: bool,
     },
-    /// Import local history. All new items start pending.
+    /// Inspect legacy scan classification without modifying or upgrading the database.
+    SourceInventory,
+    /// Propose a live source document as a pending memory.
+    ProposeSource {
+        id: i64,
+    },
+    /// Import local history into the library without proposing memories.
     Scan {
         #[arg(long)]
         archives: bool,

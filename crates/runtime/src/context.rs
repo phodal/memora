@@ -20,7 +20,7 @@ impl Library {
             let text: String = self
                 .db
                 .query_row(
-                    "SELECT content FROM memory WHERE id=? AND project=?",
+                    "SELECT content FROM supported_library WHERE id=? AND project=? AND sources>0 AND NOT missing_support",
                     params![id, path],
                     |r| r.get(0),
                 )

@@ -70,7 +70,9 @@ memora --db ~/.memora.db --project /work/api mcp --code \
 
 在同一连接里用相同别名回读，下一页传入返回的 `next_offset`。句柄绑定项目、HEAD、文件摘要和行区间。普通导航、紧凑分页和任务查询都会检查版本。空提交、首次提交、路径被忽略或目标文件变化都会使旧定位失效。过期后重新发起原查询。CLI 进程退出时会话结束。MCP 的任务接口不提供原始会话开关。
 
-### 显式多源证据
+### 显式多源上下文
+
+仅选 `approved_memory` 时，普通目录也可以运行 `memora task-context release --sources approved_memory`。没有 Git 工作树时 `head` 为 `null`。指定 `expected_head`、`review_base` 或需要仓库的输入时仍会检查仓库。工作台「任务上下文」和 SDK 的 `preview` 使用临时句柄，不记录送达。需要回读时请在正式请求中取得句柄。
 
 单工作区请求可以传 `sources`（CLI `--sources`）启用 `memora.task-evidence/v2`。省略则保留原有任务响应和排序。只读取显式选择的提供方；`code` 不自动读取记忆或提交。
 

@@ -200,7 +200,12 @@ mod tests {
         app.tick(61)?;
         finish(&app, id);
         let db = memora_memory::MemoryStore::open(home.join("db"), &project)?;
-        assert_eq!(db.inbox(10, 62)?.len(), 2);
+        assert!(db.inbox(10, 62)?.is_empty());
+        assert_eq!(
+            db.search(None, Some(memora_memory::State::Source), 10, 62)?
+                .len(),
+            2
+        );
         assert!(
             memora_context::ContextEngine::for_store(&db)
                 .recall(&memora_context::ContextRequest::new("release", 4096), 62)?
@@ -214,7 +219,12 @@ mod tests {
         assert!(app.library.projects()?["projects"][0]["sync_minutes"].is_null());
         fs::write(&rules, "New rule after disable")?;
         app.tick(500)?;
-        assert_eq!(db.inbox(10, 501)?.len(), 2);
+        assert!(db.inbox(10, 501)?.is_empty());
+        assert_eq!(
+            db.search(None, Some(memora_memory::State::Source), 10, 501)?
+                .len(),
+            2
+        );
         Ok(())
     }
 

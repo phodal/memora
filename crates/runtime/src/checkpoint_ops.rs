@@ -653,8 +653,8 @@ impl MemoraService {
     fn imported_session_candidates(&self) -> Result<Vec<SessionCandidate>> {
         let mut stmt = self.store.connection().prepare(
             "SELECT e.agent, e.path, e.position, e.event_time, m.content, m.observed_at
-             FROM evidence e
-             JOIN memory m ON m.id = e.memory_id
+             FROM library_evidence e
+             JOIN library_memory m ON m.id = e.memory_id
              WHERE m.project=? AND e.live=1 AND e.path != 'proposal'
              ORDER BY e.agent, e.path, e.position",
         )?;

@@ -199,6 +199,14 @@ async function check() {
     await click('模拟召回');
     await visible('.preview');
     assert.match(await page.locator('.preview').innerText(), /Run cargo test before release/);
+    await page.locator('#returnMatches').click();
+    await page.selectOption('#labMode','task');
+    await page.uncheck('#taskInputs [value=code]');
+    await click('预览任务上下文');
+    await visible('#taskBack');
+    assert.match(await page.locator('#result').innerText(), /Run cargo test before release/);
+    await page.locator('#taskBack').click();
+    await page.selectOption('#labMode','recall');
     await page.locator('#chatOpen').click();
     await click('展开对话');
     await click('对话历史');

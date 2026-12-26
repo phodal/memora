@@ -35,7 +35,8 @@ fn memora_acp_initialize_prompt_cancel_and_shutdown() {
             dir.path().to_str().unwrap(),
             "--project",
             project.to_str().unwrap(),
-            "inbox",
+            "search",
+            "ACP",
         ])
         .output()
         .unwrap();

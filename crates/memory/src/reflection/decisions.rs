@@ -23,7 +23,7 @@ pub(super) struct Decisions(Vec<Previous>);
 impl Decisions {
     pub(super) fn load(tx: &Transaction<'_>, project: &str, now: i64) -> Result<Self> {
         let mut stmt=tx.prepare(&format!("{} SELECT m.id,b.peer,m.content,m.status,m.topic FROM scoped m JOIN brief_item b ON b.id=m.id WHERE m.status!='stale' ORDER BY m.status='active' DESC,m.id DESC",crate::store::SCOPED))?;
-        let mut support = tx.prepare("SELECT observation FROM support WHERE summary=?")?;
+        let mut support = tx.prepare("SELECT observation FROM library_support WHERE summary=?")?;
         let rows = stmt
             .query_map(params![project, now], |r| {
                 let id = r.get(0)?;

@@ -143,7 +143,7 @@ fn sqlite_in_place_edits_refresh_without_changing_the_source() -> Result<()> {
     );
     assert_eq!(
         center.search(Some("after"), None, 10, 2)?[0].state,
-        State::Pending
+        State::Source
     );
     Ok(())
 }

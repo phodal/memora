@@ -20,84 +20,19 @@ mod forward;
 mod review;
 mod wire;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EvidenceSource {
-    Code,
-    History,
-    Knowledge,
-    ApprovedMemory,
-}
-
-impl EvidenceSource {
-    pub fn parse(name: &str) -> Result<Self> {
-        Ok(match name {
-            "code" => Self::Code,
-            "history" => Self::History,
-            "knowledge" => Self::Knowledge,
-            "approved_memory" => Self::ApprovedMemory,
-            _ => anyhow::bail!("expected source code, history, knowledge or approved_memory"),
-        })
+use memora_context::task::QueryPlan;
+pub use memora_context::task::{ContextInput, EvidenceSource, TaskEvidenceOptions};
+#[derive(Debug)]
+struct ChangedDuringAssembly;
+impl std::fmt::Display for ChangedDuringAssembly {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("stale context during final verification")
     }
 }
-
 #[derive(Clone, Copy)]
 enum EvidenceFormat {
     ExpandedProbe,
     Compact,
-}
-
-/// Explicit opt-in; absence of these options keeps the legacy task JSON.
-pub struct TaskEvidenceOptions<'a> {
-    pub sources: &'a [EvidenceSource],
-    pub expected_head: Option<&'a str>,
-    pub review_base: Option<&'a str>,
-}
-
-struct QueryPlan<'a> {
-    q: &'a str,
-    intent: &'a str,
-    sources: Vec<EvidenceSource>,
-    semantic: bool,
-    history_requested: bool,
-}
-
-impl<'a> QueryPlan<'a> {
-    fn new(request: &TaskRequest<'a>, options: &TaskEvidenceOptions<'_>) -> Result<Self> {
-        let mut sources = options.sources.to_vec();
-        ensure!(
-            !sources.is_empty() && sources.iter().collect::<HashSet<_>>().len() == sources.len(),
-            "expected distinct task sources"
-        );
-        ensure!(
-            !request.sessions,
-            "task evidence does not include raw sessions"
-        );
-        let q = request.query.trim();
-        ensure!(
-            !q.is_empty() && q.len() <= 4096 && !memora_storage::sensitive(q),
-            "invalid or sensitive query"
-        );
-        let task_intent = task::intent(request.intent, q)?;
-        let intent = task_intent.mode();
-        sources.sort_by_key(|source| match (intent, source) {
-            ("why", EvidenceSource::History) | ("should", EvidenceSource::ApprovedMemory) => 0,
-            (_, EvidenceSource::Code) => 1,
-            (_, EvidenceSource::Knowledge) => 2,
-            _ => 3,
-        });
-        Ok(Self {
-            q,
-            intent,
-            sources,
-            semantic: request.semantic,
-            history_requested: task_intent.wants_history(),
-        })
-    }
-
-    fn uses(&self, source: EvidenceSource) -> bool {
-        self.sources.contains(&source)
-    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
@@ -328,10 +263,63 @@ impl MemoraService {
         now: i64,
         tokens: Option<usize>,
     ) -> Result<ContextEnvelope> {
-        let plan = QueryPlan::new(&request, &options)?;
+        self.assemble_task(request, options, Some(nav), now, tokens)
+    }
+
+    /// Same plan and wire budget as delivery. The temporary navigation
+    /// session and its handles are discarded, and no receipt is recorded.
+    pub fn preview_task(
+        &self,
+        request: TaskRequest<'_>,
+        options: TaskEvidenceOptions<'_>,
+        now: i64,
+        tokens: Option<usize>,
+    ) -> Result<ContextEnvelope> {
+        self.assemble_task(request, options, None, now, tokens)
+    }
+
+    fn assemble_task(
+        &self,
+        request: TaskRequest<'_>,
+        options: TaskEvidenceOptions<'_>,
+        nav: Option<&mut NavigationSession>,
+        now: i64,
+        tokens: Option<usize>,
+    ) -> Result<ContextEnvelope> {
+        let mut nav = nav;
+        let first = self.assemble_once(request, options, nav.as_deref_mut(), now, tokens);
+        match first {
+            Err(error) if error.is::<ChangedDuringAssembly>() => {
+                self.assemble_once(request, options, nav, now, tokens)
+            }
+            result => result,
+        }
+    }
+
+    fn assemble_once(
+        &self,
+        request: TaskRequest<'_>,
+        options: TaskEvidenceOptions<'_>,
+        nav: Option<&mut NavigationSession>,
+        now: i64,
+        tokens: Option<usize>,
+    ) -> Result<ContextEnvelope> {
+        let plan = QueryPlan::new(&request, &options, include_str!("../data/task-roles.tsv"))?;
         let budget = BudgetAllocator::new(request.budget, tokens)?;
-        let repo = GitRepo::open(self.project())?;
-        let head = repo.head()?;
+        let optional_git = plan.sources == [ContextInput::ApprovedMemory]
+            && options.expected_head.is_none()
+            && options.review_base.is_none();
+        let repository = if optional_git {
+            GitRepo::optional(self.project())?
+        } else {
+            Some(GitRepo::open(self.project())?)
+        };
+        let repo = || repository.as_ref().context("Git working tree required");
+        let head = repository
+            .as_ref()
+            .map(GitRepo::head)
+            .transpose()?
+            .flatten();
         if let Some(expected) = options.expected_head {
             ensure!(
                 head.as_deref() == Some(expected),
@@ -354,7 +342,7 @@ impl MemoraService {
             let head = options
                 .expected_head
                 .context("review_base requires expected_head")?;
-            Some(review::ReviewPlan::prepare(&repo, &index, base, head)?)
+            Some(review::ReviewPlan::prepare(repo()?, &index, base, head)?)
         } else {
             None
         };
@@ -375,7 +363,7 @@ impl MemoraService {
                 request.include_memory = false;
                 request.include_code = false;
                 let nodes = engine.domain_matches(&request, now)?;
-                forward::discover(&repo, &index, &store, head, nodes, now)
+                forward::discover(repo()?, &index, &store, head, nodes, now)
             })()
             .unwrap_or_default()
         } else {
@@ -577,9 +565,9 @@ impl MemoraService {
                     let store = self.knowledge()?;
                     let revision = store.revision()?;
                     ensure!(revision > 0, "Domain IR index has not been built");
-                    let allowed = repo.evidence_paths()?;
+                    let allowed = repo()?.evidence_paths()?;
                     let (nodes, relations, mut rejected) = match &review {
-                        Some(review) => review.knowledge(&repo, &store, now)?,
+                        Some(review) => review.knowledge(repo()?, &store, now)?,
                         None => {
                             let mut nodes = std::mem::take(&mut forward.nodes);
                             let (_, matched) = DomainEvidenceProvider.retrieve(
@@ -611,7 +599,7 @@ impl MemoraService {
                     };
                     let mut items = Vec::new();
                     for node in nodes {
-                        if !source_current(repo.root(), &node, &allowed)
+                        if !source_current(repo()?.root(), &node, &allowed)
                             || memora_storage::sensitive(&node.summary)
                         {
                             rejected += 1;
@@ -669,7 +657,7 @@ impl MemoraService {
                         .find(|m| m.id.to_string() == candidate.reference.record)
                         .context("missing memory version")?;
                     ensure!(
-                        self.matches_active(record.id, &record.content, now)?,
+                        self.matches_delivery(record.id, &record.content, now)?,
                         "approved memory changed during retrieval"
                     );
                     saved_memories.push(record.id);
@@ -681,7 +669,7 @@ impl MemoraService {
                 .any(|item| item.reference.provider == EvidenceSource::Knowledge)
             {
                 let store = self.knowledge()?;
-                let allowed = repo.evidence_paths()?;
+                let allowed = repo()?.evidence_paths()?;
                 for candidate in output
                     .evidence
                     .iter()
@@ -689,7 +677,7 @@ impl MemoraService {
                 {
                     if candidate.kind == "relation" {
                         review::verify_relation(
-                            &repo,
+                            repo()?,
                             &store,
                             candidate,
                             &allowed,
@@ -705,10 +693,10 @@ impl MemoraService {
                     ensure!(
                         node.digest == candidate.reference.revision
                             && candidate.reference.digest.as_deref() == Some(&node.source_digest)
-                            && source_current(repo.root(), &node, &allowed)
+                            && source_current(repo()?.root(), &node, &allowed)
                             && (review.is_none()
                                 || review::node_is_committed(
-                                    &repo,
+                                    repo()?,
                                     &node,
                                     output.head.as_deref()
                                 )?),
@@ -720,12 +708,12 @@ impl MemoraService {
                 let head = output.head.as_deref().context("missing review HEAD")?;
                 for item in output.evidence.iter().filter(|item| item.handle.is_some()) {
                     ensure!(
-                        review::verify_excerpt(&repo, head, item)?,
+                        review::verify_excerpt(repo()?, head, item)?,
                         "review source does not match committed HEAD"
                     );
                 }
                 ensure!(
-                    repo.tracked_checkout_clean()?,
+                    repo()?.tracked_checkout_clean()?,
                     "tracked checkout changed during review"
                 );
             }
@@ -735,7 +723,7 @@ impl MemoraService {
                 .filter(|e| e.kind.starts_with("domain_linked_"))
             {
                 let store = self.knowledge()?;
-                let allowed = repo.evidence_paths()?;
+                let allowed = repo()?.evidence_paths()?;
                 let support = forward
                     .support
                     .iter()
@@ -743,7 +731,7 @@ impl MemoraService {
                     .map(|(_, relation)| relation)
                     .context("missing evidence route")?;
                 review::verify_relation(
-                    &repo,
+                    repo()?,
                     &store,
                     support,
                     &allowed,
@@ -752,7 +740,12 @@ impl MemoraService {
                 )?;
             }
             ensure!(
-                repo.head()? == output.head,
+                repository
+                    .as_ref()
+                    .map(GitRepo::head)
+                    .transpose()?
+                    .flatten()
+                    == output.head,
                 "workspace changed during retrieval"
             );
             Ok(saved_memories)
@@ -768,10 +761,16 @@ impl MemoraService {
                 },
             );
         }
-        let saved_memories = verified?;
-        nav.adopt_task(pending, &handles);
-        for id in saved_memories {
-            let _ = self.record_vitality(id, "memory.recall", output.head.as_deref(), plan.q, now);
+        let saved_memories = verified.context(ChangedDuringAssembly)?;
+        if let Some(nav) = nav {
+            nav.adopt_task(pending, &handles);
+            self.record_delivery(
+                saved_memories,
+                "memory.recall",
+                output.head.as_deref(),
+                plan.q,
+                now,
+            );
         }
         Ok(output)
     }

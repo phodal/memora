@@ -80,6 +80,8 @@ pub use memora_storage::sensitive;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
+    /// Unreviewed source material in the local library projection.
+    Source,
     Pending,
     Active,
     Superseded,

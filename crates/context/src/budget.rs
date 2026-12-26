@@ -3,19 +3,19 @@ use anyhow::{Result, ensure};
 use memora_code::token_count;
 use serde::Serialize;
 
-pub(crate) const MIN_BUDGET_BYTES: usize = 1024;
-pub(crate) const MAX_BUDGET_BYTES: usize = 65536;
-pub(crate) const MIN_BUDGET_TOKENS: usize = 512;
-pub(crate) const MAX_BUDGET_TOKENS: usize = 32768;
+pub const MIN_BUDGET_BYTES: usize = 1024;
+pub const MAX_BUDGET_BYTES: usize = 65536;
+pub const MIN_BUDGET_TOKENS: usize = 512;
+pub const MAX_BUDGET_TOKENS: usize = 32768;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BudgetLimits {
-    pub(crate) bytes: usize,
-    pub(crate) tokens: Option<usize>,
+pub struct BudgetLimits {
+    pub bytes: usize,
+    pub tokens: Option<usize>,
 }
 
 impl BudgetLimits {
-    pub(crate) fn new(bytes: usize, tokens: Option<usize>) -> Result<Self> {
+    pub fn new(bytes: usize, tokens: Option<usize>) -> Result<Self> {
         ensure!(
             (MIN_BUDGET_BYTES..=MAX_BUDGET_BYTES).contains(&bytes),
             "expected budget {MIN_BUDGET_BYTES}..{MAX_BUDGET_BYTES} bytes"
@@ -29,13 +29,13 @@ impl BudgetLimits {
 
     /// Return remaining token headroom if `value` fits within both byte and
     /// optional token limits, or `None` if either limit is exceeded.
-    pub(crate) fn remaining_tokens<T: Serialize>(
+    pub fn remaining_tokens<T: Serialize>(
         &self,
         value: &mut T,
         get_used: impl Fn(&T) -> usize,
         set_used: impl Fn(&mut T, usize),
     ) -> Result<Option<usize>> {
-        let wire = memora_context::evidence::measure_fixed_point(value, get_used, set_used)?;
+        let wire = crate::evidence::measure_fixed_point(value, get_used, set_used)?;
         if wire.len() > self.bytes {
             return Ok(None);
         }
@@ -45,7 +45,7 @@ impl BudgetLimits {
         })
     }
 
-    pub(crate) fn fits_envelope<T: Serialize>(
+    pub fn fits_envelope<T: Serialize>(
         &self,
         value: &mut T,
         get_used: impl Fn(&T) -> usize,

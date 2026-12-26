@@ -5,10 +5,16 @@ use memora_handoff::{
     WorkHandoff, WorkHandoffStatus, WorkHandoffView, WorkStore,
 };
 
+enum PageAccess {
+    Local,
+    Agent { code_enabled: bool },
+}
+
 struct PackStatus {
     freshness: memora_handoff::PackFreshness,
     invalid_domain: bool,
     invalid_memory: bool,
+    invalid_session: bool,
 }
 
 impl MemoraService {
@@ -68,10 +74,81 @@ impl MemoraService {
         max_bytes: Option<usize>,
         now: i64,
     ) -> Result<ContextPage> {
+        self.read_handoff_page(
+            handoff_id,
+            section,
+            cursor,
+            max_bytes,
+            now,
+            PageAccess::Local,
+        )
+    }
+
+    /// Remote tools must not inherit the local session-reading capability.
+    pub fn agent_handoff_context(
+        &self,
+        handoff_id: &str,
+        section: Option<&str>,
+        cursor: Option<&str>,
+        max_bytes: Option<usize>,
+        code_enabled: bool,
+        now: i64,
+    ) -> Result<ContextPage> {
+        self.read_handoff_page(
+            handoff_id,
+            section,
+            cursor,
+            max_bytes,
+            now,
+            PageAccess::Agent { code_enabled },
+        )
+    }
+
+    fn read_handoff_page(
+        &self,
+        handoff_id: &str,
+        section: Option<&str>,
+        cursor: Option<&str>,
+        max_bytes: Option<usize>,
+        now: i64,
+        access: PageAccess,
+    ) -> Result<ContextPage> {
         let mut page = self
             .work_store()?
             .context(handoff_id, section, cursor, max_bytes, now)?;
         let status = self.pack_status(&page.context_pack_id, now)?;
+        if matches!(
+            access,
+            PageAccess::Agent {
+                code_enabled: false
+            }
+        ) && matches!(page.section.as_str(), "all" | "code_context" | "evidence")
+        {
+            let pack = self.work_store()?.pack(&page.context_pack_id)?;
+            anyhow::ensure!(
+                pack.content.code_context.is_empty()
+                    && !pack
+                        .content
+                        .evidence
+                        .iter()
+                        .any(|e| e.kind == "code_symbol"),
+                "code access required"
+            );
+        }
+        if matches!(page.section.as_str(), "all" | "progress" | "evidence") {
+            anyhow::ensure!(
+                !status.invalid_session,
+                "stale_session: refresh the handoff"
+            );
+            if matches!(access, PageAccess::Agent { .. }) {
+                let content = self.work_store()?.pack(&page.context_pack_id)?.content;
+                anyhow::ensure!(
+                    content.progress.get("session_evidence").is_none()
+                        && !content.evidence.iter().any(|e| e.kind == "session"),
+                    "local session access required"
+                );
+            }
+        }
         if status.invalid_domain
             && matches!(page.section.as_str(), "all" | "domain_context" | "evidence")
         {
@@ -81,6 +158,60 @@ impl MemoraService {
             && matches!(page.section.as_str(), "all" | "memory_context" | "evidence")
         {
             anyhow::bail!("stale_memory: refresh the handoff before reading superseded memory");
+        }
+        // Preparation, retries and discarded candidates are not deliveries.
+        // For sliced JSON, count a memory on the page containing its final byte.
+        if matches!(
+            page.section.as_str(),
+            "all" | "memory_context" | "domain_context"
+        ) {
+            let pack = self.work_store()?.pack(&page.context_pack_id)?;
+            let mut delivered = Vec::new();
+            let bounds = page.content["offset"]
+                .as_u64()
+                .zip(page.content["text"].as_str())
+                .map(|(offset, text)| (offset as usize, offset as usize + text.len()));
+            let encoded = if bounds.is_some() {
+                Some(serde_json::to_string(&memora_handoff::section_value(
+                    &pack.content,
+                    &page.section,
+                )?)?)
+            } else {
+                None
+            };
+            for (section, records) in [
+                ("memory_context", &pack.content.memory_context),
+                ("domain_context", &pack.content.domain_context),
+            ] {
+                if page.section != "all" && page.section != section {
+                    continue;
+                }
+                for item in records {
+                    let Some(id) = item["memory_id"]
+                        .as_i64()
+                        .or_else(|| item["source"]["memory_id"].as_i64())
+                    else {
+                        continue;
+                    };
+                    if let (Some((start, end)), Some(wire)) = (bounds, &encoded) {
+                        let fragment = serde_json::to_string(item)?;
+                        let Some(pos) = wire.find(&fragment) else {
+                            continue;
+                        };
+                        if !(start < pos + fragment.len() && pos + fragment.len() <= end) {
+                            continue;
+                        }
+                    }
+                    delivered.push(id);
+                }
+            }
+            self.record_delivery(
+                delivered,
+                "handoff.context",
+                pack.content.revision.base_commit.as_deref(),
+                handoff_id,
+                now,
+            );
         }
         page.freshness = status.freshness;
         Ok(page)
@@ -212,6 +343,19 @@ impl MemoraService {
     fn pack_status(&self, pack_id: &str, now: i64) -> Result<PackStatus> {
         let pack = self.work_store()?.pack(pack_id)?;
         let revision = &pack.content.revision;
+        let mut invalid_session = false;
+        if let Some(items) = pack.content.progress["session_evidence"].as_array() {
+            for item in items {
+                let current = self.source_session_revision(
+                    item["occurrence"].as_i64().unwrap_or(0),
+                    item["session_ref"].as_str().unwrap_or(""),
+                )?;
+                if current.is_none() || current.as_deref() != item["revision"].as_str() {
+                    invalid_session = true;
+                    break;
+                }
+            }
+        }
         let mut invalid_domain = false;
         let mut invalid_memory = false;
 
@@ -231,10 +375,24 @@ impl MemoraService {
                     invalid_domain = true;
                     break;
                 };
-                if !knowledge.node_at(id, now)?.is_some_and(|n| {
-                    n.provenance.review_state.eligible()
-                        && Some(n.digest.as_str()) == item["digest"].as_str()
-                }) {
+                let Some(node) = knowledge.node_at(id, now)? else {
+                    invalid_domain = true;
+                    break;
+                };
+                if let Some(memory_id) = node.memory_id {
+                    let record = self.store.explain(memory_id, now)?.memory;
+                    if item["memory_id"].as_i64() != Some(memory_id)
+                        || item["content_digest"]
+                            != crate::retrieval::providers::content_digest(&record.content)
+                        || !self.matches_delivery(memory_id, &record.content, now)?
+                    {
+                        invalid_domain = true;
+                        break;
+                    }
+                }
+                if !node.provenance.review_state.eligible()
+                    || Some(node.digest.as_str()) != item["digest"].as_str()
+                {
                     invalid_domain = true;
                     break;
                 }
@@ -249,6 +407,23 @@ impl MemoraService {
                 }
             }
         }
+        // Older snapshots may have retained a locator after dropping its item.
+        for reference in pack.content.evidence.iter().filter(|e| e.kind == "memory") {
+            let id = &reference.locator["memory_id"];
+            if !pack
+                .content
+                .memory_context
+                .iter()
+                .any(|i| i["memory_id"] == *id)
+                && !pack
+                    .content
+                    .domain_context
+                    .iter()
+                    .any(|i| i["source"]["memory_id"] == *id)
+            {
+                invalid_memory = true;
+            }
+        }
         let memory_changed = match &revision.memory_watermark {
             Some(saved) => *saved != self.current_memory_watermark(now)?,
             None => false,
@@ -257,7 +432,8 @@ impl MemoraService {
             let root = std::path::Path::new(self.store.project());
             matches!(memora_handoff::detect_head(root), Ok(Some(local)) if local != *head)
         });
-        let freshness = if invalid_memory
+        let freshness = if invalid_session
+            || invalid_memory
             || invalid_domain
             || memory_changed
             || head_changed
@@ -271,6 +447,7 @@ impl MemoraService {
             freshness,
             invalid_domain,
             invalid_memory,
+            invalid_session,
         })
     }
 
@@ -295,9 +472,9 @@ impl MemoraService {
                 Ok(!ranges.is_empty()
                     && item["content_digest"] == digest
                     && render(source, &ranges).as_deref() == Some(summary)
-                    && self.store.matches_active(id, source, now)?)
+                    && self.matches_delivery(id, source, now)?)
             }
-            (Some(id), Some(summary)) => self.store.matches_active(id, summary, now),
+            (Some(id), Some(summary)) => self.matches_delivery(id, summary, now),
             _ => Ok(false),
         }
     }

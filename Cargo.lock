@@ -2641,6 +2641,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "memora-model",
+ "memora-source",
  "memora-storage",
  "rusqlite",
  "serde",
@@ -2702,6 +2703,21 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "memora-source"
+version = "0.0.2"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "memora-storage",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "walkdir",
+ "zstd",
 ]
 
 [[package]]

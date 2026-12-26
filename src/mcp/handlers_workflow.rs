@@ -218,6 +218,12 @@ impl Server {
                 .map(|native_session_id| bound_session_ref(&self.actor, native_session_id))
         });
         self.call(|db: &mut MemoraService| {
+            anyhow::ensure!(
+                !p.context_request
+                    .as_ref()
+                    .is_some_and(|r| r.include_sessions == Some(true)),
+                "local session access required"
+            );
             db.work_handoff_prepare(
                 &self.actor,
                 &PrepareRequest {
@@ -306,11 +312,12 @@ impl Server {
     )]
     fn work_context(&self, Parameters(p): Parameters<WorkContext>) -> Reply {
         self.call(|db: &mut MemoraService| {
-            db.work_handoff_context(
+            db.agent_handoff_context(
                 &p.handoff_id,
                 p.section.as_deref(),
                 p.cursor.as_deref(),
                 p.max_bytes,
+                self.code.is_some(),
                 now(),
             )
         })

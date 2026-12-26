@@ -221,13 +221,13 @@ impl MemoraService {
         let mut recall = ContextRequest::new(query, request.budget_bytes.min(4_096));
         recall.files = request.files.clone();
         recall.symbols = request.symbols.clone();
-        let context = self.recall(&recall, now)?;
+        let context = self.deliver(&recall, now)?;
         let mut items = Vec::new();
         let mut evidence = Vec::new();
         let mut watermark = blake3::Hasher::new();
         for &id in &context.selected {
             let explained = self.explain(id, now)?;
-            if explained.memory.state != State::Active {
+            if !self.matches_delivery(id, &explained.memory.content, now)? {
                 continue;
             }
             let Some(content) = context.memory_content(id, &explained.memory.content) else {
@@ -364,6 +364,14 @@ impl MemoraService {
                     "source": node.provenance.source, "digest": node.digest,
                     "origin": node.provenance.origin
                 });
+                if let Some(id) = node.memory_id {
+                    let current = self.store.explain(id, now)?.memory;
+                    if !self.matches_delivery(id, &current.content, now)? {
+                        continue;
+                    }
+                    item["memory_id"] = json!(id);
+                    item["content_digest"] = json!(content_digest(&current.content));
+                }
                 if node.is_code_claim() {
                     let Some(receipt) = knowledge.approval(&node)? else {
                         continue;
@@ -439,9 +447,9 @@ impl MemoraService {
             .source_session
             .as_ref()
             .and_then(|session| session.imported_session_ref.clone());
-        if imported.is_none() {
+        let Some(imported) = imported else {
             return Ok((Vec::new(), Vec::new()));
-        }
+        };
         let hits = SessionEvidenceProvider.retrieve(
             self,
             SessionEvidenceQuery {
@@ -454,7 +462,15 @@ impl MemoraService {
         let mut items = Vec::new();
         let mut evidence = Vec::new();
         for hit in hits {
+            if memora_handoff::imported_session_token(&hit.agent, &hit.session) != imported {
+                continue;
+            }
+            let Some(revision) = self.source_session_revision(hit.occurrence, &imported)? else {
+                continue;
+            };
             items.push(json!({
+                "occurrence":hit.occurrence,
+                "revision": revision,
                 "agent": hit.agent,
                 "session_ref": memora_handoff::imported_session_token(&hit.agent, &hit.session),
                 "role": hit.role,
@@ -474,6 +490,33 @@ impl MemoraService {
             });
         }
         Ok((items, evidence))
+    }
+
+    pub(crate) fn source_session_revision(
+        &self,
+        occurrence: i64,
+        token: &str,
+    ) -> Result<Option<String>> {
+        let row = self
+            .connection()
+            .query_row(
+                "SELECT agent,path,position,revision FROM source_record
+            WHERE project=? AND occurrence=? AND live AND role IN ('user','assistant')",
+                rusqlite::params![self.project(), occurrence],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(row.and_then(|(agent, path, position, revision)| {
+            let name = memora_memory::source::session::session_name(&agent, &path, &position);
+            (memora_handoff::imported_session_token(&agent, &name) == token).then_some(revision)
+        }))
     }
 
     fn workspace_snapshot(

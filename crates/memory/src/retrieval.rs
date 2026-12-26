@@ -1,14 +1,45 @@
 //! Lexical matches plus local model vocabulary, filtered before ranking.
-use anyhow::Result;
-use memora_memory::{
+use crate::{
     Memory,
     domain::query,
     passage,
     store::{READ, SCOPED, memory},
 };
+use anyhow::Result;
 use rusqlite::{Connection, params};
 use std::collections::{BTreeSet, HashMap};
 
+#[derive(Debug, Default)]
+pub struct MemoryRecallRequest {
+    pub task: String,
+    /// Exact relative paths and identifiers. Never opened or mixed into lexical terms.
+    pub files: Vec<String>,
+    pub symbols: Vec<String>,
+    pub budget: usize,
+    pub limit: Option<usize>,
+}
+impl MemoryRecallRequest {
+    // The ranker should see the same hints that nominated a candidate.
+    // Use the same sensitivity check on the full query before any inference.
+    #[cfg(feature = "local-model")]
+    pub fn model_query(&self) -> String {
+        let mut task = self.task.clone();
+        for hint in self.files.iter().chain(&self.symbols) {
+            task.push(' ');
+            task.push_str(hint);
+        }
+        task
+    }
+    pub fn new(task: impl Into<String>, budget: usize) -> Self {
+        Self {
+            task: task.into(),
+            budget,
+            ..Default::default()
+        }
+    }
+}
+
+pub const RERANK_POOL: usize = 16;
 pub fn terms(s: &str) -> BTreeSet<String> {
     terms_from_chars(s.chars().take(4096))
 }
@@ -74,7 +105,7 @@ pub fn terms_from_chars(chars: impl Iterator<Item = char>) -> BTreeSet<String> {
     words
 }
 
-pub(crate) const MIN_SIMILARITY: f32 = 0.44;
+pub const MIN_SIMILARITY: f32 = 0.44;
 // Cross-language queries often have no literal overlap with the right summary.
 // Protect both semantic routes before the bounded cross-encoder pass.
 const SUMMARY_FLOOR: f32 = 0.40;
@@ -137,7 +168,7 @@ impl Neighbors {
 
 #[derive(Default, Clone, serde::Serialize)]
 pub struct Signals {
-    pub strength: memora_memory::Strength,
+    pub strength: crate::Strength,
     pub lexical_rank: Option<usize>,
     pub overlap: usize,
     pub file: bool,
@@ -162,7 +193,7 @@ fn is_zero(value: &i32) -> bool {
     *value == 0
 }
 
-pub(crate) fn anchors(text: &str, request: &crate::ContextRequest) -> (bool, bool) {
+pub fn anchors(text: &str, request: &crate::MemoryRecallRequest) -> (bool, bool) {
     let mut file = false;
     let mut symbol = false;
     if !request.files.is_empty() {
@@ -188,7 +219,7 @@ pub(crate) fn anchors(text: &str, request: &crate::ContextRequest) -> (bool, boo
 fn locus_hit(
     db: &Connection,
     memory_id: i64,
-    request: &crate::ContextRequest,
+    request: &crate::MemoryRecallRequest,
 ) -> Result<(bool, bool)> {
     if request.files.is_empty() && request.symbols.is_empty() {
         return Ok((false, false));
@@ -227,15 +258,15 @@ fn locus_hit(
     Ok((file, symbol))
 }
 
-pub(crate) struct Ranked {
+pub struct Ranked {
     pub memory: Memory,
     pub signals: Signals,
 }
 
-pub(crate) fn blend(
+pub fn blend(
     db: &Connection,
     project: &str,
-    request: &crate::ContextRequest,
+    request: &crate::MemoryRecallRequest,
     now: i64,
     mixed: bool,
     scores: &HashMap<i64, f32>,
@@ -317,8 +348,8 @@ pub(crate) fn blend(
         };
         let confirmed_at = m.valid_from.unwrap_or(m.observed_at);
         let (demotion, lifecycle, vitality, drift, reasons) =
-            memora_memory::lifecycle::ranking_signals(db, m.id, confirmed_at, now)?;
-        let strength = memora_memory::Strength::load(db, project, m.id)?;
+            crate::lifecycle::ranking_signals(db, m.id, confirmed_at, now)?;
+        let strength = crate::Strength::load(db, project, m.id)?;
         let score = dense
             + strength.bonus()
             + i32::from(file) * 2200
@@ -373,8 +404,8 @@ pub(crate) fn blend(
 #[cfg(test)]
 mod ranking_tests {
     use super::*;
-    use memora_memory::lifecycle::STALE_AFTER;
-    use memora_memory::{Kind, MemoryStore, Proposal, Review};
+    use crate::lifecycle::STALE_AFTER;
+    use crate::{Kind, MemoryStore, Proposal, Review};
 
     #[test]
     fn stale_vitality_demotes_confirmed_recall() -> Result<()> {
@@ -404,7 +435,7 @@ mod ranking_tests {
         let ranked = blend(
             db.connection(),
             db.project(),
-            &crate::ContextRequest::new("retry bounded", 4096),
+            &crate::MemoryRecallRequest::new("retry bounded", 4096),
             later,
             false,
             &HashMap::new(),
@@ -418,11 +449,11 @@ mod ranking_tests {
 #[cfg(all(test, feature = "local-model"))]
 mod tests {
     use super::*;
-    use memora_memory::{Kind, MemoryStore, Proposal};
+    use crate::{Kind, MemoryStore, Proposal};
 
     #[test]
     fn dense_scores_cannot_override_review() -> Result<()> {
-        use memora_memory::Review;
+        use crate::Review;
         let dir = tempfile::tempdir()?;
         std::fs::write(
             dir.path().join("AGENTS.md"),
@@ -432,10 +463,11 @@ mod tests {
         db.scan(dir.path(), false, 1)?;
         let id = |q| db.search(Some(q), None, 1, 1).map(|hits| hits[0].id);
         let (approved, pending, rejected) = (id("approved")?, id("candidate")?, id("refused")?);
+        db.propose_source(pending, "owner", 1)?;
         db.review(approved, Review::Approve, "owner", 2)?;
         db.review(rejected, Review::Reject, "owner", 2)?;
         let scores = HashMap::from([(approved, 0.61), (pending, 0.85), (rejected, 0.98)]);
-        let task = crate::ContextRequest::new("unrelated", 4096);
+        let task = crate::MemoryRecallRequest::new("unrelated", 4096);
         let ids = |mixed| -> Result<Vec<_>> {
             Ok(
                 blend(db.connection(), db.project(), &task, 3, mixed, &scores)?
@@ -481,7 +513,7 @@ mod tests {
             Ok(blend(
                 db.connection(),
                 db.project(),
-                &crate::ContextRequest::new("migration rollback", 4096),
+                &crate::MemoryRecallRequest::new("migration rollback", 4096),
                 2,
                 true,
                 scores,
@@ -495,7 +527,7 @@ mod tests {
         let results = run(&scores)?;
         let ids = results
             .iter()
-            .take(crate::rerank::POOL)
+            .take(RERANK_POOL)
             .map(|m| m.id)
             .collect::<Vec<_>>();
         assert!(ids.contains(&brief) && ids.contains(&dense));

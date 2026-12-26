@@ -49,6 +49,7 @@ impl KnowledgeMemory {
             "stale"
         } else {
             match self.state {
+                State::Source => "source",
                 State::Pending => "pending",
                 State::Active => "active",
                 State::Superseded => "superseded",
@@ -73,10 +74,15 @@ pub fn list_extractable(db: &Connection, project: &str) -> Result<Vec<KnowledgeM
     if !schema_ready(db)? {
         return Ok(Vec::new());
     }
-    let sql = if view_exists(db, "supported_memory")? {
+    let view = if view_exists(db, "supported_memory_v2")? {
+        "supported_memory_v2"
+    } else {
+        "supported_memory"
+    };
+    let sql = if view_exists(db, view)? {
         format!(
             "SELECT m.id, m.kind, m.content, m.state, m.valid_until, m.sources, m.missing_support
-             FROM supported_memory m
+             FROM {view} m
              WHERE m.project=? AND m.kind IN {EXTRACTABLE_KINDS}
              ORDER BY m.id"
         )
@@ -98,10 +104,16 @@ pub fn get(db: &Connection, project: &str, id: i64) -> Result<Option<KnowledgeMe
     if !schema_ready(db)? {
         return Ok(None);
     }
-    let sql = if view_exists(db, "supported_memory")? {
-        "SELECT state, valid_until, sources, missing_support, kind, content
-         FROM supported_memory WHERE project=? AND id=?"
-            .to_string()
+    let view = if view_exists(db, "supported_memory_v2")? {
+        "supported_memory_v2"
+    } else {
+        "supported_memory"
+    };
+    let sql = if view_exists(db, view)? {
+        format!(
+            "SELECT state, valid_until, sources, missing_support, kind, content
+         FROM {view} WHERE project=? AND id=?"
+        )
     } else {
         "SELECT state, valid_until, 1, 0, kind, content
          FROM memory WHERE project=? AND id=?"

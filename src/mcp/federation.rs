@@ -34,6 +34,7 @@ impl Server {
         });
         let mut pending = Vec::new();
         let mut pages = Vec::new();
+        let mut deliveries = Vec::new();
         let mut projects = HashSet::new();
         for name in names {
             let db = self.workspace_service(name)?;
@@ -45,7 +46,7 @@ impl Server {
         for name in names {
             let db = self.workspace_service(name)?;
             let mut nav = NavigationSession::default();
-            pages.push(db.task_context_with_tokens(
+            let (page, delivery) = db.prepare_task_context(
                 TaskRequest {
                     query: &p.query,
                     intent: p.intent.as_deref().unwrap_or("auto"),
@@ -57,12 +58,15 @@ impl Server {
                 &mut nav,
                 now(),
                 p.budget_tokens,
-            )?);
+            )?;
+            pages.push(page);
+            deliveries.push(delivery);
             pending.push(nav);
         }
         let (text, handles) = merge(&p.query, &mut pages, bytes, p.budget_tokens)?;
-        for (page, session) in pages.iter().zip(&pending) {
+        for ((page, session), delivery) in pages.iter().zip(&pending).zip(&deliveries) {
             let db = self.workspace_service(&page.workspace)?;
+            delivery.verify(&db, page, now())?;
             session.verify_task_files(db.project(), &handles)?;
             ensure!(
                 GitRepo::open(db.project())?.head()? == page.head,
@@ -75,6 +79,11 @@ impl Server {
             .map_err(|_| anyhow::anyhow!("navigation unavailable"))?;
         for session in pending {
             nav.adopt_task(session, &handles);
+        }
+        drop(nav);
+        for (page, delivery) in pages.iter().zip(deliveries) {
+            let db = self.workspace_service(&page.workspace)?;
+            delivery.record(&db, page, &p.query, now());
         }
         Ok(text)
     }
@@ -176,6 +185,14 @@ fn merge(
     // Re-encode the surviving selection so the returned JSON matches the
     // restored omitted counters even when the last candidate missed the budget.
     text = encode(&mut out)?.unwrap_or(text);
+    // Keep exactly the surviving memory rows for final authorization and receipts.
+    for row in out["evidence"].as_array_mut().unwrap().drain(..) {
+        if row["source"] == "approved_memory"
+            && let Some(page) = pages.iter_mut().find(|p| row["workspace"] == p.workspace)
+        {
+            page.evidence.push(row);
+        }
+    }
     Ok((text, handles))
 }
 

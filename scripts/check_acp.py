@@ -61,7 +61,8 @@ def check(folder):
     cli = ["target/debug/memora", "--db", folder / "test.db",
            "--home", folder, "--project", project]
     subprocess.check_output([*cli, "scan"])
-    memory = json.loads(subprocess.check_output([*cli, "inbox"]))[0]["id"]
+    assert not json.loads(subprocess.check_output([*cli, "inbox"]))
+    memory = json.loads(subprocess.check_output([*cli, "search", "synthetic"]))[0]["id"]
     command = f'"{sys.executable}" "{Path(__file__).resolve()}" agent'
     server = subprocess.Popen([*cli, "web"], stdout=subprocess.PIPE, text=True,
                               env=dict(os.environ, MEMORA_ACP_AGENT=command))
@@ -146,6 +147,9 @@ def check_server(folder):
     cli = ["target/debug/memora", "--db", folder / "test.db",
            "--home", folder, "--project", project]
     subprocess.check_output([*cli, "scan"])
+    assert not json.loads(subprocess.check_output([*cli, "inbox"]))
+    source = json.loads(subprocess.check_output([*cli, "search", "ACP"]))[0]["id"]
+    subprocess.check_output([*cli, "propose-source", str(source)])
     inbox = json.loads(subprocess.check_output([*cli, "inbox"]))
     assert inbox, inbox
     subprocess.check_output([*cli, "review", str(inbox[0]["id"]), "approve"])

@@ -1,5 +1,7 @@
 # Memora 的边界、数据流与演进
 
+本文描述当前实现。职责划分、旧数据迁移和分阶段验收见 [Source、Memory 与 Context 的领域模型和架构调整](source-memory-context.md)。
+
 ## 一个项目，两种读者
 
 人需要查找原始历史，判断证据是否充分。Agent 只需要获得这次任务可以使用的片段。两者共用一个绑定项目的运行时服务，开放的读取范围不同。多客户端只需各自运行 stdio 进程，使用同一 SQLite 文件。嵌入其他宿主时直接使用 Rust 库：兼容入口是 `Center`，统一入口是 `MemoraService`。
@@ -41,6 +43,7 @@ flowchart TD
     subgraph L1[L1 领域引擎]
         CTX[memora-context]
         MEM[memora-memory]
+        SRC[memora-source]
         KNOW[memora-knowledge]
         CODE[memora-code]
         DEC[memora-decision]
@@ -71,6 +74,8 @@ flowchart TD
     CTX --> LLM
     KNOW --> MEM
     KNOW --> STORE
+    MEM --> SRC
+    SRC --> STORE
     MEM --> STORE
     CODE --> STORE
     HANDOFF --> STORE
@@ -83,7 +88,8 @@ flowchart TD
 |---|---|---|---|
 | L0 | [memora-storage](../crates/storage/src/lib.rs) | 共享 SQLite 连接、schema 应用、通用 ID、时间戳与敏感内容过滤 | `open` / `apply_sql` / `sensitive` |
 | L0 | [memora-model](../crates/model/src/lib.rs) | 本机 llama-server 的 chat / embedding / rerank 客户端、归一化向量与本机端口配置 | `Client`、`Chat`、`Embed`、`Rerank`、`Unit`、`Settings` |
-| L1 | [memora-memory](../crates/memory/src/lib.rs) | [采集](../crates/memory/src/collect.rs)、[领域规则](../crates/memory/src/domain.rs)、[证据与审核](../crates/memory/src/store.rs)、可选的本机整理和索引 | `MemoryStore` |
+| L1 | [memora-source](../crates/source/src/lib.rs) | [采集与增量同步](../crates/source/src/collect.rs)、版本引用、[会话窗口](../crates/source/src/session.rs) | `SourceStore` |
+| L1 | [memora-memory](../crates/memory/src/lib.rs) | [导入兼容与迁移](../crates/memory/src/collect.rs)、[领域规则](../crates/memory/src/domain.rs)、[证据与审核](../crates/memory/src/store.rs)、可选的本机整理和索引 | `MemoryStore` |
 | L1 | [memora-code](../crates/code/src/lib.rs) | [语法解析](../crates/code/src/parse.rs)、增量索引、[符号与调用搜索](../crates/code/src/search.rs) | `CodeIndex` |
 | L1 | [memora-decision](../crates/decision/src/lib.rs) | 无存储与运行时依赖的决策 / GAR 规则内核 | `DecisionLoop` |
 | L1 | [memora-knowledge](../crates/knowledge/src/lib.rs) | Domain IR 节点与有向关系、来源与审核状态、从文档 / crate / 记忆 / 符号确定性抽取 | `KnowledgeStore` |
@@ -260,7 +266,7 @@ macOS 主进程请求 Metal 卸载。在至少 8 个 CPU 核心的 Apple Silicon
 | Cursor | `.cursor/projects/<slug>/agent-transcripts`、.cursorrules 与 rules | 转录只带角色时使用精确目录名。路径压平可能重名，需由人核对，未读编辑器全局数据库 |
 | Pi | `.pi/agent/sessions` | 核对 session.cwd，只取用户和助手消息，跳过思考与工具结果 |
 | OpenCode | `.local/share/opencode/opencode.db` | 只读连接，session.directory 精确匹配，按 session、message、part 关联，忽略合成消息和非文本 part |
-| 项目 | AGENTS.md、.agents/skills 中的 Markdown | 逐行生成候选，不能保留所有跨行语义。未执行技能脚本 |
+| 项目 | AGENTS.md、.agents/skills 中的 Markdown | 逐行提取来源记录，不能保留所有跨行语义。未执行技能脚本 |
 
 默认按目录绝对路径精确隔离。不会按项目名、正文提及、远程仓库 URL 或相邻 worktree 推断项目归属。Cursor 等目录映射具有歧义的来源，未来应加入显式目录确认。个人范围与全局范围需要单独的授权和检索入口，禁止自动放宽查询。
 
@@ -268,17 +274,20 @@ macOS 主进程请求 Metal 卸载。在至少 8 个 CPU 核心的 Apple Silicon
 
 1. 普通或解压后的 JSONL 只处理以换行结束的前缀，位置为解压后字节偏移。尾行暂存于源文件。完整行 JSON 损坏会令该来源本次失败。
 2. BLAKE3 摘要相同则跳过。已处理前缀一致时，恢复 cwd，仅解析后缀。截断、重写、Markdown 或 OpenCode 投影变动时，按来源撤下旧证据再写入当前快照。删除文件在复扫时撤下。
-3. 每个来源一次事务，证据、正文、FTS 和检查点共同提交。失败保留最近一次成功快照，其他来源继续。失败报告需要处理，当前版本没有在每次召回时重读外部文件。
+3. 每个来源一次事务，校验同步代次后共同提交位置、正文、来源 FTS 和检查点。失败保留最近一次成功快照，其他来源继续。失败报告需要处理，当前版本没有在每次召回时重读外部文件。
 4. 文件仍按单文件读入内存并复算摘要。OpenCode 重读项目文本投影以捕获原地修改。这里的增量体现在解析与写入。大库下一步按块读取、记录文件身份和块摘要，SQLite 按稳定主键与更新时间复查并周期性对账。
 5. Watch 复用 scan。未来 Hook 仅通知来源发生变化，交给同一个扫描入口推进检查点。无需把私有事件透传给 MCP。
 
 ## 记忆模型与治理
 
-[SQLite 表定义](../crates/memory/src/schema.sql) 是持久化契约。
+[来源表](../crates/source/src/schema.sql)、[记忆表](../crates/memory/src/schema.sql) 和[支持关系与兼容视图](../crates/memory/src/sources.sql) 共同定义持久化契约。
 
 | 对象 | 责任 |
 |---|---|
-| memory | 项目、指纹、六类记忆、正文、可选单值主题、状态、首次观察时间、有效期及替代目标 |
+| source_binding / source_cursor | 每个项目、Agent 和文件的同步代次与断点 |
+| source_document / source_record | 按项目、类别、摘要复用正文，独立保存各个位置和版本 |
+| memory_support / memory_source_ref | 提案时选定的来源分组与每组可替代的版本引用 |
+| memory | 项目、指纹、记忆类型、正文、可选单值主题、状态、首次观察时间、有效期及替代目标 |
 | evidence | Agent、文件、位置、角色、原始事件时间、提取文本摘要、是否仍在快照中。会话通常由文件名标识，OpenCode 用 session 与 part ID |
 | support | 人工摘要到一条或多条原始观察的引用。避免摘要互相引用 |
 | checkpoint | 每个项目、Agent、来源的摘要、偏移与最后 cwd |
@@ -293,9 +302,9 @@ macOS 主进程请求 Metal 卸载。在至少 8 个 CPU 核心的 Apple Silicon
 
 `Kind` 分为 episodic、semantic、procedural、decision、preference、constraint、closed_negative。`closed_negative` 记录已否决方案及重新考虑条件。会话用有限关键词分类，原始文本仍需审核。相同项目、来源类别、正文与属性的提议按指纹复用 ID，多条证据独立保存。相近表达和不同条件不能靠字面去重解决。记忆可绑定可选代码位点（路径、`stable_id`、符号名、`body_hash`、文件摘要）。审核状态与当前工作树适用性分开报告：召回结果带 `applicability`（`current`、`uncertain`、`stale`、`unchecked`）、核过的位点与未核原因。无位点记忆标 `unchecked`，不能当成代码核验过的 `current`。符号位点按签名和去掉注释、空白后的正文判断漂移；同文件注释、空白或无关函数改动不会把该符号标成 stale。默认 `memory.recall` 与 hook 注入会扣留 stale 的代码绑定记忆，但不改审核状态；`explain`、`verify`、`inspect` 的 `withheld` 与生命周期元数据仍可查看原因。`knowledge.recall` 继续把位点漂移作为结构化提示返回。`memora verify` 把证据锚点分成 `verified`、`stale`、`orphaned`、`unverifiable_here`，并做存储完整性核对后写入 audit。提炼写入的 `session:` 与 `symbol:` 引用必须能在检查点切片、来源证据、代码索引或位点表中解析，不能只因字符串非空就通过。`memora hook pre-edit` 与 `memora hook post-failure` 只返回已批准记忆，空结果保持沉默，失败也以 0 退出。
 
-- 扫描或写入产生 pending。人可以拒绝、直接批准，或用 distill 写一个新的候选。审核发生在本机工作台或 CLI。
+- 扫描只写入 Source。使用 `propose-source ID` 产生待审记忆，或用 `distill` 写一个新的候选。对资料直接执行本地 `review` 会在同一事务内先建立提案再审核。审核发生在本机工作台或 CLI。
 - 一个主题表达一个可替代属性。已存在 active 值时，必须指向当前 ID。批准替代项的事务同时关闭旧项有效期并激活新项。审核旧提案时再次核对当前版本。无 topic 的自然语言冲突仍靠人判断。
-- 失去所有直接证据的导入记录显示 stale。摘要任一支持项失去全部证据或被拒绝、撤回、替代时，摘要也停止召回。来源恢复时会重新按证据判断，永久停止使用应主动撤回。
+- 失去所有直接证据的导入记录显示 stale。摘要任一支持项失去全部证据或被拒绝、撤回、替代时，摘要也停止召回。只有提议时绑定的位置和版本恢复，才可重新支持新提案。迁移前已审核的记录沿用旧恢复规则。
 - `observed_at` 指首次入库，`valid_from` 指批准时刻，`valid_until` 为开区间上界。审核历史保留。当前支持查询现在的状态，完整双时间历史回放需要记录每次来源上线、下线的时间区间。
 
 ## MCP 与 Context Lab
@@ -315,7 +324,7 @@ macOS 主进程请求 Metal 卸载。在至少 8 个 CPU 核心的 Apple Silicon
 | memory.update | id、content | 保留原类型、主题和失效时间的修订候选 |
 | memory.supersede | replaces、kind、content，可选 topic、valid_until | 显式替代候选，不会自行生效 |
 
-[retrieval.rs](../crates/context/src/retrieval.rs) 供 MCP recall、上下文试算与本机项目问答共用。召回结合 FTS5、中文双字与英文词项、核对阶段生成的双语检索词和显式反馈。检索词保存在 recall_hint，仅用于排名，不作为证据或输出。[embedding.rs](../crates/memory/src/embedding.rs) 按模型和内容摘要复用 SQLite 中的 1024 维归一化向量。短记录按全文摘要复用，超过 640 个字符的记录按 passage 切分后分别嵌入，每批 8 条。查询时对范围内向量计算余弦相似度，门槛为 0.44，最多补入 64 个语义候选。当前待审摘要和已生效摘要可以在 0.40 以上单独竞争 4 个位置，与相似度至少 0.44 的前 4 个向量近邻合并去重。保留混合初排前三，随后优先排列上述语义候选，再按原顺序填满重排池。项目资料库按语义候选顺序筛选，Context Lab 的实际注入和 Agent 召回只在已生效记录中分配候选位。向量查询使用本机 IPv4 回环地址和数据库中保存的向量端口（默认 18885），超时或响应异常时回退到词项检索。项目问答默认最多附加 8 条、6,000 字节。全局问答只有在显式选择个人收藏时才会附上已收藏且仍有效的摘要。
+[retrieval.rs](../crates/memory/src/retrieval.rs) 供 MCP recall、上下文试算与本机项目问答共用。召回结合 FTS5、中文双字与英文词项、核对阶段生成的双语检索词和显式反馈。检索词保存在 recall_hint，仅用于排名，不作为证据或输出。[embedding.rs](../crates/memory/src/embedding.rs) 按模型和内容摘要复用 SQLite 中的 1024 维归一化向量。短记录按全文摘要复用，超过 640 个字符的记录按 passage 切分后分别嵌入，每批 8 条。查询时对范围内向量计算余弦相似度，门槛为 0.44，最多补入 64 个语义候选。当前待审摘要和已生效摘要可以在 0.40 以上单独竞争 4 个位置，与相似度至少 0.44 的前 4 个向量近邻合并去重。保留混合初排前三，随后优先排列上述语义候选，再按原顺序填满重排池。项目资料库按语义候选顺序筛选，Context Lab 的实际注入和 Agent 召回只在已生效记录中分配候选位。向量查询使用本机 IPv4 回环地址和数据库中保存的向量端口（默认 18885），超时或响应异常时回退到词项检索。项目问答默认最多附加 8 条、6,000 字节。全局问答只有在显式选择个人收藏时才会附上已收藏且仍有效的摘要。
 
 [rerank.rs](../crates/context/src/rerank.rs) 在初排后用 BGE 对问题和候选正文联合打分。重排池最多 16 条。按每批 8 条请求数据库中保存的回环重排端口（默认 18886），问题取前 256 个字符。正文取该记录当前最佳 passage 的 scoring text；没有 passage 时使用全文。对于含拉丁字母、不超过 8 个空白分词的 ASCII 查询，只在送入重排模型的临时副本末尾追加最多 320 个字符的双语检索词。分数是 llama.cpp 返回的原始 logit，不能当作正确率。初排名次与重排名次按 `1/(60+rank)` 做倒数排名融合，负 logit 不会单独淘汰候选。切换模型或使用输出概率的服务时需要重新校准。
 

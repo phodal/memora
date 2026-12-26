@@ -23,20 +23,24 @@ pub(crate) fn decode<T: DeserializeOwned>(r: &Row, col: usize) -> rusqlite::Resu
 }
 
 macro_rules! scope {
-    ($filter:literal) => {
+    ($view:literal,$filter:literal) => {
         concat!(
             "WITH scoped AS (
  SELECT *,CASE
- WHEN state IN ('active','pending') AND (sources=0 OR missing_support) THEN 'stale'
+ WHEN state IN ('active','pending','source') AND (sources=0 OR missing_support) THEN 'stale'
  WHEN state IN ('active','pending') AND valid_until<=?2 THEN 'expired'
- ELSE state END AS status FROM supported_memory ",
+ ELSE state END AS status FROM ",
+            $view,
+            " ",
             $filter,
             ") "
         )
     };
 }
-pub const SCOPED: &str = scope!("WHERE project=?1");
-pub const GLOBAL: &str = scope!("");
+pub const SCOPED: &str = scope!("supported_memory_v2", "WHERE project=?1");
+pub const LIBRARY: &str = scope!("supported_library", "WHERE project=?1");
+pub const LIBRARY_GLOBAL: &str = scope!("supported_library", "");
+pub const GLOBAL: &str = scope!("supported_memory_v2", "");
 pub const READ: &str = "SELECT id,kind,content,topic,status,observed_at,valid_from,valid_until,replaces,sources FROM scoped ";
 pub fn memory(r: &Row) -> rusqlite::Result<Memory> {
     Ok(Memory {
@@ -54,7 +58,7 @@ pub fn memory(r: &Row) -> rusqlite::Result<Memory> {
 }
 fn get(db: &Connection, project: &str, id: i64, now: i64) -> Result<Memory> {
     Ok(db.query_row(
-        &format!("{SCOPED}{READ} WHERE id=?3"),
+        &format!("{LIBRARY}{READ} WHERE id=?3"),
         params![project, now, id],
         memory,
     )?)
@@ -89,7 +93,7 @@ pub(crate) fn insert(
     let hash = blake3::hash(&serde_json::to_vec(&(origin, p))?)
         .to_hex()
         .to_string();
-    let changed=tx.execute("INSERT OR IGNORE INTO memory(project,fingerprint,kind,content,topic,observed_at,valid_until,replaces) VALUES(?,?,?,?,?,?,?,?)",
+    let changed=tx.execute("INSERT OR IGNORE INTO memory(id,project,fingerprint,kind,content,topic,observed_at,valid_until,replaces) VALUES((SELECT coalesce(max(id),0)+1 FROM library_identity),?,?,?,?,?,?,?,?)",
         params![project,hash,name(p.kind),p.content,p.topic,now,p.valid_until,p.replaces])?;
     if changed == 0 {
         return Ok(tx.query_row(
@@ -133,8 +137,19 @@ impl MemoryStore {
             .map_err(|_| anyhow::anyhow!("expected UTF-8 path"))
     }
     pub fn database(path: impl AsRef<Path>) -> Result<Connection> {
-        let db = memora_storage::open(path)?;
+        let mut db = memora_storage::open(path)?;
         memora_storage::apply_sql(&db, include_str!("schema.sql"))?;
+        // Install views, compatibility triggers and the backfill as one unit.
+        // Avoid taking a write lock to recreate views on every subsequent open.
+        if !crate::collect::installed(&db)? {
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if !crate::collect::installed(&tx)? {
+                memora_source::ensure_schema(&tx)?;
+                memora_storage::apply_sql(&tx, include_str!("sources.sql"))?;
+                crate::collect::migrate(&tx)?;
+            }
+            tx.commit()?;
+        }
         migrate_embeddings(&db)?;
         Ok(db)
     }
@@ -193,6 +208,11 @@ impl MemoryStore {
             ensure_distill_sources_ready(&self.db, id)?;
         }
         let tx = self.db.transaction()?;
+        if matches!(action, Review::Approve | Review::Reject)
+            && get(&tx, &self.project, id, now)?.state == State::Source
+        {
+            crate::collect::promote(&tx, &self.project, id, actor, now)?;
+        }
         let next = decide(&tx, &self.project, id, action, actor, now)?;
         tx.commit()?;
         if next == State::Active {
@@ -309,7 +329,9 @@ impl MemoryStore {
         }
         let mut stmt = self.db.prepare(&format!(
             "{SCOPED}{READ}
-            WHERE status='pending' AND id IN (SELECT id FROM brief_item WHERE rank IS NOT NULL)
+            WHERE status='pending' AND (id IN (SELECT id FROM brief_item WHERE rank IS NOT NULL)
+                OR id IN (SELECT id FROM source_document WHERE project=?1)
+                OR (id IN (SELECT summary FROM memory_support) AND id NOT IN (SELECT id FROM brief_item)))
             ORDER BY (SELECT rank FROM brief_item b WHERE b.id=scoped.id), id LIMIT ?3"
         ))?;
         Ok(stmt
@@ -325,12 +347,21 @@ impl MemoryStore {
         now: i64,
     ) -> Result<Vec<Memory>> {
         let filter = " (?3 IS NULL OR status=?3) ";
-        let stmt = if q.is_some() {
+        let stmt = if q.is_some() && matches!(state, None | Some(State::Source | State::Stale)) {
+            format!("{LIBRARY}, hits AS (SELECT rowid AS key,rank FROM terms WHERE terms MATCH ?4
+             UNION ALL SELECT rowid,rank FROM source_terms WHERE source_terms MATCH ?4 AND rowid NOT IN (SELECT id FROM memory WHERE state!='source'))
+             {READ} JOIN hits ON hits.key=scoped.id WHERE {filter} ORDER BY hits.rank,id DESC LIMIT ?5")
+        } else if q.is_some() {
             format!(
                 "{SCOPED}{READ} JOIN terms ON terms.rowid=scoped.id WHERE {filter} AND terms MATCH ?4 ORDER BY bm25(terms),id DESC LIMIT ?5"
             )
         } else {
-            format!("{SCOPED}{READ} WHERE {filter} AND ?4 IS NULL ORDER BY id DESC LIMIT ?5")
+            let scope = if matches!(state, None | Some(State::Source | State::Stale)) {
+                LIBRARY
+            } else {
+                SCOPED
+            };
+            format!("{scope}{READ} WHERE {filter} AND ?4 IS NULL ORDER BY id DESC LIMIT ?5")
         };
         Ok(self
             .db
@@ -357,7 +388,7 @@ impl MemoryStore {
 
     pub fn explain(&self, id: i64, now: i64) -> Result<Explanation> {
         let m = get(&self.db, &self.project, id, now)?;
-        let evidence=self.db.prepare("SELECT agent,path,position,role,event_time,hash,live FROM evidence WHERE memory_id=?1 OR memory_id IN (SELECT observation FROM support WHERE summary=?1) ORDER BY agent,path,position")?
+        let evidence=self.db.prepare("SELECT agent,path,position,role,event_time,hash,live FROM support_evidence WHERE owner=?1 ORDER BY agent,path,position")?
             .query_map([id],|r|Ok(Evidence{agent:r.get(0)?,path:r.get(1)?,position:r.get(2)?,role:r.get(3)?,event_time:r.get(4)?,hash:r.get(5)?,live:r.get(6)?}))?.collect::<rusqlite::Result<_>>()?;
         let audit = self
             .db
@@ -371,7 +402,9 @@ impl MemoryStore {
             .collect::<rusqlite::Result<_>>()?;
         let observations = self
             .db
-            .prepare("SELECT observation FROM support WHERE summary=? ORDER BY observation")?
+            .prepare(
+                "SELECT observation FROM library_support WHERE summary=? ORDER BY observation",
+            )?
             .query_map([id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         let confirmed_at = m.valid_from.unwrap_or(m.observed_at);
@@ -393,17 +426,23 @@ impl MemoryStore {
         })
     }
     pub fn counts(&self) -> Result<Vec<(String, i64, i64)>> {
-        Ok(self.db.prepare("SELECT agent,count(DISTINCT path),count(DISTINCT memory_id) FROM evidence JOIN memory ON memory.id=memory_id WHERE project=? AND live GROUP BY agent ORDER BY agent")?.query_map([&self.project],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+        Ok(self.db.prepare("SELECT agent,count(DISTINCT path),count(DISTINCT memory_id) FROM library_evidence JOIN library_memory m ON m.id=memory_id WHERE project=? AND live GROUP BY agent ORDER BY agent")?.query_map([&self.project],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
     }
     pub fn reindex(&mut self) -> Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute("DELETE FROM terms", [])?;
-        {
-            let mut stmt = tx.prepare("SELECT id,content FROM memory")?;
+        for (table, query) in [
+            (
+                "terms",
+                "SELECT id,content FROM memory WHERE state!='source'",
+            ),
+            ("source_terms", "SELECT id,content FROM source_document"),
+        ] {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+            let mut stmt = tx.prepare(query)?;
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
                 tx.execute(
-                    "INSERT INTO terms(rowid,body) VALUES(?,?)",
+                    &format!("INSERT INTO {table}(rowid,body) VALUES(?,?)"),
                     params![row.get::<_, i64>(0)?, tokens(&row.get::<_, String>(1)?)],
                 )?;
             }
@@ -500,8 +539,21 @@ pub(crate) fn summary(
     let id = insert(tx, project, &p, now, actor, &key)?;
     for input in observations {
         let m = get(tx, project, input, now)?;
+        if tx
+            .prepare("SELECT 1 FROM source_document WHERE project=? AND id=?")?
+            .exists(params![project, input])?
+        {
+            ensure!(
+                matches!(m.state, State::Source | State::Active | State::Pending),
+                "expected live imported observations"
+            );
+            if tx.execute("INSERT OR IGNORE INTO memory_support SELECT ?1,?2 WHERE NOT EXISTS(SELECT 1 FROM support WHERE summary=?1 AND observation=?2)",params![id,input])? == 1 {
+                crate::collect::pin_sources(tx,id,input)?;
+            }
+            continue;
+        }
         let original: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM evidence WHERE memory_id=? AND path!='proposal' AND live)",
+            "SELECT EXISTS(SELECT 1 FROM evidence WHERE memory_id=? AND path!='proposal' AND agent!='distill' AND role IN ('user','assistant','document') AND live AND NOT EXISTS(SELECT 1 FROM library_support WHERE summary=memory_id))",
             [input],
             |r| r.get(0),
         )?;

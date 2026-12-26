@@ -70,9 +70,11 @@ mod task_evidence;
 mod verify;
 mod work_ops;
 #[cfg(feature = "code")]
-pub use task::{TaskContext, TaskRequest};
+pub use memora_context::task::TaskContextRequest;
 #[cfg(feature = "code")]
-pub use task_evidence::{ContextEnvelope, EvidenceSource, TaskEvidenceOptions};
+pub use task::{TaskContext, TaskDelivery, TaskRequest};
+#[cfg(feature = "code")]
+pub use task_evidence::{ContextEnvelope, ContextInput, EvidenceSource, TaskEvidenceOptions};
 
 use anyhow::Result;
 use memora_context::{Context, ContextEngine, ContextPack, ContextRequest, PackRequest};
@@ -179,6 +181,26 @@ impl MemoraService {
         Ok(explained)
     }
 
+    pub(crate) fn matches_delivery(&self, id: i64, content: &str, now: i64) -> Result<bool> {
+        Ok(self.matches_active(id, content, now)?
+            && !applicability::evaluate(self, id, now)?
+                .applicability
+                .withheld_from_default_recall())
+    }
+
+    pub(crate) fn record_delivery(
+        &self,
+        ids: impl IntoIterator<Item = i64>,
+        surface: &str,
+        head: Option<&str>,
+        task: &str,
+        now: i64,
+    ) {
+        for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
+            let _ = self.record_vitality(id, surface, head, task, now);
+        }
+    }
+
     pub fn context(&self, request: &ContextRequest, now: i64) -> Result<Context> {
         let mut context = self.deliver(request, now)?;
         self.attach_recall_metadata(&mut context, request, "memory.recall", now)?;
@@ -187,13 +209,33 @@ impl MemoraService {
 
     /// Rank approved memories once, withhold stale code-bound records, and pack the rest.
     pub(crate) fn deliver(&self, request: &ContextRequest, now: i64) -> Result<Context> {
-        Ok(self.inspect(request, now)?.context)
+        let (mut context, records) = self.deliver_with_sources(request, now)?;
+        self.attach_applicability(&mut context, now, &Default::default())?;
+        self.validate_delivery(&context.selected, &records, now)?;
+        Ok(context)
+    }
+
+    pub(crate) fn validate_delivery(
+        &self,
+        ids: &[i64],
+        records: &[memora_memory::Memory],
+        now: i64,
+    ) -> Result<()> {
+        for &id in ids {
+            let Some(record) = records.iter().find(|m| m.id == id) else {
+                anyhow::bail!("missing selected memory")
+            };
+            anyhow::ensure!(
+                self.matches_delivery(id, &record.content, now)?,
+                "memory changed during delivery"
+            );
+        }
+        Ok(())
     }
 
     /// Single-pass delivery returning both the packed [`Context`] and the
     /// underlying approved [`memora_memory::Memory`] records, with stale
     /// code-bound memories withheld before budget packing.
-    #[cfg(feature = "code")]
     pub(crate) fn deliver_with_sources(
         &self,
         request: &ContextRequest,
@@ -250,9 +292,13 @@ impl MemoraService {
         demotion_ids.extend(context.withheld.iter().copied());
         context.demotions = self.recall_demotions(&demotion_ids, now)?;
         let head = hook::head_commit(self.project());
-        for id in &context.selected {
-            let _ = self.record_vitality(*id, surface, head.as_deref(), &request.task, now);
-        }
+        self.record_delivery(
+            context.selected.iter().copied(),
+            surface,
+            head.as_deref(),
+            &request.task,
+            now,
+        );
         Ok(())
     }
 
@@ -418,15 +464,26 @@ impl MemoraService {
         self.attach_pack_drift(&mut pack, now)?;
         rebudget_pack(&mut pack)?;
         let head = hook::head_commit(self.project());
-        for memory in &pack.memory_context {
-            let _ = self.record_vitality(
-                memory.id,
-                "knowledge.recall",
-                head.as_deref(),
-                &request.query,
-                now,
+        for item in &pack.memory_context {
+            let m = self.store.explain(item.id, now)?.memory;
+            let text = if item.passages.is_empty() {
+                Some(m.content.clone())
+            } else {
+                memora_memory::passage::render(&m.content, &item.passages)
+            };
+            anyhow::ensure!(
+                text.as_ref() == Some(&item.content)
+                    && self.matches_delivery(item.id, &m.content, now)?,
+                "approved memory changed during pack assembly"
             );
         }
+        self.record_delivery(
+            pack.memory_context.iter().map(|m| m.id),
+            "knowledge.recall",
+            head.as_deref(),
+            &request.query,
+            now,
+        );
         Ok(pack)
     }
 

@@ -120,7 +120,8 @@ impl Studio {
         }
         let mut states = theme::h(4.).flex_wrap();
         for (value, label) in [
-            ("pending", "未采纳"),
+            ("source", "原始资料"),
+            ("pending", "待审"),
             ("active", "已采纳"),
             ("sessions", "历史会话"),
         ] {
@@ -145,7 +146,12 @@ impl Studio {
             .iter()
             .find(|(value, _)| *value == self.inbox_state)
             .map(|(_, label)| *label)
-            .filter(|_| !matches!(self.inbox_state.as_str(), "pending" | "active" | "sessions"))
+            .filter(|_| {
+                !matches!(
+                    self.inbox_state.as_str(),
+                    "source" | "pending" | "active" | "sessions"
+                )
+            })
             .unwrap_or("更多状态");
         let more_options = MORE_STATES
             .iter()
@@ -389,7 +395,7 @@ impl Studio {
         let current = self.selected == Some(id) && occurrence == selected_turn;
         let checkable = self.multiple
             && item["imported"].as_bool().unwrap_or(false)
-            && matches!(state, "pending" | "active");
+            && matches!(state, "source" | "pending" | "active");
         let picked = self.picked.contains(&id);
         theme::h(8.)
             .id(format!("row-{key}"))
@@ -511,7 +517,7 @@ impl Studio {
                 related.push(extra);
             }
         }
-        let can_distill = (pending || active)
+        let can_distill = (pending || active || state == "source")
             && !summary
             && evidence.iter().any(|item| item["path"] != "proposal");
         let memory_for_confirm = memory.clone();
@@ -787,9 +793,25 @@ impl Studio {
                             })),
                     )
                 })
-                .when(!pending, |row| {
+                .when(state == "source", |row| {
                     row.child(
-                        theme::button("to-lab", "上下文实验室", Btn::Secondary, p)
+                        theme::button("propose-source", "提议为记忆", Btn::Primary, p).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.call(
+                                    serde_json::json!({"op":"propose_source","id":id}),
+                                    cx,
+                                    move |this, r, cx| match r {
+                                        Ok(_) => this.inspect(id, cx),
+                                        Err(e) => this.fail(e, cx),
+                                    },
+                                );
+                            }),
+                        ),
+                    )
+                })
+                .when(!pending && state != "source", |row| {
+                    row.child(
+                        theme::button("to-lab", "记忆召回预览", Btn::Secondary, p)
                             .on_click(cx.listener(|this, _, _, cx| this.show_lab(cx))),
                     )
                 });
@@ -823,7 +845,30 @@ impl Studio {
         let lab = self.lab.clone();
         let mut matches = theme::v(8.);
         let results = lab["results"].as_array().cloned().unwrap_or_default();
-        if lab.is_null() || self.task.read(cx).value().trim().is_empty() {
+        if self.task_preview {
+            for provider in lab["providers"].as_array().into_iter().flatten() {
+                let label = match provider["source"].as_str() {
+                    Some("code") => "代码",
+                    Some("history") => "提交",
+                    Some("knowledge") => "知识",
+                    _ => "记忆",
+                };
+                let state = match provider["state"].as_str() {
+                    Some("available") => "已选入",
+                    Some("budget_limited") => "预算不足",
+                    Some("no_match") => "无匹配",
+                    Some("unverifiable") => "无法核验",
+                    _ => "不可用",
+                };
+                matches = matches.child(theme::muted(
+                    format!(
+                        "{label} · {state} · {} / {} · 预算省略 {}",
+                        provider["selected"], provider["candidates"], provider["budget_omitted"]
+                    ),
+                    p,
+                ));
+            }
+        } else if lab.is_null() || self.task.read(cx).value().trim().is_empty() {
             matches = matches.child(theme::empty("flask", "哪些记忆会被带入任务？", "输入任务或关键词，查看已采纳的内容。也可以勾选待审记忆进行试算，不会改变审核状态。", p));
         } else if results.is_empty() {
             matches = matches.child(theme::empty(
@@ -869,6 +914,50 @@ impl Studio {
                 matches = matches.child(self.match_row(row, output, &lab, p, cx));
             }
         }
+        let mut inputs = theme::h(4.).flex_wrap();
+        for (value, label) in [
+            ("code", "代码"),
+            ("history", "提交"),
+            ("knowledge", "知识"),
+            ("approved_memory", "记忆"),
+        ] {
+            inputs = inputs.child(
+                theme::chip(
+                    format!("input-{value}"),
+                    label,
+                    self.task_sources.contains(&value),
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.task_sources.contains(&value) {
+                        this.task_sources.retain(|s| *s != value)
+                    } else {
+                        this.task_sources.push(value)
+                    }
+                    this.clear_preview(cx);
+                })),
+            );
+        }
+        let mut intents = theme::h(4.).flex_wrap();
+        for (value, label) in [
+            ("auto", "自动"),
+            ("what", "实现"),
+            ("why", "原因"),
+            ("should", "约定"),
+        ] {
+            intents = intents.child(
+                theme::chip(
+                    format!("intent-{value}"),
+                    label,
+                    self.task_intent == value,
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.task_intent = value;
+                    this.clear_preview(cx);
+                })),
+            );
+        }
         let form = theme::pane(false, p)
             .flex_1()
             .min_w(px(0.))
@@ -877,9 +966,23 @@ impl Studio {
             .gap(px(10.))
             .child(
                 theme::h(8.)
-                    .child(theme::heading("上下文实验室", 22., p).flex_1())
-                    .child(theme::badge("active", "本地试算", p)),
+                    .child(
+                        theme::chip("memory-preview", "记忆召回预览", !self.task_preview, p)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.task_preview = false;
+                                this.clear_preview(cx);
+                            })),
+                    )
+                    .child(
+                        theme::chip("task-preview", "任务上下文", self.task_preview, p).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.task_preview = true;
+                                this.clear_preview(cx);
+                            }),
+                        ),
+                    ),
             )
+            .when(self.task_preview, |col| col.child(inputs).child(intents))
             .child(theme::muted("当前任务", p))
             .child(
                 div()
@@ -902,13 +1005,21 @@ impl Studio {
             )
             .child(Slider::new(&self.budget_slider))
             .child(
-                theme::button("run-lab", "模拟召回", Btn::Primary, p).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        if !this.task.read(cx).value().trim().is_empty() {
-                            this.run_lab(true, cx);
-                        }
+                theme::button(
+                    "run-lab",
+                    if self.task_preview {
+                        "预览任务上下文"
+                    } else {
+                        "模拟召回"
                     },
-                )),
+                    Btn::Primary,
+                    p,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.task.read(cx).value().trim().is_empty() {
+                        this.run_lab(true, cx);
+                    }
+                })),
             )
             .child(
                 div()
@@ -1047,12 +1158,94 @@ impl Studio {
             ))
     }
 
+    pub(super) fn clear_preview(&mut self, cx: &mut Context<Self>) {
+        self.lab_seq += 1;
+        self.lab = Value::Null;
+        self.trial.clear();
+        self.lab_reading = false;
+        cx.notify();
+    }
+
     fn lab_result(&mut self, p: Palette, budget: usize, cx: &mut Context<Self>) -> gpui_kit::Div {
+        if self.task_preview {
+            let mut body = theme::v(12.)
+                .child(theme::heading("任务上下文", 24., p))
+                .child(theme::muted(
+                    "词项检索 · 本地预览不会记录送达。非 Git 项目可单选记忆。",
+                    p,
+                ));
+            if !self.lab.is_null() {
+                body = body.child(theme::muted(
+                    format!("{} / {} B", self.lab["used_bytes"], self.lab["limit_bytes"]),
+                    p,
+                ));
+                for (index, item) in self.lab["evidence"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    let title = if let Some(file) = item["file"].as_u64() {
+                        format!(
+                            "{}:{}–{}",
+                            self.lab["code_sources"][file as usize]["path"]
+                                .as_str()
+                                .unwrap_or(""),
+                            item["lines"][0],
+                            item["lines"][1]
+                        )
+                    } else {
+                        format!(
+                            "{} · {}",
+                            item["kind"].as_str().unwrap_or(""),
+                            item["ref"]["record"].as_str().unwrap_or("")
+                        )
+                    };
+                    let excerpt = &item["excerpt"];
+                    let text = excerpt
+                        .as_str()
+                        .or_else(|| excerpt["content"].as_str())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| excerpt.to_string());
+                    body = body
+                        .child(theme::heading(title, 15., p))
+                        .child(div().child(text));
+                    if item["kind"] == "approved_memory"
+                        && let Some(id) = item["ref"]["record"]
+                            .as_str()
+                            .and_then(|s| s.parse::<i64>().ok())
+                    {
+                        body = body.child(
+                            theme::button(
+                                format!("inspect-{index}"),
+                                "查看记忆",
+                                Btn::Secondary,
+                                p,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.inspect(id, cx))),
+                        );
+                    }
+                }
+            }
+            return theme::pane(true, p)
+                .flex_1()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .child(
+                    div()
+                        .id("task-preview-result")
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scrollbar()
+                        .p(px(20.))
+                        .child(body),
+                );
+        }
         if self.lab.is_null() || self.task.read(cx).value().trim().is_empty() {
             return theme::pane(true, p)
                 .flex_1()
                 .p(px(20.))
-                .child(theme::badge("active", "上下文实验室", p))
+                .child(theme::badge("active", "记忆召回预览", p))
                 .child(
                     div()
                         .relative()

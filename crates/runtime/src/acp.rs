@@ -32,6 +32,7 @@ pub fn serve(service: MemoraService) -> Result<()> {
 struct SessionRecord {
     cwd: PathBuf,
     history: Vec<serde_json::Value>,
+    pending: Option<(blake3::Hash, Vec<memora_memory::Memory>)>,
 }
 
 /// Runtime adapter that recalls memory, code, and graph context for ACP turns.
@@ -146,8 +147,12 @@ impl AcpHost {
             }
         }
 
-        match service.recall(&ContextRequest::new(query, MEMORY_BUDGET), now) {
-            Ok(context) if !context.text.trim().is_empty() => {
+        let mut selected = Vec::new();
+        let mut memories = Vec::new();
+        match service.deliver_with_sources(&ContextRequest::new(query, MEMORY_BUDGET), now) {
+            Ok((context, records)) if !context.text.trim().is_empty() => {
+                memories = records;
+                selected = context.selected;
                 sections.push(format!("## Memory\n{}", context.text.trim()));
             }
             Ok(_) => sections.push("## Memory\nNo approved memories matched this task.".into()),
@@ -159,18 +164,10 @@ impl AcpHost {
         }
 
         let mut pack_request = PackRequest::new(query);
+        pack_request.include_memory = false;
         pack_request.budget = Some(PACK_BUDGET);
         match service.context_pack(&pack_request, now) {
             Ok(pack) => {
-                if !pack.memory_context.is_empty() {
-                    let lines = pack
-                        .memory_context
-                        .iter()
-                        .map(|item| format!("- [#{}] {}", item.id, item.content.trim()))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    sections.push(format!("## Pack memory\n{lines}"));
-                }
                 if !pack.code_context.is_empty() {
                     let lines = pack
                         .code_context
@@ -254,7 +251,19 @@ impl AcpHost {
             ),
         }
 
-        Ok(sections.join("\n\n"))
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(String::new());
+        }
+        service.validate_delivery(&selected, &memories, now)?;
+        let text = sections.join("\n\n");
+        if let Some(id) = session_id {
+            if let Some(session) = self.sessions.lock().unwrap().get_mut(id) {
+                session.pending = Some((blake3::hash(text.as_bytes()), memories));
+            }
+        } else {
+            service.record_delivery(selected, "acp.context", None, query, now);
+        }
+        Ok(text)
     }
 
     fn local_answer(
@@ -586,6 +595,7 @@ impl ServerHost for AcpHost {
             SessionRecord {
                 cwd,
                 history: Vec::new(),
+                pending: None,
             },
         );
         self.cancelled
@@ -628,6 +638,26 @@ impl ServerHost for AcpHost {
             ))
         {
             return Ok(TurnStop::Cancelled);
+        }
+        let pending = self
+            .sessions
+            .lock()
+            .unwrap()
+            .get_mut(session_id)
+            .and_then(|s| s.pending.take());
+        if let Some((digest, memories)) = pending {
+            anyhow::ensure!(
+                digest == blake3::hash(context.as_bytes()),
+                "recalled context changed"
+            );
+            let ids = memories.iter().map(|m| m.id).collect::<Vec<_>>();
+            let service = self.service.lock().unwrap();
+            let now = memora_storage::unix_now();
+            service.validate_delivery(&ids, &memories, now)?;
+            if cancel.load(Ordering::Relaxed) || flag.load(Ordering::Relaxed) {
+                return Ok(TurnStop::Cancelled);
+            }
+            service.record_delivery(ids, "acp.context", None, prompt, now);
         }
         let mut answer = String::new();
         let mut streamed = false;
@@ -708,6 +738,26 @@ mod tests {
             1,
         )?;
         service.review(id, Review::Approve, "local", 2)?;
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_does_not_record_prepared_memory() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut service = MemoraService::open(":memory:", dir.path())?;
+        approve_memory(&mut service, "Keep ACP sessions bound to one project")?;
+        let host = AcpHost::new(service);
+        let session = host.new_session(dir.path())?;
+        let recalled = host.recall_context(&session, "ACP sessions", &AtomicBool::new(false))?;
+        assert!(recalled.text.contains("Keep ACP sessions"));
+        host.prompt(
+            &session,
+            "ACP sessions",
+            &recalled.text,
+            &AtomicBool::new(true),
+            &mut |_| true,
+        )?;
+        assert!(host.service.lock().unwrap().vitality(1)?.is_empty());
         Ok(())
     }
 

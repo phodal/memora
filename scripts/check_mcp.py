@@ -70,6 +70,24 @@ def run(binary, root, server=None):
             proc.stdin.close()
             assert proc.wait(timeout=5) == 0
 
+    with tempfile.TemporaryDirectory() as tmp:
+        args = [binary, "--db", str(pathlib.Path(tmp) / "test.db"), "--project", tmp]
+        saved = json.loads(subprocess.check_output([*args, "store", "Refunds require sandbox approval"]))
+        subprocess.check_output([*args, "review", str(saved), "approve"])
+        subprocess.check_output([*args, "store", "Refunds pending only"])
+        cli_task = json.loads(subprocess.check_output([
+            *args, "task-context", "Refunds", "--sources", "approved_memory", "--lexical"]))
+        assert cli_task.get("head") is None and len(cli_task["evidence"]) == 1, cli_task
+
+        def memory_only(catalog, call, find):
+            result = call("code.task", query="Refunds", sources=["approved_memory"], lexical=True)
+            assert not result.get("isError"), result
+            task = json.loads(result["content"][0]["text"])
+            assert task.get("head") is None and task["evidence"] == cli_task["evidence"], task
+            assert call("code.task", query="Refunds", sources=["code"])["isError"]
+
+        configured(["--code", "--pin-tool", "code.task"], memory_only, args)
+
     def preloaded(catalog, call, find):
         initial = catalog()
         assert 5 <= len(initial) <= 7 and "memory.list" in initial
@@ -376,6 +394,23 @@ def run(binary, root, server=None):
                         sources=["code"], expected_head="old")["isError"]
             assert call("code.task", query="shared_function",
                         workspaces=["default", "other"], sources=["code"])["isError"]
+            # A small federated wire budget drops some independently selected memories.
+            import sqlite3
+            for project in projects:
+                prefix = [*args[:-1], str(project)]
+                note = "federatedpolicy " + "additional content " * 13
+                saved = json.loads(subprocess.check_output([*prefix, "store", note]))
+                subprocess.check_output([*prefix, "review", str(saved), "approve"])
+            with sqlite3.connect(parent / "shared.db") as db:
+                mark = db.execute("SELECT coalesce(max(id),0) FROM memory_vitality").fetchone()[0]
+                result = call("code.task", query="federatedpolicy", intent="should", lexical=True,
+                              workspaces=["default","other","branch"], budget_bytes=1024)
+                assert not result.get("isError"), result
+                rows = json.loads(result["content"][0]["text"])["evidence"]
+                selected = sorted(e["id"] for e in rows if e["source"] == "approved_memory")
+                receipts = db.execute("SELECT memory_id FROM memory_vitality WHERE id>? ORDER BY memory_id", (mark,))
+                assert 0 < len(selected) < 3, rows
+                assert [row[0] for row in receipts] == selected, rows
             other = projects[1]
             oid = lambda: subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=other, text=True).strip()
             base = oid()
@@ -1199,6 +1234,9 @@ def run(binary, root, server=None):
         write_handoff("create", True, source_session_id="cloud-session", source_agent_id="cursor",
                       objective="Resume the review inbox", summary="Inbox filters are drafted",
                       changed_files=["../secret"], source_sequence=4)
+        write_work("prepare", True, work_item={"title":"Denied"}, reason="agent_switch",
+                   source_session={"provider":"other","imported_session_ref":"imp_arbitrary"},
+                   progress={"next_steps":["test"]}, context_request={"include_sessions":True})
         prepared = write_work(
             "prepare",
             work_item={

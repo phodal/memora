@@ -1,14 +1,13 @@
 //! Trusted, local history. An occurrence identifies a live evidence row in this
 //! database, not a deduplicated memory. No source file is opened at query time.
 use crate::{ContextEngine, RetrievalMode};
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use memora_memory::{
     Kind, State, query,
     store::{SCOPED, name},
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde::Serialize;
-use std::path::Path;
 
 pub struct SessionQuery<'a> {
     pub query: &'a str,
@@ -47,41 +46,8 @@ pub struct SessionHit {
     pub kind: Kind,
     pub similarity: Option<f32>,
 }
-#[derive(Serialize, Debug)]
-pub struct SessionMessage {
-    pub occurrence: i64,
-    pub id: i64,
-    pub role: String,
-    pub content: String,
-    pub event_time: Option<String>,
-    pub number: usize,
-}
-#[derive(Serialize, Debug)]
-pub struct SessionWindow {
-    pub agent: String,
-    pub session: String,
-    pub total: usize,
-    pub matched: usize,
-    pub messages: Vec<SessionMessage>,
-    /// Disjoint final messages let a reviewer spot later corrections.
-    pub closing: Vec<SessionMessage>,
-}
-
-fn session_name(agent: &str, path: &str, position: &str) -> String {
-    if agent == "opencode" {
-        position
-            .split_once(':')
-            .map_or(position, |p| p.0)
-            .to_string()
-    } else {
-        Path::new(path)
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    }
-}
-
+use memora_memory::source::session::session_name;
+pub use memora_memory::source::session::{SessionMessage, SessionWindow};
 pub(crate) fn excerpt(content: &str, q: &str) -> String {
     let lower = content.to_ascii_lowercase();
     let pos = q
@@ -138,10 +104,11 @@ impl ContextEngine<'_> {
         // Let FTS drive the join for selective queries. A browse request has
         // no FTS expression and only walks memories in this project.
         let candidates = if terms.is_none() {
-            "SELECT id,NULL AS score,NULL AS similarity FROM memory WHERE project=?1"
+            "SELECT id,NULL AS score,NULL AS similarity FROM library_memory WHERE project=?1"
         } else {
             "SELECT id,min(score) AS score,max(similarity) AS similarity FROM (
                 SELECT rowid AS id,bm25(terms) AS score,NULL AS similarity FROM terms WHERE terms MATCH ?3
+                UNION ALL SELECT rowid,bm25(source_terms),NULL FROM source_terms WHERE source_terms MATCH ?3
                 UNION ALL
                 SELECT CAST(key AS INTEGER),NULL,value FROM json_each(?4)
             ) GROUP BY id"
@@ -149,16 +116,17 @@ impl ContextEngine<'_> {
         let sql = format!("{SCOPED},
         candidates AS MATERIALIZED ({candidates}),
         hits AS MATERIALIZED (
-          SELECT e.rowid AS occurrence,c.score,c.similarity,m.observed_at
-          FROM candidates c CROSS JOIN memory m ON m.id=c.id CROSS JOIN evidence e ON e.memory_id=m.id
-          WHERE m.project=?1 AND e.live AND e.role IN ('user','assistant')
-            AND (?5 IS NULL OR e.agent=?5) AND (?6 IS NULL OR m.kind=?6)
+          SELECT e.occurrence,c.score,c.similarity,e.observed_at
+          FROM source_messages e JOIN candidates c ON e.id=c.id
+          WHERE e.project=?1 AND (?5 IS NULL OR e.agent=?5) AND (?6 IS NULL OR e.kind=?6)
         ), page AS (
           SELECT * FROM hits ORDER BY (score IS NOT NULL) DESC,score,similarity DESC,observed_at DESC,occurrence DESC
           LIMIT ?7 OFFSET ?8
         ), details AS MATERIALIZED (
-          SELECT p.*,m.id,e.agent,e.path,e.position,e.role,e.event_time,m.content,m.status,m.kind
-          FROM page p CROSS JOIN evidence e ON e.rowid=p.occurrence CROSS JOIN scoped m ON m.id=e.memory_id
+          SELECT p.*,e.id,e.agent,e.path,e.position,e.role,e.event_time,e.content,
+                 coalesce((SELECT status FROM scoped WHERE id=e.id),'source') AS status,e.kind
+          FROM page p JOIN source_messages e ON e.occurrence=p.occurrence
+          WHERE e.occurrence IN (SELECT occurrence FROM page) AND e.project=?1
         )
         SELECT d.occurrence,d.id,d.agent,d.path,d.position,d.role,d.event_time,d.content,d.status,d.kind,
                d.similarity,t.n
@@ -217,80 +185,18 @@ impl ContextEngine<'_> {
         (RetrievalMode::Lexical, Default::default())
     }
 
-    /// JSONL offsets are numeric. OpenCode stores many sessions in one database
-    /// and must be partitioned by session ID before ordering by part timestamp.
     pub fn session_window(
         &self,
         occurrence: i64,
         before: usize,
         after: usize,
     ) -> Result<SessionWindow> {
-        ensure!(
-            before <= 32 && after <= 32,
-            "window must be at most 32 messages per side"
-        );
-        let (agent, path, position): (String, String, String) = self
-            .db
-            .query_row(
-                "SELECT e.agent,e.path,e.position FROM evidence e JOIN memory m ON e.memory_id=m.id
-             WHERE m.project=? AND e.rowid=? AND e.live AND e.role IN ('user','assistant')",
-                params![self.project, occurrence],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?
-            .context("会话记录不可用，请重新搜索")?;
-        let session = session_name(&agent, &path, &position);
-        let mut stmt=self.db.prepare("WITH ordered AS (
-            SELECT e.rowid AS occurrence,e.memory_id,e.role,e.event_time,
-            row_number() OVER(ORDER BY CASE WHEN e.agent='opencode' THEN CAST(e.event_time AS INTEGER)
-              ELSE CAST(substr(e.position,6) AS INTEGER) END,e.position,e.rowid) AS n,
-            count(*) OVER() AS total
-            FROM evidence e JOIN memory m ON e.memory_id=m.id
-            WHERE m.project=?1 AND e.agent=?2 AND e.path=?3 AND e.live AND e.role IN ('user','assistant')
-              AND (e.agent!='opencode' OR substr(e.position,1,instr(e.position,':')-1)=?4)
-        ), target AS (SELECT n AS anchor FROM ordered WHERE occurrence=?5)
-        SELECT o.occurrence,o.memory_id,o.role,m.content,o.event_time,o.n,o.total,anchor
-        FROM ordered o JOIN memory m ON m.id=o.memory_id CROSS JOIN target
-        WHERE o.n BETWEEN anchor-?6 AND anchor+?7 OR (o.n>anchor+?7 AND o.n>o.total-2) ORDER BY o.n")?;
-        let mut rows = stmt.query(params![
+        memora_memory::source::session::session_window(
+            self.db,
             self.project,
-            agent,
-            path,
-            session,
             occurrence,
-            before as i64,
-            after as i64
-        ])?;
-        let mut messages = Vec::new();
-        let mut closing = Vec::new();
-        let mut total = 0;
-        while let Some(r) = rows.next()? {
-            let msg = SessionMessage {
-                occurrence: r.get(0)?,
-                id: r.get(1)?,
-                role: r.get(2)?,
-                content: r.get(3)?,
-                event_time: r.get(4)?,
-                number: r.get::<_, i64>(5)? as usize,
-            };
-            total = r.get::<_, i64>(6)? as usize;
-            if msg.number > r.get::<_, i64>(7)? as usize + after {
-                closing.push(msg)
-            } else {
-                messages.push(msg)
-            }
-        }
-        let matched = messages
-            .iter()
-            .position(|m| m.occurrence == occurrence)
-            .context("会话记录已变更")?;
-        Ok(SessionWindow {
-            agent,
-            session,
-            total,
-            matched,
-            messages,
-            closing,
-        })
+            before,
+            after,
+        )
     }
 }
