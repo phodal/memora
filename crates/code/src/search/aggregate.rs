@@ -20,22 +20,19 @@ fn file_scores(ranked: &[(f32, i64)], scores: &Scores, width: usize) -> HashMap<
         .collect()
 }
 
+fn page_file_count(ranked: &[(f32, i64)], scores: &Scores, limit: usize, file: i64) -> usize {
+    ranked
+        .iter()
+        .take(limit)
+        .filter(|&&(_, id)| scores.get(&id).and_then(|c| c.file) == Some(file))
+        .count()
+}
+
 /// Pull the best representative of a missing high-evidence file into the page.
-/// Never displace an exact identifier match.
+/// Never displace an exact identifier match or the only hit from its file.
 pub(super) fn promote_before_cut(ranked: &mut [(f32, i64)], scores: &Scores, limit: usize) {
     if limit < 2 || ranked.len() <= limit {
         return;
-    }
-    if ranked
-        .iter()
-        .take(limit)
-        .any(|&(_, id)| scores.get(&id).is_some_and(|c| c.exact))
-        && ranked
-            .first()
-            .is_some_and(|&(_, id)| scores.get(&id).is_some_and(|c| c.exact))
-    {
-        // Keep scanning: exact hits stay, but later page slots may still
-        // admit a missing file that the shortlist would otherwise drop.
     }
     let window = ranked.len().min(limit.saturating_mul(8).max(limit + 8));
     let files = file_scores(ranked, scores, window);
@@ -48,23 +45,13 @@ pub(super) fn promote_before_cut(ranked: &mut [(f32, i64)], scores: &Scores, lim
             present.insert(file);
         }
     }
-    let page_floor = ranked
-        .iter()
-        .take(limit)
-        .filter_map(|&(_, id)| {
-            scores
-                .get(&id)
-                .and_then(|c| c.file)
-                .map(|file| files[&file])
-        })
-        .fold(f32::INFINITY, f32::min);
     let mut missing = files
         .iter()
-        .filter(|(file, score)| !present.contains(*file) && **score + 1e-6 >= page_floor * 0.85)
+        .filter(|(file, _)| !present.contains(*file))
         .map(|(&file, &score)| (score, file))
         .collect::<Vec<_>>();
     missing.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    for (_, file) in missing.into_iter().take(limit.div_ceil(3).max(1)) {
+    for (incoming, file) in missing.into_iter().take(limit.div_ceil(3).max(1)) {
         let Some(rep) = ranked[limit..window]
             .iter()
             .position(|&(_, id)| scores.get(&id).and_then(|c| c.file) == Some(file))
@@ -76,21 +63,14 @@ pub(super) fn promote_before_cut(ranked: &mut [(f32, i64)], scores: &Scores, lim
             let id = ranked[i].1;
             scores.get(&id).is_some_and(|c| !c.exact && !c.named)
                 && scores.get(&id).and_then(|c| c.file).is_some_and(|owned| {
-                    present.contains(&owned) && {
-                        ranked
-                            .iter()
-                            .take(limit)
-                            .filter(|&&(_, other)| {
-                                scores.get(&other).and_then(|c| c.file) == Some(owned)
-                            })
-                            .count()
-                            > 1
-                    }
+                    present.contains(&owned)
+                        && page_file_count(ranked, scores, limit, owned) > 1
+                        && incoming + 1e-6 >= ranked[i].0
                 })
         }) else {
             continue;
         };
-        ranked[slot..=rep].rotate_right(1);
+        ranked.swap(slot, rep);
         present.insert(file);
     }
 }
@@ -122,7 +102,7 @@ mod tests {
             (4, 12, 3.5, false),
             (5, 13, 3.4, false),
             (6, 14, 3.3, false),
-            (7, 15, 3.2, false),
+            (7, 15, 3.9, false),
         ]);
         promote_before_cut(&mut ranked, &scores, 5);
         assert_eq!(ranked[0].1, 1);
@@ -146,5 +126,27 @@ mod tests {
         let before = ranked[0];
         promote_before_cut(&mut ranked, &scores, 3);
         assert_eq!(ranked[0], before);
+    }
+
+    #[test]
+    fn promotion_does_not_evict_the_only_hit_from_its_file() {
+        let (mut ranked, scores) = scores_for(&[
+            (1, 10, 5.0, false),
+            (2, 11, 4.0, false),
+            (3, 12, 3.9, false),
+            (4, 13, 3.8, false),
+            (5, 11, 3.5, false),
+            (6, 14, 3.6, false),
+        ]);
+        promote_before_cut(&mut ranked, &scores, 5);
+        let page: HashSet<_> = ranked
+            .iter()
+            .take(5)
+            .filter_map(|&(_, id)| scores[&id].file)
+            .collect();
+        assert!(page.contains(&10), "{ranked:?}");
+        assert!(page.contains(&12), "{ranked:?}");
+        assert!(page.contains(&13), "{ranked:?}");
+        assert!(page.contains(&14), "{ranked:?}");
     }
 }

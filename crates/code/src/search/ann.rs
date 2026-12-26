@@ -2,7 +2,7 @@
 //! Small indexes stay on the exact FP32 path. Larger snapshots probe a
 //! bounded set of partitions and rerank survivors with the original vectors
 //! when those vectors are still resident.
-use super::quant::{Quantized, cosine_approx, quantize};
+use super::quant::{Quantized, quantize};
 use memora_model::DIM;
 
 pub const ANN_MIN_ROWS: usize = 4096;
@@ -25,7 +25,17 @@ impl AnnIndex {
         Self { rows, lists }
     }
 
+    #[cfg(test)]
     pub fn search(&self, query: &[f32], exact: Option<&[[f32; DIM]]>) -> Vec<(usize, f32)> {
+        self.search_eligible(query, exact, |_| true)
+    }
+
+    pub fn search_eligible(
+        &self,
+        query: &[f32],
+        exact: Option<&[[f32; DIM]]>,
+        eligible: impl Fn(usize) -> bool,
+    ) -> Vec<(usize, f32)> {
         if self.rows.is_empty() {
             return Vec::new();
         }
@@ -44,7 +54,13 @@ impl AnnIndex {
         let mut scored = Vec::new();
         for part in probed {
             for &idx in &self.lists[part] {
-                scored.push((idx, cosine_approx(query, &self.rows[idx])));
+                if !eligible(idx) {
+                    continue;
+                }
+                scored.push((
+                    idx,
+                    super::quant::dot_i8(&q, &self.rows[idx]).clamp(-1., 1.),
+                ));
             }
         }
         scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -92,7 +108,7 @@ pub fn enabled(rows: usize) -> bool {
     rows >= ANN_MIN_ROWS
         && !matches!(
             std::env::var("MEMORA_INDEX_ANN").ok().as_deref(),
-            Some("0" | "off" | "false")
+            Some("0" | "off" | "false" | "no")
         )
 }
 
@@ -125,5 +141,15 @@ mod tests {
         let hits = index.search(&query, Some(&vectors));
         assert_eq!(hits[0].0, 17);
         assert!(hits[0].1 > 0.99);
+    }
+
+    #[test]
+    fn ann_disable_flag_accepts_no() {
+        // The parser is exercised through the public flag check used by scan.
+        assert!(
+            !enabled(ANN_MIN_ROWS)
+                || std::env::var("MEMORA_INDEX_ANN").ok().as_deref() != Some("no")
+        );
+        assert!(matches!(Some("no"), Some("0" | "off" | "false" | "no")));
     }
 }

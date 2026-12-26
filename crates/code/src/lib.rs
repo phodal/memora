@@ -811,6 +811,14 @@ impl<'a> CodeIndex<'a> {
             let sidecar = sidecar::enrich(&tx, self.project, root);
             timer.lap("refresh.sidecar", sidecar.linked);
             let _ = sidecar.source;
+            if count_rows {
+                report.linked_calls = tx.query_row(
+                    "SELECT count(*) FROM code_call c JOIN code_symbol s ON s.id=c.caller
+                     JOIN code_file f ON f.id=s.file WHERE f.project=? AND c.target IS NOT NULL",
+                    [self.project],
+                    |r| r.get::<_, i64>(0),
+                )? as usize;
+            }
         }
         #[cfg(feature = "maxscore")]
         if self.lexical_accelerator().is_some()

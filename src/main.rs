@@ -101,6 +101,7 @@ fn main() -> Result<()> {
     if args.no_maxscore {
         memora::code::CodeIndex::disable_maxscore();
     }
+    #[cfg(feature = "maxscore")]
     let maxscore = (!args.no_maxscore).then(memora::code::MaxScoreCache::default);
     if let Command::Memory { action } = &args.command {
         let (options, install) = match action {

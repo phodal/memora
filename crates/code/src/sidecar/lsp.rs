@@ -5,14 +5,19 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::mpsc::{self, Receiver},
+    thread,
     time::{Duration, Instant},
 };
 
 const BUDGET: Duration = Duration::from_millis(1500);
+const REQUEST: Duration = Duration::from_millis(400);
 const CALL_LIMIT: usize = 32;
+const MAX_MESSAGE: usize = 8 << 20;
 
 pub fn enrich(db: &Connection, project: &str, root: &Path) -> Result<usize> {
     let started = Instant::now();
@@ -20,7 +25,7 @@ pub fn enrich(db: &Connection, project: &str, root: &Path) -> Result<usize> {
         "SELECT c.caller,c.line,c.col,f.path FROM code_call c
          JOIN code_symbol s ON s.id=c.caller JOIN code_file f ON f.id=s.file
          WHERE f.project=? AND c.target IS NULL
-         ORDER BY c.caller,c.line LIMIT ?2",
+         ORDER BY c.caller,c.line,c.col LIMIT ?2",
     )?;
     let rows = unresolved
         .query_map(params![project, CALL_LIMIT as i64], |r| {
@@ -35,6 +40,7 @@ pub fn enrich(db: &Connection, project: &str, root: &Path) -> Result<usize> {
     drop(unresolved);
     let mut linked = 0usize;
     let mut sessions = std::collections::HashMap::<&'static str, Session>::new();
+    let mut failed = HashSet::<&'static str>::new();
     for (caller, line, col, path) in rows {
         if started.elapsed() > BUDGET {
             break;
@@ -42,21 +48,28 @@ pub fn enrich(db: &Connection, project: &str, root: &Path) -> Result<usize> {
         let Some((bin, language)) = server_for(&path) else {
             continue;
         };
-        if which(bin).is_none() {
+        if failed.contains(bin) || which(bin).is_none() {
             continue;
         }
-        let session = match sessions.entry(bin) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                match Session::start(bin, language, root) {
-                    Ok(session) => entry.insert(session),
-                    Err(_) => continue,
+        if !sessions.contains_key(bin) {
+            match Session::start(bin, language, root) {
+                Ok(session) => {
+                    sessions.insert(bin, session);
+                }
+                Err(_) => {
+                    failed.insert(bin);
+                    continue;
                 }
             }
-        };
+        }
+        let session = sessions.get_mut(bin).expect("session inserted");
         let Ok(Some((target_path, target_line))) =
             session.definition(root, &path, line, col, started)
         else {
+            if session.timed_out {
+                failed.insert(bin);
+                sessions.remove(bin);
+            }
             continue;
         };
         let Some(target) = symbol_at(db, project, &target_path, target_line)? else {
@@ -64,8 +77,8 @@ pub fn enrich(db: &Connection, project: &str, root: &Path) -> Result<usize> {
         };
         linked += db.execute(
             "UPDATE code_call SET target=?1, resolution='lsp', confidence=0.95
-             WHERE caller=?2 AND line=?3 AND target IS NULL",
-            params![target, caller, line],
+             WHERE caller=?2 AND line=?3 AND col=?4 AND target IS NULL",
+            params![target, caller, line, col],
         )?;
     }
     Ok(linked)
@@ -90,10 +103,25 @@ fn which(bin: &str) -> Option<PathBuf> {
     })
 }
 
+fn utf16_character(text: &str, line: i64, byte_col: i64) -> i64 {
+    let Some(row) = text.lines().nth((line - 1).max(0) as usize) else {
+        return (byte_col - 1).max(0);
+    };
+    let byte = (byte_col - 1).max(0) as usize;
+    let end = byte.min(row.len());
+    let prefix = match row.get(..end) {
+        Some(prefix) => prefix,
+        None => row,
+    };
+    prefix.encode_utf16().count() as i64
+}
+
 struct Session {
     child: Child,
-    stdout: BufReader<std::process::ChildStdout>,
+    stdin: ChildStdin,
+    inbox: Receiver<Result<Value>>,
     next_id: i64,
+    timed_out: bool,
 }
 
 impl Session {
@@ -108,11 +136,33 @@ impl Session {
             .stderr(Stdio::null())
             .spawn()
             .with_context(|| format!("spawn {bin}"))?;
+        let stdin = child.stdin.take().context("lsp stdin")?;
         let stdout = child.stdout.take().context("lsp stdout")?;
+        let (tx, inbox) = mpsc::channel();
+        thread::Builder::new()
+            .name(format!("memora-lsp-{bin}"))
+            .spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                loop {
+                    match read_message(&mut reader) {
+                        Ok(value) => {
+                            if tx.send(Ok(value)).is_err() {
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            let _ = tx.send(Err(error));
+                            break;
+                        }
+                    }
+                }
+            })?;
         let mut session = Self {
             child,
-            stdout: BufReader::new(stdout),
+            stdin,
+            inbox,
             next_id: 1,
+            timed_out: false,
         };
         let root_uri = url::Url::from_directory_path(root)
             .map_err(|_| anyhow::anyhow!("project path is not absolute"))?;
@@ -124,6 +174,7 @@ impl Session {
                 "capabilities": {},
                 "initializationOptions": { "language": language }
             }),
+            Instant::now() + REQUEST,
         )?;
         session.notify("initialized", json!({}))?;
         Ok(session)
@@ -155,31 +206,47 @@ impl Session {
                 }
             }),
         )?;
+        let deadline = (started + BUDGET).min(Instant::now() + REQUEST);
         let result = self.request(
             "textDocument/definition",
             json!({
                 "textDocument": { "uri": uri.as_str() },
-                "position": { "line": (line - 1).max(0), "character": col.max(0) }
+                "position": {
+                    "line": (line - 1).max(0),
+                    "character": utf16_character(&text, line, col)
+                }
             }),
+            deadline,
         )?;
         Ok(parse_location(root, &result))
     }
 
-    fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+    fn request(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value> {
         let id = self.next_id;
         self.next_id += 1;
         self.write(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))?;
-        let deadline = Instant::now() + Duration::from_millis(400);
         loop {
-            if Instant::now() > deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.timed_out = true;
+                let _ = self.child.kill();
                 bail!("lsp timeout");
             }
-            let message = self.read()?;
-            if message.get("id").and_then(Value::as_i64) == Some(id) {
-                if let Some(error) = message.get("error") {
-                    bail!("lsp error {error}");
+            match self.inbox.recv_timeout(remaining) {
+                Ok(Ok(message)) => {
+                    if message.get("id").and_then(Value::as_i64) == Some(id) {
+                        if let Some(error) = message.get("error") {
+                            bail!("lsp error {error}");
+                        }
+                        return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+                    }
                 }
-                return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+                Ok(Err(error)) => return Err(error),
+                Err(_) => {
+                    self.timed_out = true;
+                    let _ = self.child.kill();
+                    bail!("lsp timeout");
+                }
             }
         }
     }
@@ -190,31 +257,10 @@ impl Session {
 
     fn write(&mut self, value: &Value) -> Result<()> {
         let body = serde_json::to_vec(value)?;
-        let stdin = self.child.stdin.as_mut().context("lsp stdin")?;
-        write!(stdin, "Content-Length: {}\r\n\r\n", body.len())?;
-        stdin.write_all(&body)?;
-        stdin.flush()?;
+        write!(self.stdin, "Content-Length: {}\r\n\r\n", body.len())?;
+        self.stdin.write_all(&body)?;
+        self.stdin.flush()?;
         Ok(())
-    }
-
-    fn read(&mut self) -> Result<Value> {
-        let mut length = None;
-        loop {
-            let mut line = String::new();
-            if self.stdout.read_line(&mut line)? == 0 {
-                bail!("lsp closed");
-            }
-            if line == "\r\n" || line == "\n" {
-                break;
-            }
-            if let Some(value) = line.strip_prefix("Content-Length:") {
-                length = Some(value.trim().parse::<usize>()?);
-            }
-        }
-        let length = length.context("missing Content-Length")?;
-        let mut body = vec![0; length];
-        self.stdout.read_exact(&mut body)?;
-        Ok(serde_json::from_slice(&body)?)
     }
 }
 
@@ -223,6 +269,29 @@ impl Drop for Session {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+fn read_message(reader: &mut BufReader<std::process::ChildStdout>) -> Result<Value> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            bail!("lsp closed");
+        }
+        if line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length:") {
+            length = Some(value.trim().parse::<usize>()?);
+        }
+    }
+    let length = length.context("missing Content-Length")?;
+    if length > MAX_MESSAGE {
+        bail!("lsp message too large");
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    Ok(serde_json::from_slice(&body)?)
 }
 
 fn parse_location(root: &Path, value: &Value) -> Option<(String, i64)> {
@@ -259,6 +328,46 @@ mod tests {
         db.execute_batch(include_str!("../schema.sql"))?;
         let linked = enrich(&db, "/no/such/project", Path::new("/no/such/project"))?;
         assert_eq!(linked, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn utf16_character_counts_non_bmp_scalars() {
+        assert_eq!(utf16_character("a😀b", 1, 2), 1);
+        assert_eq!(utf16_character("a😀b", 1, 6), 3);
+    }
+
+    #[test]
+    fn lsp_update_matches_one_call_column() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../schema.sql"))?;
+        db.execute(
+            "INSERT INTO code_file(id,project,path,digest) VALUES(1,'/p','a.rs','d')",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO code_symbol(id,file,name,qualified,kind,first_line,last_line,snippet,calls)
+             VALUES(1,1,'run','run','function',1,2,'fn run(){}','[]'),
+                    (2,1,'helper','helper','function',3,4,'fn helper(){}','[]')",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO code_call(caller,name,receiver,line,col,target,resolution,confidence)
+             VALUES(1,'helper','',2,5,NULL,'unresolved',0.2),
+                    (1,'other','',2,15,NULL,'unresolved',0.2)",
+            [],
+        )?;
+        let updated = db.execute(
+            "UPDATE code_call SET target=2, resolution='lsp', confidence=0.95
+             WHERE caller=1 AND line=2 AND col=5 AND target IS NULL",
+            [],
+        )?;
+        assert_eq!(updated, 1);
+        let other: Option<i64> =
+            db.query_row("SELECT target FROM code_call WHERE name='other'", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(other, None);
         Ok(())
     }
 }

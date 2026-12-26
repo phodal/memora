@@ -12,6 +12,10 @@ import tempfile
 import time
 from pathlib import Path
 
+INDEX_TIMEOUT = 120
+QUERY_TIMEOUT = 15
+GIT_TIMEOUT = 30
+
 
 def percentile(values: list[float], p: float) -> float:
     if not values:
@@ -33,11 +37,12 @@ def write_repo(root: Path, files: int) -> None:
             f"pub fn caller_{i:05d}() -> usize {{ item_{i:05d}(1) }}\n",
             encoding="utf-8",
         )
-    subprocess.check_call(["git", "init", "-q"], cwd=root)
-    subprocess.check_call(["git", "add", "."], cwd=root)
+    subprocess.check_call(["git", "init", "-q"], cwd=root, timeout=GIT_TIMEOUT)
+    subprocess.check_call(["git", "add", "."], cwd=root, timeout=GIT_TIMEOUT)
     subprocess.check_call(
         ["git", "-c", "user.email=scale@example.com", "-c", "user.name=scale", "commit", "-qm", "init"],
         cwd=root,
+        timeout=GIT_TIMEOUT,
     )
 
 
@@ -45,7 +50,14 @@ def rss_kb() -> int:
     return resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
 
 
-def run(binary: Path, project: Path, db: Path, home: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+def run(
+    binary: Path,
+    project: Path,
+    db: Path,
+    home: Path,
+    args: list[str],
+    timeout: float,
+) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.setdefault("MEMORA_SIDECAR", "off")
     return subprocess.run(
@@ -54,7 +66,17 @@ def run(binary: Path, project: Path, db: Path, home: Path, args: list[str]) -> s
         capture_output=True,
         text=True,
         env=env,
+        timeout=timeout,
     )
+
+
+def hit_path(payload: dict, query: str) -> bool:
+    expected = f"src/mod_{query.removeprefix('item_')}.rs"
+    for hit in payload.get("hits", []):
+        path = hit.get("path") or ""
+        if path == expected or path.endswith("/" + expected):
+            return True
+    return False
 
 
 def main() -> None:
@@ -72,19 +94,27 @@ def main() -> None:
         home.mkdir()
         write_repo(project, args.files)
         started = time.perf_counter()
-        run(args.binary, project, db, home, ["code-index"])
+        run(args.binary, project, db, home, ["code-index"], INDEX_TIMEOUT)
         ready_s = time.perf_counter() - started
         queries = [f"item_{i:05d}" for i in range(min(args.queries, args.files))]
-        run(args.binary, project, db, home, ["code", "--lexical", queries[0]])
+        run(args.binary, project, db, home, ["code", "--lexical", queries[0]], QUERY_TIMEOUT)
         samples = []
         hits = 0
         for query in queries:
             t0 = time.perf_counter()
-            result = run(args.binary, project, db, home, ["code", "--lexical", "--limit", "5", query])
+            result = run(
+                args.binary,
+                project,
+                db,
+                home,
+                ["code", "--lexical", "--limit", "5", query],
+                QUERY_TIMEOUT,
+            )
             samples.append((time.perf_counter() - t0) * 1000)
             payload = json.loads(result.stdout)
-            paths = [hit.get("path", "") for hit in payload.get("hits", [])]
-            hits += int(any(query.replace("item_", "mod_") in path or query in json.dumps(payload) for path in paths) or query in result.stdout)
+            if not hit_path(payload, query):
+                raise SystemExit(f"query {query} missed expected source file")
+            hits += 1
         report = {
             "files": args.files,
             "first_ready_s": round(ready_s, 3),
@@ -98,6 +128,15 @@ def main() -> None:
         print(text)
         if args.out:
             args.out.write_text(text + "\n", encoding="utf-8")
+        if hits != len(queries):
+            raise SystemExit(f"lexical hits {hits} != queries {len(queries)}")
+        if args.files <= 400:
+            if ready_s > 30:
+                raise SystemExit(f"400-file first-ready {ready_s:.3f}s exceeds 30s")
+            if report["query_p95_ms"] > 2000:
+                raise SystemExit(f"400-file query P95 {report['query_p95_ms']} ms exceeds 2000 ms")
+            if report["rss_kb"] > 512 * 1024:
+                raise SystemExit(f"400-file RSS {report['rss_kb']} KiB exceeds 512 MiB")
         if args.files >= 10000 and ready_s > 5:
             raise SystemExit(f"first-ready {ready_s:.3f}s exceeds 5s")
         if report["query_p95_ms"] > 80 and args.files >= 10000:

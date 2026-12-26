@@ -51,14 +51,6 @@ impl CodeIndex<'_> {
 
         self.rank_file_adjacency(scores, &seeds)?;
         self.rank_tests(scores, &seeds)?;
-
-        for candidate in scores.values_mut() {
-            if candidate.exact {
-                continue;
-            }
-            candidate.score += candidate.link_score;
-            candidate.link_score = 0.;
-        }
         Ok(())
     }
 
@@ -80,7 +72,7 @@ impl CodeIndex<'_> {
             "SELECT i.file, i.target FROM json_each(?1) a
              JOIN code_import i ON i.file=a.value OR i.target=a.value
              JOIN code_file f ON f.id=i.file WHERE f.project=?2 AND i.target IS NOT NULL
-             LIMIT 256",
+             ORDER BY i.file, i.target LIMIT 256",
         )?;
         let mut rows = stmt.query(params![ids, self.project])?;
         let mut imported = Vec::new();
@@ -90,24 +82,21 @@ impl CodeIndex<'_> {
         drop(rows);
         drop(stmt);
         for (src, dst) in imported {
-            let seed = files
-                .get(&src)
-                .copied()
-                .or_else(|| files.get(&dst).copied())
-                .unwrap_or(0.);
-            if seed <= 0. {
-                continue;
-            }
-            for candidate in scores.values_mut() {
-                let Some(file) = candidate.file else {
+            for (seed_file, neighbor) in [(src, dst), (dst, src)] {
+                let Some(&seed) = files.get(&seed_file) else {
                     continue;
                 };
-                if candidate.exact || (file != src && file != dst) {
+                if seed <= 0. || neighbor == seed_file {
                     continue;
                 }
-                let bonus = seed * FILE_DECAY;
-                if bonus > candidate.link_score {
-                    candidate.link_score = bonus;
+                for candidate in scores.values_mut() {
+                    if candidate.exact || candidate.file != Some(neighbor) {
+                        continue;
+                    }
+                    let bonus = seed * FILE_DECAY;
+                    if bonus > candidate.link_score {
+                        candidate.link_score = bonus;
+                    }
                 }
             }
         }
@@ -122,7 +111,7 @@ impl CodeIndex<'_> {
              JOIN code_symbol s ON s.id=c.caller
              JOIN code_file f ON f.id=s.file
              WHERE f.project=?2 AND (s.is_test=1)
-             LIMIT 128",
+             ORDER BY c.caller, c.target LIMIT 128",
         )?;
         let seed_score = seeds
             .iter()
@@ -159,35 +148,35 @@ mod tests {
     use crate::search::Candidate;
 
     #[test]
-    fn graph_bonus_is_folded_into_primary_score_without_touching_exact_hits() {
-        let mut scores = Scores::new();
-        scores.insert(
-            1,
-            Candidate {
-                exact: true,
-                score: 10.,
-                link_score: 3.,
-                ..Candidate::default()
-            },
-        );
-        scores.insert(
-            2,
-            Candidate {
-                score: 1.,
-                link_score: 0.5,
-                ..Candidate::default()
-            },
-        );
-        for candidate in scores.values_mut() {
-            if candidate.exact {
-                continue;
-            }
-            candidate.score += candidate.link_score;
-            candidate.link_score = 0.;
-        }
+    fn graph_bonus_stays_on_link_score_so_expansion_protection_holds() {
+        let scores = {
+            let mut scores = Scores::new();
+            scores.insert(
+                1,
+                Candidate {
+                    exact: true,
+                    score: 10.,
+                    link_score: 3.,
+                    ..Candidate::default()
+                },
+            );
+            scores.insert(
+                2,
+                Candidate {
+                    score: 1.,
+                    link_score: 0.5,
+                    route_score: 0.8,
+                    ..Candidate::default()
+                },
+            );
+            scores
+        };
         assert_eq!(scores[&1].score, 10.);
         assert_eq!(scores[&1].link_score, 3.);
-        assert_eq!(scores[&2].score, 1.5);
-        assert_eq!(scores[&2].link_score, 0.);
+        assert_eq!(scores[&2].score, 1.);
+        assert_eq!(scores[&2].link_score, 0.5);
+        let ranked = scores[&2].score + scores[&2].link_score.max(scores[&2].route_score);
+        assert_eq!(ranked, 1.8);
+        assert!(scores[&2].link_score > 0.);
     }
 }

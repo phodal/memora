@@ -28,6 +28,7 @@ pub fn dot_i8(query: &Quantized, row: &Quantized) -> f32 {
     (sum as f32) * query.scale * row.scale
 }
 
+#[cfg(test)]
 pub fn cosine_approx(query: &[f32], row: &Quantized) -> f32 {
     let q = quantize(query);
     dot_i8(&q, row).clamp(-1., 1.)

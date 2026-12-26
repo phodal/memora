@@ -118,7 +118,6 @@ pub enum ToolProfile {
 }
 
 /// Per-connection discovery settings. Pinning never enables a disabled tool.
-#[derive(Default)]
 #[cfg_attr(feature = "mcp-cli", derive(clap::Args))]
 pub struct ToolOptions {
     /// Grant code.task and code.read access to a named extra project. Requires --code.
@@ -194,6 +193,37 @@ pub struct ToolOptions {
     /// Estimated token limit for additional task schemas (one token per four JSON bytes).
     #[cfg_attr(feature = "mcp-cli", arg(long))]
     pub tool_task_tokens: Option<usize>,
+}
+
+impl Default for ToolOptions {
+    fn default() -> Self {
+        Self {
+            workspaces: Vec::new(),
+            code_only: false,
+            context_only: false,
+            #[cfg(feature = "maxscore")]
+            maxscore: true,
+            tool_window: None,
+            grants: Vec::new(),
+            pins: Vec::new(),
+            groups: Vec::new(),
+            task: None,
+            compact_tools: false,
+            tool_profile: ToolProfile::Standard,
+            tool_feedback: false,
+            tool_history: None,
+            tool_embedding_port: None,
+            tool_min_cosine: None,
+            tool_rrf: false,
+            tool_rerank_port: None,
+            tool_rerank_model: None,
+            tool_expansion_cache: None,
+            tool_expansion_port: None,
+            tool_expansion_model: None,
+            tool_expansion_only: false,
+            tool_task_tokens: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

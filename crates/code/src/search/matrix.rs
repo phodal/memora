@@ -35,6 +35,7 @@ struct Snapshot {
     generations: Vec<(i64, i64)>,
     rows: Vec<(i64, Option<i64>)>,
     vectors: Vec<[f32; DIM]>,
+    ann: Option<super::ann::AnnIndex>,
     // Remember a rejected snapshot without keeping any vector storage.
     required: Option<usize>,
     briefs: usize,
@@ -70,15 +71,16 @@ impl VectorCache {
         let loaded = Snapshot::sync(index, &mut guard).ok()??;
         timer.lap("matrix.sync", loaded);
         let matrix = guard.as_ref()?;
-        if super::ann::enabled(matrix.vectors.len()) {
-            let index_ann = super::ann::AnnIndex::build(&matrix.vectors);
-            let hits = index_ann.search(q.values(), Some(&matrix.vectors));
+        if let Some(index_ann) = matrix.ann.as_ref() {
+            let (mean, variance) = sample_background(&matrix.vectors, q.values());
+            dense.set_background(mean, variance);
+            let hits = index_ann.search_eligible(q.values(), Some(&matrix.vectors), |row| {
+                !index.refine || matrix.rows[row].1.is_none()
+            });
             timer.lap("matrix.ann", hits.len());
             for (row, sim) in hits {
                 let (id, chunk) = matrix.rows[row];
-                if !index.refine || chunk.is_none() {
-                    dense.push(id, chunk, sim);
-                }
+                dense.push(id, chunk, sim);
             }
         } else {
             let dots = multiply(&matrix.vectors, q.values());
@@ -155,6 +157,34 @@ impl VectorCache {
 }
 
 impl Snapshot {
+    fn rebuild_ann(&mut self) {
+        self.ann = super::ann::enabled(self.vectors.len())
+            .then(|| super::ann::AnnIndex::build(&self.vectors));
+    }
+}
+
+fn sample_background(vectors: &[[f32; DIM]], query: &[f32]) -> (f64, f64) {
+    if vectors.is_empty() {
+        return (0., 0.);
+    }
+    let step = (vectors.len() / 2048).max(1);
+    let mut scores = Vec::new();
+    for row in vectors.iter().step_by(step) {
+        let sim = query
+            .iter()
+            .zip(row.iter())
+            .map(|(a, b)| a * b)
+            .sum::<f32>()
+            .clamp(-1., 1.);
+        scores.push(f64::from(sim));
+    }
+    let n = scores.len() as f64;
+    let mean = scores.iter().sum::<f64>() / n;
+    let variance = scores.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / n;
+    (mean, variance)
+}
+
+impl Snapshot {
     fn sync(index: &CodeIndex<'_>, slot: &mut Option<Self>) -> Result<Option<usize>> {
         let held = slot
             .as_ref()
@@ -173,6 +203,7 @@ impl Snapshot {
         self.rows = Vec::new();
         self.generations = Vec::new();
         self.vectors = Vec::new();
+        self.ann = None;
         self.briefs = 0;
         IndexTimer::start().record("matrix.fallback", cap.reason, need, cap.rows * ROW_BYTES);
         Ok(None)
@@ -278,6 +309,7 @@ impl Snapshot {
                 generations: Vec::new(),
                 rows: Vec::new(),
                 vectors: Vec::new(),
+                ann: None,
                 required: None,
                 briefs: 0,
             });
@@ -369,6 +401,7 @@ impl Snapshot {
             "incomplete matrix"
         );
         matrix.through = through;
+        matrix.rebuild_ann();
         Ok(Some(matrix.rows.len() - before))
     }
 }

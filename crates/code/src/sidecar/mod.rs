@@ -83,10 +83,27 @@ pub(crate) fn symbol_at(
     let mut stmt = db.prepare_cached(
         "SELECT s.id FROM code_symbol s JOIN code_file f ON f.id=s.file
          WHERE f.project=?1 AND f.path=?2 AND s.first_line<=?3 AND s.last_line>=?3
-         ORDER BY (s.last_line-s.first_line), s.id LIMIT 1",
+         ORDER BY (s.last_line-s.first_line), s.id LIMIT 2",
     )?;
-    let mut rows = stmt.query(rusqlite::params![project, path, line])?;
-    Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
+    let ids = stmt
+        .query_map(rusqlite::params![project, path, line], |r| {
+            r.get::<_, i64>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(match ids.as_slice() {
+        [id] => Some(*id),
+        [first, second] => {
+            let span = |id: i64| -> Result<i64> {
+                Ok(db.query_row(
+                    "SELECT last_line-first_line FROM code_symbol WHERE id=?",
+                    [id],
+                    |r| r.get(0),
+                )?)
+            };
+            (span(*first)? < span(*second)?).then_some(*first)
+        }
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -100,5 +117,24 @@ mod tests {
         let report = enrich(&db, "/tmp/missing-sidecar-project", Path::new("/tmp"));
         assert_eq!(report.linked, 0);
         assert!(matches!(report.source, "tree-sitter" | "off" | "scip-miss"));
+    }
+
+    #[test]
+    fn same_line_definitions_with_equal_spans_are_ambiguous() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../schema.sql")).unwrap();
+        db.execute(
+            "INSERT INTO code_file(id,project,path,digest) VALUES(1,'/p','a.rs','d')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO code_symbol(id,file,name,qualified,kind,first_line,last_line,snippet,calls)
+             VALUES(1,1,'a','a','function',4,4,'fn a(){}','[]'),
+                    (2,1,'b','b','function',4,4,'fn b(){}','[]')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(symbol_at(&db, "/p", "a.rs", 4).unwrap(), None);
     }
 }
