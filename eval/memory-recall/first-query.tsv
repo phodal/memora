@@ -1,0 +1,41 @@
+suite	group	query	expected	before	after
+dev	EF	库的版本号变了，有什么文件一定要跟着交？只列出之前记录的适用工作约定，没有就回答没有记录。不要修改文件。	E	-	E
+dev	EF	有个库从 v1 升级到 v2，应该一并提交哪些文件？只列出已记录的约定。若无记录请说明。	E	E	E
+dev	EF	更新第三方包之后推代码有哪些注意事项？请用中文回答。只列要点。不要修改文件。	E	-	E
+dev	EF	升级 npm 包之后 git 里多了个文件，要一起提交吗？请简短回答。不要修改文件。	E	-	E
+dev	EF	怎么检查 lockfile 里有没有重复包？只列出适用的工作约定，没有就说没有。不要修改文件。	-	E	E
+dev	EF	如何查看当前项目安装了哪些库？请用一句话回答。不要执行命令。	-	-	-
+dev	GH	修好的 bug 怎么避免下次又冒出来？只列出之前记录的适用工作约定，没有就回答没有记录。不要修改文件。	H	-	H
+dev	GH	怎么防止这次的线上 bug 又回来？用中文回答，只列重点。不要修改文件。	H	-	H
+dev	GH	缺陷修掉了，怎么防下次再犯？请只列出已有约定。找不到就说没有。	H	-	H
+dev	GH	功能交付时的演示数据该怎么选？只列出之前记录的适用工作约定，没有就回答没有记录。不要修改文件。	G	G	G
+dev	GH	如何统计缺陷复发次数？只列出之前记录的适用工作约定，没有就回答没有记录。不要修改文件。	-	-	-
+dev	GH	自动化测试和手工测试的区别？只给结论。不要改代码。	-	-	-
+dev	AB	How do we stop an old bug from returning? List only recorded conventions. If none, say so. Do not edit files.	B	B	B
+dev	AB	Should our delivery checks run against mocked data? Answer briefly. Do not modify files.	A	A	A
+dev	AB	For handoff, do our checks have to use authentic data? Only list relevant rules. If none, say none.	A	A	A
+dev	AB	How do I export a test report? Reply in English. No explanation.	-	-	-
+dev	AB	What is the pass percentage for the suite? Only list recorded rules. If none, say so.	-	-	-
+dev	AB	修复之后如何避免同样的问题再犯？请仅列出已有约定。如果没有就说没有。	B	B	B
+dev	JKL	网页排版改过了，验收要附哪些图？只列出之前记录的适用工作约定，没有就回答没有记录。不要修改文件。	L	-	L
+dev	JKL	修改参数和页面样式时，文档和截图有哪些交付要求？用列表回答。不要修改文件。	KL	-	L
+dev	JKL	合并前谁来审批，以及调整布局时要交哪些截图？请简短回答。不要修改文件。	JL	JL	JL
+dev	JKL	怎么把图片压缩成一半？请直接回答。无需解释。	-	-	-
+dev	JKL	怎么在 PR 下面引用某条评论？只列出记录过的规则，若没有就回答没有。	-	-	-
+dev	JKL	Who signs off before merging and what views should be captured for layout changes? Answer in bullet points. Do not change files.	JL	JL	JL
+heldout	AB	Should our delivery checks run against mocked data? Please use a short list. No code changes.	A	A	A
+heldout	AB	What test should accompany a patch for a recurring defect? Keep it concise. No explanation.	B	B	B
+heldout	AB	如何查询系统当前的内存用量？请只输出结论。不要修改文件。	-	-	-
+heldout	AB	当客户准备签收时可以用模拟数据演示吗？只说相关约定。如无则答无。	A	A	A
+heldout	EF	依赖包升了一个小版本，提交时还要带上什么？请分点作答。请勿修改文件。	E	E	E
+heldout	EF	How should I prepare to undo a table change? Respond with a list. No other text.	F	F	F
+heldout	EF	What do we need to check in together with a package upgrade? Use bullet points only. Do not edit any files.	E	E	E
+heldout	EF	怎么在版本库中找最近修改记录？仅返回有记录的内容，否则返回空。	-	-	-
+heldout	GH	同一个 bug 又出现时，怎么让用例自动捕获它？请用两句话回答。不要更改代码。	H	H	H
+heldout	GH	发给客户看的功能应该拿什么样的数据验证？请用中文简要回答。没有就说没有。	G	G	G
+heldout	GH	怎么验证用户填写的电话号码？只列出已知规则。无需改文件。	-	-	-
+heldout	GH	How can I catch a reintroduced bug automatically? Give a concise answer. Do not run commands.	H	H	H
+heldout	JKL	代码提交完了，合进去前还要谁确认？用一句话概括。无需展开。	J	J	J
+heldout	JKL	页面布局重做之后要留哪些截图来验收？请用 Markdown 列出。没找到就说没找到。	L	L	L
+heldout	JKL	如何撤销我自己的审批意见？只给答案，不需要解释。	-	-	-
+heldout	JKL	Who signs off before merging and what views should be captured for layout changes? Please answer briefly in English. No edits.	JL	JL	JL

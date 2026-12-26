@@ -141,6 +141,113 @@ fn clauses(mut s: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+// Recognize a single leading question with an output-only suffix. An
+// unknown word, a second question or a substantive constraint keeps all
+// original inputs. Exact matching and sensitivity checks still see the task.
+pub(super) fn question(task: &str) -> &str {
+    let Some((end, mark)) = task.match_indices(['?', '？']).next() else {
+        return task;
+    };
+    let (head, tail) = task.split_at(end + mark.len());
+    let head = head.trim();
+    if tail.trim().is_empty()
+        || head.contains(['。', '！', '!', '\n'])
+        || script(head) == Script::Other
+        || excluded(head)
+    {
+        return task;
+    }
+    let lower = tail.to_ascii_lowercase();
+    let mut parts = lower
+        .split(['。', '.', '，', ',', ';', '；', '\n', '!', '！'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if parts.next().is_some_and(output_format) && parts.all(|s| output_format(s) || companion(s)) {
+        head
+    } else {
+        task
+    }
+}
+
+// Only drop presentation metadata if the entire suffix is recognized.
+// In particular a subject after "only list" may narrow the actual task.
+fn output_format(s: &str) -> bool {
+    const VERBS: &str = "回答 回复 列出 列 给出 给 输出 返回 作答";
+    const MODIFIERS: &str = "请 只 仅 直接 简短 简要 用 以 一句话 列表 分点 要点 重点 结论 答案 \
+        之前 已 有 记录 过 的 适用 相关 工作 约定 规则 内容";
+    const ENGLISH: &str = "only in with a the briefly short concise bullet points \
+        list recorded previously applicable relevant rules conventions answer it";
+
+    if s.is_ascii() {
+        let s = s.strip_prefix("please ").unwrap_or(s);
+        // A language may qualify the records, not the response. Only
+        // recognize it in an unambiguous reply directive.
+        if let Some(rest) = consume(s, "reply answer respond")
+            && matches!(
+                rest,
+                " in english" | " in chinese" | " briefly in english" | " briefly in chinese"
+            )
+        {
+            return true;
+        }
+        let mut words = s.split_ascii_whitespace();
+        return matches!(
+            words.next(),
+            Some("answer" | "reply" | "respond" | "list" | "only" | "use" | "give" | "keep")
+        ) && words.all(|w| ENGLISH.split_ascii_whitespace().any(|term| term == w));
+    }
+    if let Some(rest) = consume(
+        s.strip_prefix('请').unwrap_or(s),
+        "用中文 用英文 以中文 以英文",
+    ) {
+        let verb = consume(rest, "简短 简要 直接").unwrap_or(rest);
+        return matches!(verb, "回答" | "回复" | "作答");
+    }
+    let mut rest = s;
+    let mut directive = false;
+    while !rest.is_empty() {
+        if let Some(next) = consume(rest, MODIFIERS) {
+            rest = next;
+        } else if let Some(next) = consume(rest, VERBS) {
+            rest = next;
+            directive = true;
+        } else {
+            return false;
+        }
+    }
+    directive
+}
+
+fn consume<'a>(text: &'a str, tokens: &str) -> Option<&'a str> {
+    tokens
+        .split_ascii_whitespace()
+        .find_map(|t| text.strip_prefix(t))
+}
+
+// These are companions to a response directive, never standalone triggers.
+fn companion(s: &str) -> bool {
+    let s = s.strip_prefix('请').unwrap_or(s);
+    if let Some(rest) = consume(s, "如果没有 若没有 若无 没有 找不到") {
+        let rest = rest
+            .trim_start_matches("记录")
+            .trim_start_matches(['就', '请']);
+        return consume(rest, "回答 回复 说明 说")
+            .is_some_and(|v| matches!(v, "" | "没有" | "没有记录" | "无" | "未找到"));
+    }
+    if let Some(rest) = consume(s, "不要 无需 请勿") {
+        return rest == "解释"
+            || consume(rest, "修改 更改 改 编辑").is_some_and(|v| matches!(v, "文件" | "代码"))
+            || rest == "执行命令";
+    }
+    matches!(s, "if none" | "say none" | "say so" | "no explanation")
+        || s.strip_prefix("do not ").is_some_and(|rest| {
+            matches!(
+                rest,
+                "edit files" | "change files" | "modify files" | "run commands"
+            )
+        })
+}
+
 fn sentences(task: &str) -> Vec<&str> {
     let mut inputs = vec![task];
     // Keep all three original sentence slots. With spare capacity also
@@ -169,6 +276,46 @@ fn sentences(task: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn isolate_a_single_question_only_with_a_presentation_suffix() {
+        for (head, tail) in [
+            (
+                "应该如何交接？",
+                "只列出之前记录的适用工作约定，没有就回答没有记录。不要修改文件。",
+            ),
+            ("如何执行检查？", "仅列出已有约定，若无记录请说明。"),
+            ("应该如何交接？", "请用英文简要回答。"),
+            ("Which conventions apply?", " Answer briefly in Chinese."),
+            ("需要检查哪些文件？", "\n请用列表回答。无需解释。"),
+            (
+                "Which steps apply?",
+                " Please reply in English. Do not modify files.",
+            ),
+            (
+                "What is expected?",
+                " List only recorded rules. If none, say so.",
+            ),
+        ] {
+            assert_eq!(question(&format!("{head}{tail}")), head);
+        }
+        for task in [
+            "列出约定。需要检查哪些文件？",
+            "需要检查哪些文件？请用中文回答。不要检查文档。",
+            "应该如何交接？只列出交接记录。",
+            "应该如何交接？只列出英文记录。",
+            "应该如何交接？请用中文记录回答。",
+            "Which conventions apply? List only English conventions.",
+            "Which conventions apply? Answer with Chinese rules.",
+            "列出要点？还要准备什么？请简短回答。",
+            "What should we do? Only list rules about deployments.",
+            "How do I ship? Answer briefly. Also review the docs.",
+            "What should we check? Do not edit files.",
+            "What should we check? Reply without mentioning tests.",
+        ] {
+            assert_eq!(question(task), task);
+        }
+    }
+
     #[test]
     fn only_a_mixed_question_needs_a_second_view() {
         assert_eq!(
