@@ -13,6 +13,20 @@ use std::{
     time::Duration,
 };
 
+mod startup;
+fn scan_default() -> u32 {
+    128
+}
+fn pattern_default() -> u32 {
+    32
+}
+fn review_default() -> u32 {
+    256
+}
+fn model_default() -> u32 {
+    12
+}
+
 #[derive(Clone, clap::Args, Serialize, Deserialize)]
 pub(crate) struct Plan {
     /// Comma-separated source owners. Only selected sources are scanned.
@@ -33,6 +47,22 @@ pub(crate) struct Plan {
     /// Allow the local model to consolidate ALL imported project evidence at most once per day.
     #[arg(long,value_parser=clap::value_parser!(u16).range(1..))]
     project_chat_port: Option<u16>,
+    /// Maximum discovered files to ingest per pass.
+    #[arg(long,default_value_t=scan_default(),value_parser=clap::value_parser!(u32).range(1..))]
+    #[serde(default = "scan_default")]
+    scan_limit: u32,
+    /// Maximum detected patterns to materialize per pass.
+    #[arg(long,default_value_t=pattern_default(),value_parser=clap::value_parser!(u32).range(1..))]
+    #[serde(default = "pattern_default")]
+    pattern_limit: u32,
+    /// Maximum visible rule IDs to sweep per pass.
+    #[arg(long,default_value_t=review_default(),value_parser=clap::value_parser!(u32).range(1..))]
+    #[serde(default = "review_default")]
+    review_limit: u32,
+    /// Maximum uncached completions per consolidation. Zero disables inference.
+    #[arg(long,default_value_t=model_default())]
+    #[serde(default = "model_default")]
+    model_limit: u32,
     /// Start a detached watcher after the first pass.
     #[arg(long)]
     #[serde(skip)]
@@ -44,6 +74,13 @@ pub(crate) enum Action {
     Start,
     Stop,
     Once,
+    /// Install a per-user login job to resume this plan unless stopped.
+    Autostart {
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Resume only a plan which was enabled before shutdown.
+    Resume,
     #[command(hide = true)]
     Worker,
 }
@@ -144,16 +181,43 @@ fn maintain(s: &mut MemoraService, home: &Path, plan: &Plan) -> Result<()> {
         "UPDATE maintenance_plan SET last_attempt=? WHERE project=?",
         params![time, s.project()],
     )?;
+    let mut partial = None;
     let result = (|| -> Result<Value> {
-        let mut report = json!({});
+        let last: Option<String> = s.connection().query_row(
+            "SELECT result FROM maintenance_plan WHERE project=?",
+            [s.project()],
+            |r| r.get(0),
+        )?;
+        let last: Value = serde_json::from_str(last.as_deref().unwrap_or("{}"))?;
+        let window = |key: &str, limit: u32| {
+            let start = last["next"][key].as_u64().unwrap_or(0) as usize;
+            start..start.saturating_add(limit as usize)
+        };
+        let mut report = json!({"next":{},"used":{},"deferred":[]});
+        let mut deferred = Vec::new();
         if plan.sources.iter().any(|a| a != "code") {
-            let scan = s.scan_selected(home, plan.archives, time, &plan.sources)?;
-            ensure!(
-                scan.errors.is_empty(),
-                "{} source errors; first: {}",
-                scan.errors.len(),
-                scan.errors[0]
-            );
+            let page = window("scan", plan.scan_limit);
+            let scan = s.scan_batch(home, plan.archives, time, &plan.sources, page.clone())?;
+            report["used"]["scan"] =
+                json!(scan.discovered.min(page.end).saturating_sub(page.start));
+            if scan.discovered > page.end {
+                report["next"]["scan"] = json!(page.end);
+                deferred.push("scan_limit");
+            }
+            if let Some(first) = scan.errors.first() {
+                // The page was attempted. Advance even on a bad file, wrap
+                // for retry, and preserve the cursors of unattempted stages.
+                for key in ["patterns", "review"] {
+                    if let Some(cursor) = last["next"].get(key) {
+                        report["next"][key] = cursor.clone();
+                    }
+                }
+                deferred.push("source_error");
+                report["deferred"] = json!(deferred);
+                report["scan"] = json!(scan);
+                partial = Some(report.to_string());
+                anyhow::bail!("{} source errors; first: {}", scan.errors.len(), first);
+            }
             report["scan"] = json!(scan);
         }
         if plan.sources.iter().any(|a| a == "code") {
@@ -162,28 +226,56 @@ fn maintain(s: &mut MemoraService, home: &Path, plan: &Plan) -> Result<()> {
             report["code"] = json!(indexed);
         }
         if plan.patterns {
-            let patterns = s.distill_patterns(time)?;
+            let page = window("patterns", plan.pattern_limit);
+            let (patterns, total) = s.distill_batch(time, page.clone())?;
+            report["used"]["patterns"] = json!(total.min(page.end).saturating_sub(page.start));
+            if total > page.end {
+                report["next"]["patterns"] = json!(page.end);
+                deferred.push("pattern_limit");
+            }
             report["patterns"] = json!({"created":patterns.created,"reused":patterns.reused,"conflicts":patterns.conflicts});
         }
-        let sweep = s.lifecycle_sweep("maintenance", time)?;
+        let (sweep, next, count) = s.review_batch(
+            time,
+            last["next"]["review"].as_i64().unwrap_or(0),
+            plan.review_limit,
+        )?;
+        report["used"]["review"] = json!(count);
+        if next > 0 {
+            report["next"]["review"] = json!(next);
+            deferred.push("review_limit");
+        }
         report["lifecycle"] =
             json!({"scanned":sweep.scanned,"queued":sweep.queued,"cleared":sweep.cleared});
         if let Some(curation) = s.refresh_curation(time)? {
             report["curation"] =
                 json!({"selected":curation.selected,"candidates":curation.candidates.len()});
         }
-        if let Some(port) = plan.project_chat_port {
+        report["used"]["model_requests"] = json!(0);
+        if let Some(port) = plan.project_chat_port.filter(|_| plan.model_limit > 0) {
             let reserved = s.connection().execute(
                 "UPDATE maintenance_plan SET model_attempt=?1 WHERE project=?2
                 AND (model_attempt IS NULL OR model_attempt<=?1-86400)",
                 params![time, s.project()],
             )?;
             report["consolidation"] = if reserved == 1 {
-                json!(s.consolidate(port, |_, _| {})?)
+                match s.consolidate_batch(port, plan.model_limit as usize)? {
+                    Some(run) => {
+                        report["used"]["model_requests"] = json!(run.model_requests);
+                        json!(run)
+                    }
+                    None => {
+                        deferred.push("model_limit");
+                        report["used"]["model_requests"] = json!(plan.model_limit);
+                        json!("resume_from_cache")
+                    }
+                }
             } else {
+                deferred.push("daily_limit");
                 json!("daily_limit")
             };
         }
+        report["deferred"] = json!(deferred);
         Ok(report)
     })();
     match result {
@@ -194,8 +286,8 @@ fn maintain(s: &mut MemoraService, home: &Path, plan: &Plan) -> Result<()> {
         }
         Err(err) => {
             s.connection().execute(
-                "UPDATE maintenance_plan SET last_error=? WHERE project=?",
-                params![err.to_string(), s.project()],
+                "UPDATE maintenance_plan SET last_error=?, result=coalesce(?,result) WHERE project=?",
+                params![err.to_string(), partial, s.project()],
             )?;
             Err(err)
         }
@@ -288,7 +380,16 @@ pub(crate) fn run(s: &mut MemoraService, db: &Path, home: &Path, action: Action)
     }
     let home = home.canonicalize()?;
     match action {
-        Action::Once | Action::Worker => {
+        Action::Autostart { remove } => {
+            if !remove {
+                read_plan(s, &home)?;
+            }
+            startup::configure(&home, &db.canonicalize()?, s.project(), remove)
+        }
+        Action::Once | Action::Worker | Action::Resume => {
+            if matches!(action, Action::Resume) && (!enabled(s)? || running(s, db)?) {
+                return status(s, db, false);
+            }
             let lock = lock_file(s, db)?;
             lock.try_lock().context("maintenance already running")?;
             let plan = read_plan(s, &home)?;

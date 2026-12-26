@@ -58,9 +58,18 @@ def check(root, server):
 
     rules = root / "AGENTS.md"
     rules.write_text("数据库迁移必须可回滚。\n")
+    # A partial pass may cache verified responses but never publish a partial brief.
+    before = server.requests
+    result = run("init", "--sources", "project", "--model-limit", "1",
+                 "--project-chat-port", str(server.server_address[1]))["maintenance"]["result"]
+    assert result["used"]["model_requests"] == 1 and "model_limit" in result["deferred"], result
+    assert server.requests == before + 1 and not run("inbox")
+    resumed = run("daemon", "once")["maintenance"]["result"]
+    assert "daily_limit" in resumed["deferred"] and server.requests == before + 1
     run("scan")
     command = ("consolidate", "--port", str(server.server_address[1]))
-    assert run(*command)["suggestions"] == 1
+    complete = run(*command)
+    assert complete["suggestions"] == 1 and complete["cached"] >= 1
     first = run("inbox")[0]["id"]
     run("review", str(first), "approve")
     calls = server.requests

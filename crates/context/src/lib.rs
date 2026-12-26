@@ -109,7 +109,9 @@ impl<'a> ContextEngine<'a> {
         filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
     ) -> Result<RecallTrace> {
         let mut scoring = Scoring::load(self, q, now, false)?;
-        Ok(self.active_with_filter(q, now, &mut scoring, filter)?.0)
+        Ok(self
+            .active_with_filter(q, now, &mut scoring, |ids| Ok((filter(ids)?, 0)))?
+            .0)
     }
 
     /// Rank as usual, then pack only memories whose IDs are not in `exclude`.
@@ -145,9 +147,40 @@ impl<'a> ContextEngine<'a> {
         filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
     ) -> Result<(Context, Vec<Memory>)> {
         let mut scoring = Scoring::load(self, q, now, false)?;
-        let (trace, mut eligible) = self.active_with_filter(q, now, &mut scoring, filter)?;
+        let (trace, mut eligible) =
+            self.active_with_filter(q, now, &mut scoring, |ids| Ok((filter(ids)?, 0)))?;
         eligible.retain(|memory| trace.context.selected.contains(&memory.id));
         Ok((trace.context, eligible))
+    }
+
+    /// Reserve space for review notices after ranking, before packing any
+    /// actionable memory. The selected records still match delivery receipts.
+    pub fn recall_with_notices(
+        &self,
+        q: &ContextRequest,
+        now: i64,
+        filter: impl FnOnce(&[i64]) -> Result<(Vec<i64>, Vec<String>)>,
+    ) -> Result<(Context, Vec<Memory>)> {
+        let mut scoring = Scoring::load(self, q, now, false)?;
+        let mut notices = Vec::new();
+        let mut suffix = String::new();
+        let (trace, mut eligible) = self.active_with_filter(q, now, &mut scoring, |ids| {
+            let (excluded, conflicts) = filter(ids)?;
+            notices = conflicts;
+            for notice in &notices {
+                if suffix.len() + notice.len() < q.budget {
+                    suffix.push_str(notice);
+                    suffix.push('\n');
+                }
+            }
+            Ok((excluded, suffix.len()))
+        })?;
+        let mut context = trace.context;
+        eligible.retain(|memory| context.selected.contains(&memory.id));
+        context.text.push_str(&suffix);
+        context.bytes = context.text.len();
+        context.conflicts = notices;
+        Ok((context, eligible))
     }
 
     /// Compute the real projection first. A trial cannot take a slot from it.
@@ -175,7 +208,8 @@ impl<'a> ContextEngine<'a> {
         filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
     ) -> Result<Inspection> {
         let mut scoring = Scoring::load(self, q, now, true)?;
-        let (actual, mut results) = self.active_with_filter(q, now, &mut scoring, filter)?;
+        let (actual, mut results) =
+            self.active_with_filter(q, now, &mut scoring, |ids| Ok((filter(ids)?, 0)))?;
         let withheld = &actual.context.withheld;
         let mixed: Vec<_> = retrieval::blend(self.db, self.project, q, now, true, &scoring.scores)?
             .into_iter()
@@ -241,7 +275,7 @@ impl<'a> ContextEngine<'a> {
         q: &ContextRequest,
         now: i64,
         scoring: &mut Scoring,
-        filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
+        filter: impl FnOnce(&[i64]) -> Result<(Vec<i64>, usize)>,
     ) -> Result<(RecallTrace, Vec<Memory>)> {
         let scores = scoring.active.as_ref().unwrap_or(&scoring.scores);
         let ranked = retrieval::blend(self.db, self.project, q, now, false, scores)?;
@@ -276,13 +310,19 @@ impl<'a> ContextEngine<'a> {
         #[cfg(not(feature = "local-model"))]
         let (mode, eligible) = (RetrievalMode::Lexical, hits);
         let candidate_ids: Vec<i64> = signals.iter().map(|(id, _, _)| *id).collect();
-        let exclude = filter(&candidate_ids)?;
+        let (exclude, reserved) = filter(&candidate_ids)?;
         let deliverable: Vec<_> = eligible
             .iter()
             .filter(|memory| !exclude.contains(&memory.id))
             .cloned()
             .collect();
-        let mut context = Context::bounded(&deliverable, q.budget, q.limit, &scoring.passages, q);
+        let mut context = Context::bounded(
+            &deliverable,
+            q.budget.saturating_sub(reserved),
+            q.limit,
+            &scoring.passages,
+            q,
+        );
         context.withheld = exclude.clone();
         let candidates = signals
             .into_iter()

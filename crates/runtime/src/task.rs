@@ -37,6 +37,8 @@ pub struct TaskContext {
     pub evidence: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shared_context: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
 }
 
 pub(crate) fn history_hits(commits: Vec<Lineage>, q: &str, files: &[String]) -> Vec<Value> {
@@ -210,6 +212,7 @@ impl TaskContext {
                 omitted_lines: self.omitted_lines,
                 omitted: self.omitted,
                 shared_context: vec![],
+                conflicts: self.conflicts.clone(),
                 evidence: vec![],
                 coverage: self.coverage.clone(),
             };
@@ -621,8 +624,10 @@ impl MemoraService {
             // already charges for the final coverage string.
             coverage: "undetermined".into(),
             shared_context: vec![],
+            conflicts: vec![],
             evidence: vec![],
         };
+        output.conflicts = local.conflicts;
         let abstained = plan.abstained;
         let selected =
             output.assemble(&mut plan, [history, approved, sessions], requested.history)?;
@@ -893,6 +898,7 @@ mod tests {
             omitted: 1,
             coverage: "evidence".into(),
             shared_context: vec![],
+            conflicts: vec![],
             evidence: vec![json!({"source":"code"})],
         };
         // The record fits by itself, but used_bytes grows from three to

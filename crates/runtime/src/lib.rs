@@ -246,10 +246,7 @@ impl MemoraService {
         now: i64,
     ) -> Result<(Context, Vec<memora_memory::Memory>)> {
         lifecycle::refresh(&self.store, now)?;
-        self.engine()
-            .recall_with_sources_filtered(request, now, |ids| {
-                applicability::stale_ids(self, ids, now)
-            })
+        reconcile::guarded_recall(self.connection(), self.project(), request, now)
     }
 
     fn attach_applicability(
@@ -316,7 +313,12 @@ impl MemoraService {
     ) -> Result<Vec<memora_context::RecallDemotion>> {
         let mut demotions = Vec::new();
         for id in selected {
-            let memory = self.store.explain(*id, now)?.memory;
+            let explanation = self.store.explain(*id, now)?;
+            // Owner lifecycle metadata may refer to private peers.
+            if self.store.owned_memory(*id, now).is_err() {
+                continue;
+            }
+            let memory = explanation.memory;
             let confirmed_at = memory.valid_from.unwrap_or(memory.observed_at);
             let (demotion, health, _, _, reasons) = memora_memory::lifecycle::ranking_signals(
                 self.store.connection(),
@@ -363,6 +365,21 @@ impl MemoraService {
         distill::run(&mut self.store, &root, now)
     }
 
+    pub fn distill_batch(
+        &mut self,
+        now: i64,
+        window: std::ops::Range<usize>,
+    ) -> Result<(DistillReport, usize)> {
+        distill::run_batch(&mut self.store, now, window)
+    }
+    pub fn review_batch(
+        &self,
+        now: i64,
+        after: i64,
+        limit: u32,
+    ) -> Result<(LifecycleSweepReport, i64, usize)> {
+        lifecycle::sweep_batch(&self.store, now, after, limit)
+    }
     pub fn distill_candidates(&self, id: Option<i64>, now: i64) -> Result<Vec<DistillCandidate>> {
         distill::list(&self.store, id, now)
     }
@@ -463,11 +480,13 @@ impl MemoraService {
 
     pub fn context_pack(&self, request: &PackRequest, now: i64) -> Result<ContextPack> {
         lifecycle::refresh(&self.store, now)?;
+        let mut conflicts = vec![];
         let mut pack = self
             .engine()
             .context_pack_with_filter(request, now, |ids| {
-                applicability::stale_ids(self, ids, now)
+                reconcile::guard(self.connection(), self.project(), ids, now, &mut conflicts)
             })?;
+        pack.note_memory_conflicts(conflicts);
         self.attach_pack_drift(&mut pack, now)?;
         pack.rebudget_after_injection()?;
         let head = hook::head_commit(self.project());

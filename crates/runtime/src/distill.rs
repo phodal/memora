@@ -91,14 +91,22 @@ struct PatternHit {
 }
 
 pub fn run(store: &mut MemoryStore, _root: &Path, now: i64) -> Result<DistillReport> {
+    Ok(run_batch(store, now, 0..usize::MAX)?.0)
+}
+pub(crate) fn run_batch(
+    store: &mut MemoryStore,
+    now: i64,
+    window: std::ops::Range<usize>,
+) -> Result<(DistillReport, usize)> {
     memora_handoff::CheckpointStore::ensure_schema(store.connection())?;
     graph::ensure_schema(store.connection())?;
     let project = store.project().to_string();
     let hits = detect(store.connection(), &project, now)?;
+    let total = hits.len();
     let mut created = 0usize;
     let mut reused = 0usize;
     let mut conflicts = 0usize;
-    for hit in hits {
+    for hit in hits.into_iter().skip(window.start).take(window.len()) {
         let topic = topic_for(hit.pattern, &hit.locus.id());
         if let Some(existing) =
             find_existing(store.connection(), &project, hit.pattern, &hit.locus.id())?
@@ -137,12 +145,19 @@ pub fn run(store: &mut MemoryStore, _root: &Path, now: i64) -> Result<DistillRep
         }
     }
     graph::backfill(store.connection(), &project, Path::new(&project), now)?;
-    Ok(DistillReport {
-        created,
-        reused,
-        conflicts,
-        candidates: list(store, None, now)?,
-    })
+    Ok((
+        DistillReport {
+            created,
+            reused,
+            conflicts,
+            candidates: if window.end == usize::MAX {
+                list(store, None, now)?
+            } else {
+                vec![]
+            },
+        },
+        total,
+    ))
 }
 
 pub fn list(store: &MemoryStore, id: Option<i64>, now: i64) -> Result<Vec<DistillCandidate>> {

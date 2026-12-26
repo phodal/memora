@@ -341,7 +341,11 @@ fn discover_selected(project: &str, home: &Path, archives: bool, agents: &[Strin
     out
 }
 enum ScanScope<'a> {
-    Project { home: &'a Path, archives: bool },
+    Project {
+        home: &'a Path,
+        archives: bool,
+        window: std::ops::Range<usize>,
+    },
     Sessions(&'a crate::catalog::Folder),
 }
 
@@ -355,6 +359,18 @@ impl SourceStore<'_> {
         archives: bool,
         now: i64,
         agents: &[String],
+    ) -> Result<Scan> {
+        self.scan_batch(home, archives, now, agents, 0..usize::MAX)
+    }
+    /// Discover the complete live set for safe withdrawals, but ingest only
+    /// the requested window. Skipped sources are not deletions.
+    pub fn scan_batch(
+        &mut self,
+        home: &Path,
+        archives: bool,
+        now: i64,
+        agents: &[String],
+        window: std::ops::Range<usize>,
     ) -> Result<Scan> {
         let mut inventory = discover_selected(self.project, home, archives, agents);
         // Claude and Qoder may put a subdirectory's transcript in its parent's
@@ -383,9 +399,18 @@ impl SourceStore<'_> {
             }
         }
         drop(bound);
+        if window.end != usize::MAX {
+            inventory
+                .sources
+                .sort_by(|a, b| (&a.agent, &a.path).cmp(&(&b.agent, &b.path)));
+        }
         self.sync_inventory(
             inventory,
-            ScanScope::Project { home, archives },
+            ScanScope::Project {
+                home,
+                archives,
+                window,
+            },
             agents,
             now,
             |_, _| {},
@@ -440,6 +465,9 @@ impl SourceStore<'_> {
         progress(0, &report);
         for (index, src) in inventory.sources.into_iter().enumerate() {
             live.insert(src.path.clone());
+            if matches!(&scope,ScanScope::Project{window,..} if !window.contains(&index)) {
+                continue;
+            }
             if let Err(err) = self.ingest(
                 &src,
                 now,
@@ -465,7 +493,7 @@ impl SourceStore<'_> {
             }
             match scope {
                 // Never withdraw on a failed discovery or because archives were excluded.
-                ScanScope::Project { home, archives }
+                ScanScope::Project { home, archives, .. }
                     if path.try_exists()?
                         && (!report.errors.is_empty()
                             || (!archives

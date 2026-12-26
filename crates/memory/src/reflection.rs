@@ -23,6 +23,10 @@ struct Extraction {
 }
 #[derive(Serialize, Default, Debug, Deserialize)]
 pub struct Report {
+    #[serde(skip)]
+    request_limit: Option<usize>,
+    #[serde(default)]
+    pub model_requests: usize,
     #[serde(default)]
     input_digest: String,
     #[serde(default)]
@@ -99,6 +103,14 @@ fn excerpt(text: &str, role: &str) -> Option<String> {
     Some(plain)
 }
 
+#[derive(Debug)]
+struct RequestLimit;
+impl std::fmt::Display for RequestLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("model request budget reached")
+    }
+}
+impl std::error::Error for RequestLimit {}
 struct Engine {
     agent: crate::embedding::Client,
     base: String,
@@ -172,6 +184,13 @@ impl Engine {
             report.cached += 1;
             return Ok(serde_json::from_str(&c)?);
         }
+        if report
+            .request_limit
+            .is_some_and(|limit| report.model_requests >= limit)
+        {
+            return Err(anyhow::Error::new(RequestLimit));
+        }
+        report.model_requests += 1;
         let reply: Completion = self.complete(&payload)?;
         let choice = reply
             .choices
@@ -206,11 +225,35 @@ impl MemoryStore {
     pub fn consolidate_with_port(
         &mut self,
         port: Option<u16>,
+        progress: impl FnMut(usize, usize),
+    ) -> Result<Report> {
+        self.consolidate_limited(port, None, progress)
+    }
+
+    // Successful intermediate replies are cached by payload. Never publish a
+    // partially verified brief when a scheduled pass runs out of requests.
+    pub fn consolidate_batch(&mut self, port: u16, limit: usize) -> Result<Option<Report>> {
+        if limit == 0 {
+            return Ok(None);
+        }
+        match self.consolidate_limited(Some(port), Some(limit), |_, _| {}) {
+            Ok(report) => Ok(Some(report)),
+            Err(e) if e.is::<RequestLimit>() => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+    fn consolidate_limited(
+        &mut self,
+        port: Option<u16>,
+        request_limit: Option<usize>,
         mut progress: impl FnMut(usize, usize),
     ) -> Result<Report> {
         let settings = crate::models::Settings::read(&self.db)?;
         let port = port.unwrap_or(settings.chat);
-        let mut report = Report::default();
+        let mut report = Report {
+            request_limit,
+            ..Default::default()
+        };
         let mut batches: Vec<Vec<Excerpt>> = vec![];
         let mut batch = Vec::new();
         let mut chars = 0;

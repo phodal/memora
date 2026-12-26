@@ -16,6 +16,8 @@ struct Envelope<'a, E> {
     limit_tokens: Option<usize>,
     used_bytes: usize,
     providers: &'a [Coverage],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    conflicts: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     code_sources: Option<&'a [CodeSource<'a>]>,
     evidence: E,
@@ -40,6 +42,7 @@ impl ContextEnvelope {
             limit_tokens: self.limit_tokens,
             used_bytes: self.used_bytes,
             providers: &self.providers,
+            conflicts: &self.conflicts,
             code_sources,
             evidence,
             review: self.review.as_ref(),
@@ -191,6 +194,7 @@ mod tests {
             evidence,
             review: None,
             protected_pairs: 0,
+            conflicts: vec![],
         };
         let full = to_value(&envelope).unwrap();
         let full_tokens = token_count(&to_string(&envelope).unwrap());

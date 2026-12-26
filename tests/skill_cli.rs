@@ -143,3 +143,100 @@ fn never_follow_redirected_directories_or_overwrite_an_existing_skill() -> Resul
     assert_eq!(fs::read_to_string(target)?, "mine");
     Ok(())
 }
+
+#[test]
+fn separate_tasks_and_ordered_recovery_are_required_for_a_workflow() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = repo(dir.path())?;
+    let create = |label: &str, session: &str, file: &str, checks: &[&str]| {
+        let mut args = vec![
+            "checkpoint",
+            "create",
+            label,
+            "--session",
+            session,
+            "--file",
+            file,
+        ];
+        for check in checks {
+            args.extend(["--validation", check]);
+        }
+        let id = read(&root, &args)["id"].as_str().unwrap().to_owned();
+        read(&root, &["checkpoint", "review", &id, "--approve"]);
+        id
+    };
+    let checks = ["lint:passed:cargo clippy", "test:passed:cargo test retry"];
+    create("before", "one", "pay.rs", &checks);
+    create("same task", "one", "pay.rs", &checks);
+    read(&root, &["patterns", "run"]);
+    assert_eq!(read(&root, &["patterns", "skills"]), json!([]));
+    let failure = create("failure", "two", "pay.rs", &["test:failed:cargo test all"]);
+    let recovery = create("isolate", "two", "pay.rs", &checks);
+    create(
+        "interrupted",
+        "three",
+        "pay.rs",
+        &["test:failed:cargo test full"],
+    );
+    create(
+        "other file",
+        "three",
+        "refs.go",
+        &["test:unknown:go test ./..."],
+    );
+    create("resume", "three", "pay.rs", &checks);
+    read(&root, &["patterns", "run"]);
+    let values = read(&root, &["patterns", "skills"]);
+    let draft = &values[0];
+    assert_eq!(draft["recoveries"].as_array().unwrap().len(), 1, "{draft}");
+    let branch = &draft["recoveries"][0];
+    assert_eq!(branch["failed"]["checkpoint"], failure, "{draft}");
+    assert_eq!(branch["next"]["checkpoint"], recovery);
+    assert_eq!(branch["failed"]["command"], "cargo test all");
+    assert_eq!(branch["next"]["command"], "cargo clippy");
+    assert_eq!(draft["steps"][0]["command"], "cargo clippy");
+    assert_eq!(draft["steps"][1]["command"], "cargo test retry");
+    let md = draft["markdown"].as_str().unwrap();
+    assert!(md.contains("cargo test all") && md.contains("validation #"));
+    Ok(())
+}
+
+#[test]
+fn incompatible_or_interrupted_checks_do_not_make_a_workflow() -> Result<()> {
+    let lint = "lint:passed:cargo clippy";
+    let test = "test:passed:cargo test retry";
+    for second in [
+        vec![test, lint],
+        vec![lint, "test:unknown:cargo test refunds", test],
+    ] {
+        let dir = tempfile::tempdir()?;
+        let root = repo(dir.path())?;
+        for (session, checks) in [("first", vec![lint, test]), ("second", second)] {
+            let mut args = vec![
+                "checkpoint",
+                "create",
+                session,
+                "--session",
+                session,
+                "--file",
+                "pay.rs",
+            ];
+            for check in checks {
+                args.extend(["--validation", check]);
+            }
+            let checkpoint = read(&root, &args);
+            read(
+                &root,
+                &[
+                    "checkpoint",
+                    "review",
+                    checkpoint["id"].as_str().unwrap(),
+                    "--approve",
+                ],
+            );
+        }
+        read(&root, &["patterns", "run"]);
+        assert_eq!(read(&root, &["patterns", "skills"]), json!([]));
+    }
+    Ok(())
+}

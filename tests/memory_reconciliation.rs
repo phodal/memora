@@ -176,3 +176,103 @@ fn only_current_same_space_cached_vectors_can_suggest_review() -> Result<()> {
     assert_eq!(s.lifecycle_sweep("local", 4)?.queued, 0);
     Ok(())
 }
+
+#[test]
+fn intervening_neutral_notes_cannot_hide_a_live_conflict() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut s = MemoraService::open(":memory:", temp.path())?;
+    let left = add(
+        &mut s,
+        "Preserve the idempotency key on payment retries.",
+        true,
+    )?;
+    for n in 0..65 {
+        add(
+            &mut s,
+            &format!("Log payment retries and idempotency key in trace{n}."),
+            true,
+        )?;
+    }
+    let right = add(
+        &mut s,
+        "Generate a new idempotency key on payment retries.",
+        false,
+    )?;
+    assert_eq!(s.compare_pending(right, 2)?["matches"][0]["approved"], left);
+    s.review(right, Review::Approve, "local", 3)?;
+    // Neither the ranking cutoff nor which side matched can decide the winner.
+    for word in ["preserve", "generate"] {
+        let one = s.recall(&memora::ContextRequest::new(word, 4096), 4)?;
+        assert!(one.selected.is_empty());
+        assert_eq!(one.conflicts.len(), 1);
+        assert!(one.conflicts[0].contains(&format!("#{left} / #{right}")));
+    }
+    let query = memora::ContextRequest::new("preserve generate", 4096);
+    let context = s.recall(&query, 4)?;
+    assert!(
+        !context.selected.contains(&left) && !context.selected.contains(&right),
+        "{:?}",
+        context.selected
+    );
+    assert_eq!(context.conflicts.len(), 1);
+    let pairs = s.reconcile(5)?;
+    assert_eq!(pairs.len(), 1);
+    assert_eq!((pairs[0].lhs, pairs[0].rhs), (left, right));
+    s.dismiss_comparison(pairs[0].id, 6)?;
+    let context = s.recall(&query, 7)?;
+    assert!(context.selected.contains(&left) && context.selected.contains(&right));
+    assert!(context.conflicts.is_empty());
+    Ok(())
+}
+
+#[test]
+fn unmatched_positive_rule_still_blocks_its_negative_peer() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut s = MemoraService::open(":memory:", temp.path())?;
+    let a = add(
+        &mut s,
+        "Publish release manifests alongside signed artifacts.",
+        true,
+    )?;
+    let b = add(
+        &mut s,
+        "Never publish release manifests alongside signed artifacts.",
+        true,
+    )?;
+    let q = memora::ContextRequest::new("never", 4096);
+    let context = s.recall(&q, 3)?;
+    assert!(context.selected.is_empty());
+    assert_eq!(context.conflicts.len(), 1);
+    s.review(a, Review::Revoke, "local", 4)?;
+    assert_eq!(s.recall(&q, 5)?.selected, vec![b]);
+    Ok(())
+}
+
+#[test]
+fn review_notice_has_room_before_other_matching_text() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut s = MemoraService::open(":memory:", temp.path())?;
+    add(
+        &mut s,
+        "Preserve the gateway header for payment retries.",
+        true,
+    )?;
+    add(
+        &mut s,
+        "Replace the gateway header for payment retries.",
+        true,
+    )?;
+    let neutral = add(&mut s, "Document payment retries in the handbook.", true)?;
+    let q = memora::ContextRequest::new("payment retries", 64);
+    let context = s.recall(&q, 4)?;
+    assert!(
+        context.text.contains("conflict #1 / #2"),
+        "{}",
+        context.text
+    );
+    assert!(context.bytes <= q.budget);
+    assert_eq!(context.bytes, context.text.len());
+    assert!(!context.selected.contains(&neutral));
+    assert!(context.over_budget.contains(&neutral));
+    Ok(())
+}

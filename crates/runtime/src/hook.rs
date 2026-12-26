@@ -98,6 +98,12 @@ fn run_inner(
     let mut lines = Vec::new();
     let mut delivered = Vec::new();
     let mut used = 0usize;
+    for notice in &context.conflicts {
+        if used + token_count(notice) <= DEFAULT_TOKEN_BUDGET {
+            used += token_count(notice);
+            lines.push(notice.clone());
+        }
+    }
     for id in selected_ids {
         let Some(memory) = records.iter().find(|m| m.id == id) else {
             continue;

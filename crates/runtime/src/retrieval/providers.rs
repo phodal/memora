@@ -41,6 +41,7 @@ pub(crate) struct ApprovedMemoryQuery<'a> {
 pub(crate) struct ApprovedMemoryResult {
     pub hits: Vec<ApprovedMemoryHit>,
     pub has_local_candidate: bool,
+    pub conflicts: Vec<String>,
 }
 
 #[cfg(feature = "code")]
@@ -90,6 +91,7 @@ impl EvidenceProvider<MemoraService> for ApprovedMemoryProvider {
         }
         Ok(ApprovedMemoryResult {
             hits,
+            conflicts: recall.conflicts,
             has_local_candidate: !recall.selected.is_empty()
                 || !recall.over_budget.is_empty()
                 || !recall.withheld.is_empty(),

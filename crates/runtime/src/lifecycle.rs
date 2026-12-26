@@ -94,6 +94,60 @@ pub fn status(store: &MemoryStore, id: Option<i64>, now: i64) -> Result<Lifecycl
 pub fn sweep(store: &MemoryStore, actor: &str, now: i64) -> Result<LifecycleSweepReport> {
     crate::reconcile::scan(store, now)?;
     let snapshots = refresh(store, now)?;
+    finish(store, actor, now, snapshots)
+}
+
+// A page owns the comparison pairs whose larger ID falls in this window.
+// Prior claims remain readable as evidence but are never treated as deleted.
+pub(crate) fn sweep_batch(
+    store: &MemoryStore,
+    now: i64,
+    after: i64,
+    limit: u32,
+) -> Result<(LifecycleSweepReport, i64, usize)> {
+    anyhow::ensure!(limit > 0, "empty review budget");
+    let db = store.connection();
+    let scope = memora_memory::repository::recall_scope(db, store.project())?;
+    let mut ids = db
+        .prepare(&format!(
+            "{scope} SELECT id FROM scoped WHERE status='active' AND id>?3 ORDER BY id LIMIT ?4"
+        ))?
+        .query_map(
+            params![store.project(), now, after, i64::from(limit) + 1],
+            |r| r.get::<_, i64>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let next = if ids.len() > limit as usize {
+        ids.pop();
+        *ids.last().unwrap()
+    } else {
+        0
+    };
+    crate::reconcile::compare_visible(
+        store.connection(),
+        store.project(),
+        now,
+        None,
+        Some(&ids.iter().copied().collect()),
+    )?;
+    let mut snapshots = vec![];
+    for &id in &ids {
+        if let Some(snapshot) = refresh_one(store, id, now)? {
+            snapshots.push(snapshot);
+        }
+    }
+    Ok((
+        finish(store, "maintenance", now, snapshots)?,
+        next,
+        ids.len(),
+    ))
+}
+fn finish(
+    store: &MemoryStore,
+    actor: &str,
+    now: i64,
+    snapshots: Vec<LifecycleSnapshot>,
+) -> Result<LifecycleSweepReport> {
     let mut queued = 0usize;
     let mut reused = 0usize;
     let mut cleared = 0usize;
@@ -257,7 +311,14 @@ fn conflict_ids(store: &MemoryStore, memory_id: i64, now: i64) -> Result<Vec<i64
         row.get::<_, i64>(0)
     })? {
         let peer = peer?;
-        if unresolved_conflict(store, peer, now)? {
+        let scope = memora_memory::repository::recall_scope(store.connection(), store.project())?;
+        if store
+            .connection()
+            .prepare(&format!(
+                "{scope} SELECT 1 FROM scoped WHERE id=?3 AND status='active'"
+            ))?
+            .exists(params![store.project(), now, peer])?
+        {
             ids.push(peer);
         }
     }

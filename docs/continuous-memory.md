@@ -14,16 +14,17 @@ flowchart TB
     S -->|显式提议或本机模型整理| P["Memory 待审规则"]
     W["手写规则与作用域"] --> P
     P -->|人工批准| M["已采纳规则"]
-    M -->|同项目比较| Q["重复、条件变化、疑似冲突"]
+    M -->|当前工作树可见的规则| Q["重复、条件变化、疑似冲突"]
     Q -->|核对引用与代码| R["复核建议"]
-    R -->|人工决定是否修订| P
+    R -->|确认引用和版本后人工批准| M
+    Q -->|未决冲突只显示引用| C
     M --> G["目录私有或同仓可见"]
     G --> D["当前工作树适用性检查"]
     D --> C["Context 按任务预算选择"]
     I --> C
     M -->|历史主张| V["历史回归疑点与测试建议"]
     I -->|检查当前语法| V
-    H["已确认 Checkpoint"] -->|相同验证多次通过| K["Skill 预览"]
+    H["已确认 Checkpoint"] -->|独立任务的验证与失败记录| K["Skill 预览"]
     K -->|确认摘要| L["本地安装与使用回执"]
     M -->|可选依据| F["独立审核的个人或组规则"]
     F -->|修订、目标、渠道授权| C
@@ -190,7 +191,9 @@ memora patterns skills "$id" --install "$digest"
 memora patterns skills "$id" --record "$new_checkpoint"
 ```
 
-同一被跟踪文件需要至少两个已确认的原生 Checkpoint，且同一验证命令在各自的最后记录中均通过。使用现有 `checkpoint create` 的 `--file`、`--session`、`--validation 'test:passed:cargo test retry'` 等参数记录实际结果，通过 `checkpoint review <id> --approve` 确认。命令需符合受支持的测试或检查命令形式。多条不同的成功命令不能当作同一次重复验证。
+同一被跟踪文件需要至少两个独立任务的已确认原生 Checkpoint，且同一验证命令在两个任务的最后记录中均通过。按工作项区分任务，缺少工作项时使用唯一的会话 ID。重复保存同一会话不增加独立样本数。使用现有 `checkpoint create` 的 `--file`、`--session`、`--validation 'test:passed:cargo test retry'` 等参数记录实际结果，通过 `checkpoint review <id> --approve` 确认。命令需符合受支持的测试或检查命令形式。多条不同的成功命令不能当作同一次重复验证。
+
+预览中的 `steps` 按验证时间和记录编号排列，至少两个独立任务必须支持同一段连续验证顺序。仅有两次相同命令集合、顺序相反或中间有未知结果时，不会据此生成 Skill。`recoveries` 记录同一任务中失败后紧接的已通过检查。每一步都带 Checkpoint、验证编号、命令和结果。遇到不安全命令、未知结果或目标不匹配时中断推断。比如全量测试失败后，某个定向测试通过，只能证明这一步通过，原失败还需单独验证。不会从未记录的编辑过程推测修复步骤。
 
 安装前再次检查候选、证据和预览摘要。只在本项目 `.agents/skills/<名称>/SKILL.md` 新建文件，拒绝符号链接和已有文件。后续用新的已确认 Checkpoint 记录该版本的使用结果，同一 Checkpoint 只计一次。记录反映用户确认的检查结果，Memora 不执行保存的命令。修改或撤回来源后，已安装的本地文件仍需人工维护。
 
@@ -201,25 +204,41 @@ memora lifecycle sweep
 memora reconcile
 # 将 1 换成上一步输出的比较 ID，和记忆 ID 分开使用
 memora reconcile --inspect 1
-memora reconcile --dismiss 1
+# 仅在确认这一对可以共存时执行
+# memora reconcile --dismiss 1
 ```
 
-审批前可使用 `memora reconcile --pending <记忆ID>`。它只读比较本项目的一条待审提案和已批准规则，按措辞和同名主题提示关联，不触发降权或排队。
+审批前可使用 `memora reconcile --pending <记忆ID>`。它只读比较本项目的一条待审提案和当前工作树可见的已批准规则，按措辞和同名主题提示关联，不触发降权或排队。
 
-常规比较只读取当前项目已批准、未过期、依据仍有效的记忆。离线候选按中英文词项建立倒排表，每个词最多回看 64 条。有本地嵌入缓存时，另取最多 512 个短文本向量，在相同权重空间中回看最多 64 个邻居，正文摘要必须匹配。该步骤不调用模型。规则根据措辞、否定、动作方向和条件标记提出复核问题。限定条件可能解释表面的冲突，系统不会据此选定赢家。离线规则仍可能误报、漏掉同义改写或跨语言冲突。
+常规比较使用与召回一致的可见范围，包含同仓已授权的有效版本。比较记录按本地项目、两条规则及其修订去重。接收方只检查公开的规则和当前工作树的适用性，不会读取对方私有来源。离线比较按中英文词项建立倒排表。重复和条件变化候选每个词最多回看 64 条。无条件冲突另按动作方向和肯定、否定建立索引，避免被中间的同主题记录挤出。交付前会检查召回候选和全部可见规则之间的冲突，即使另一条规则没有命中查询。有本地嵌入缓存时，另取最多 512 个短文本向量，在相同权重空间中回看最多 64 个邻居，正文摘要必须匹配。该步骤不调用模型。规则根据措辞、否定、动作方向和条件标记提出复核问题。限定条件可能解释表面的冲突，系统不会据此选定赢家。离线规则仍可能误报、漏掉同义改写或跨语言冲突。
 
 | 结果 | 操作 |
 | --- | --- |
 | `related` | 语义接近但证据不足，只供核对，不能将其判为冲突 |
 | `duplicate` | 比较各自依据，必要时人工撤回冗余记录 |
 | `condition_change` | 检查例外是否仍有效。两条规则也可能适用于不同场景 |
-| `possible_conflict` | 执行 `lifecycle sweep` 会同时将两条规则送入复核队列，并沿用生命周期降权。两条仍可能一起被召回 |
+| `possible_conflict` | `reconcile` 列出待复核的一对规则。`lifecycle sweep` 只给本项目拥有的规则写入生命周期状态。未决冲突的正文暂缓交付 |
 
-`--dismiss` 仅忽略当前两个版本的组合，保留原规则。需要修订时，回到规则的原工作树，用 `memora store '完整的新规则' --replaces 旧记忆ID` 提出替代，核对作用域和例外后再批准。跨工作树共享的新版本需要显式指定 `--scope repository`。
+例如 A 批准「保留原幂等键」，B 批准「生成新幂等键」。如果两条都适用于当前代码并识别为冲突，CLI、MCP、任务上下文、Hook 和工作台自动召回显示类似 `[conflict #1 / #2]` 的提示。提示最多列出四对，受交付预算约束。自动召回会先为冲突提示预留文本预算。Context Pack 在 `coverage.gaps` 保留冲突编号，连必要提示都放不下时返回预算错误。无需先运行后台扫描。撤回或代码漂移后，下一次查询重新判断。只有一方带条件时优先提示核对条件，不会自动把例外当作无条件矛盾。
+
+`--dismiss` 仅忽略本工作树当前两个版本的组合，保留原规则，允许两条重新进入候选。需要修订时，回到规则的原工作树，用 `memora store '完整的新规则' --replaces 旧记忆ID` 提出替代，核对作用域和例外后再批准。跨工作树共享的新版本需要显式指定 `--scope repository`。
 
 **可选的本机模型预览**。在确认本机服务可以读取这些资料后执行 `memora reconcile --inspect 1 --chat-port 8080`。先比较两条主张。模型返回证据不足时，按需加入已绑定、允许读取的小文件及相关提交中的代码，再尝试提案固定的原始资料。每阶段最多请求一次，证据 JSON 总量上限为 24 KiB。仅使用回环地址，服务本身的外发策略由运行者控制。
 
 响应需引用两条主张的原文。撤回和修订还要引用代码、提交或原始资料。修订的每一行必须逐字来自引用，并保留识别到的条件。缺失引用、捏造例外或删除条件时返回 `insufficient`，不展示无依据的修订。引用一致不能证明推断正确。输出为预览，不会创建或批准替代记录。
+
+### 将有依据的建议送审
+
+```sh
+# pair 是比较编号，target 是本工作树拥有的目标记忆编号
+memora reconcile --inspect "$pair" --chat-port 8080 --stage-for "$target"
+memora reconcile --suggestions
+# 核对目标、原文和引用后，选一项
+memora reconcile --approve-suggestion "$suggestion"
+# memora reconcile --reject-suggestion "$suggestion"
+```
+
+暂存需要显式指定本机模型和目标。确认后按建议保留两条、替代指定目标或撤回指定目标。替代沿用目标作用域、主题、有效期和代码锚点。仓库级修订只能逐行复用已共享的原文，其他措辞须重新显式提议。并发送审同一版本时只展示实际落库的建议。确认前重新核对版本、代码锚点哈希和可用证据，过期建议标记为 `stale`。拒绝只影响本次建议，冲突仍会被拦截。同一目标和证据再次送审时复用原结果，证据变化后可以重新提出建议。后台不自动调用模型决定取舍。
 
 ### 启动后台维护
 
@@ -232,7 +251,7 @@ memora daemon once
 memora daemon start
 ```
 
-`init` 保存当前项目的计划并执行首次维护。默认不启动后台进程。修改计划前先停止原进程。后续命令使用相同的项目、数据库和 home。进程锁阻止两个维护任务同时运行，停止请求让当前轮次先结束。该进程独立于工作台运行，机器重启后需要重新启动。
+`init` 保存当前项目的计划并执行首次维护。默认不启动后台进程。修改计划前先停止原进程。后续命令使用相同的项目、数据库和 home。进程锁阻止两个维护任务同时运行，停止请求让当前轮次先结束。该进程独立于工作台运行。默认不注册登录项。明确需要重启恢复时，在稳定的可执行文件路径下执行 `memora daemon autostart`。macOS 写入用户 LaunchAgent，Linux 写入 systemd 用户服务，下次登录时运行 `daemon resume`。正常使用系统用户主目录时才由系统加载。其他平台可自行调用 `daemon resume`。它只恢复退出前仍启用的计划，`daemon stop` 后不会自行重启。用 `daemon autostart --remove` 移除登录配置，停止当前进程仍需 `daemon stop`。
 
 | 选项 | 范围 |
 | --- | --- |
@@ -242,20 +261,28 @@ memora daemon start
 | `--idle-seconds 120` | 后台轮询在本项目最近一次 MCP 调用、local 或 chat 审核等活动后等待 120 秒。默认 0。状态中可查看 deferred_until。首次运行和手动 once 不等待 |
 | `--archives` | 包含选中来源支持的归档会话 |
 | `--patterns` | 从项目已有记录中提炼重复模式，保持待审 |
+| `--scan-limit 128` | 每轮最多导入的来源文件数。仍发现完整清单，避免将未轮到的文件误判为删除 |
+| `--pattern-limit 32` | 每轮最多处理的模式候选数 |
+| `--review-limit 256` | 每轮最多复查的可见规则数。与较早的规则比较时，按较大 ID 归属分页 |
+| `--model-limit 12` | 一次模型整理最多发出的未缓存生成请求数。设为 0 禁用。到达上限只缓存中间结果，在下次允许整理时复用，保留现有简报 |
 | `--project-chat-port 8080` | 授权本机模型整理该项目已导入的全部适用资料，包括此前导入的资料。每 24 小时最多尝试一次整理，一次整理可包含多次模型请求 |
+
+`status` 的 `maintenance.result` 中，`used` 显示用量，`deferred` 给出推迟原因，`next` 保存下一轮的文件和模式偏移及上次检查的规则 ID。进程中断后从上次记录的进度重试。单个文件解析失败时保留错误并前进到下一页，扫描绕回后重试该文件，其他阶段保持原进度。预算限制实际导入、模式落库、规则复核和推理次数，不能限制全量目录发现、代码索引和候选检索的耗时。
 
 `status` 显示最近尝试、最近成功、错误、有效来源和待审数量。源文件解析失败时，修复来源后可等待下一轮或停止进程后运行 `daemon once`。手动 `scan` 和工作台同步仍使用自己的来源范围。
 
 ## 验证
 
 ```sh
-cargo test --locked --test repository_memory --test memory_reconciliation --test maintenance_cli
+cargo test --locked --test repository_memory --test memory_reconciliation --test conflict_delivery --test maintenance_cli
 cargo test --locked --test historical_review --test shared_cli --test skill_cli
 cargo test --locked --test team_cli --test contracts --test curation
 cargo test --locked -p memora-knowledge --test office
 cargo build --locked
 python3 scripts/check_mcp.py
 python3 scripts/check_reconcile.py
+python3 scripts/check_consolidation.py
+python3 -B eval/continuous/conflicts.py target/debug/memora
 python3 scripts/check_webhook.py
 ```
 

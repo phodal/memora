@@ -1,3 +1,4 @@
+mod resolution;
 use crate::domain::*;
 use anyhow::Context as _;
 use anyhow::{Result, ensure};
