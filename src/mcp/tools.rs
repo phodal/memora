@@ -118,7 +118,6 @@ pub enum ToolProfile {
 }
 
 /// Per-connection discovery settings. Pinning never enables a disabled tool.
-#[derive(Default)]
 #[cfg_attr(feature = "mcp-cli", derive(clap::Args))]
 pub struct ToolOptions {
     /// Grant code.task and code.read access to a named extra project. Requires --code.
@@ -135,6 +134,7 @@ pub struct ToolOptions {
     pub recall_only: bool,
     #[cfg(feature = "maxscore")]
     #[cfg_attr(feature = "mcp-cli", arg(skip))]
+    #[cfg_attr(not(feature = "mcp-cli"), allow(dead_code))]
     pub maxscore: bool,
     /// Limit recent discoveries beyond core and pinned tools (minimum 8).
     #[cfg_attr(feature = "mcp-cli", arg(long))]
@@ -196,6 +196,38 @@ pub struct ToolOptions {
     /// Estimated token limit for additional task schemas (one token per four JSON bytes).
     #[cfg_attr(feature = "mcp-cli", arg(long))]
     pub tool_task_tokens: Option<usize>,
+}
+
+impl Default for ToolOptions {
+    fn default() -> Self {
+        Self {
+            workspaces: Vec::new(),
+            code_only: false,
+            context_only: false,
+            recall_only: false,
+            #[cfg(feature = "maxscore")]
+            maxscore: true,
+            tool_window: None,
+            grants: Vec::new(),
+            pins: Vec::new(),
+            groups: Vec::new(),
+            task: None,
+            compact_tools: false,
+            tool_profile: ToolProfile::Standard,
+            tool_feedback: false,
+            tool_history: None,
+            tool_embedding_port: None,
+            tool_min_cosine: None,
+            tool_rrf: false,
+            tool_rerank_port: None,
+            tool_rerank_model: None,
+            tool_expansion_cache: None,
+            tool_expansion_port: None,
+            tool_expansion_model: None,
+            tool_expansion_only: false,
+            tool_task_tokens: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -588,7 +620,12 @@ pub(super) async fn serve_async(
         service: Mutex::new(service),
         code,
         #[cfg(feature = "maxscore")]
-        maxscore: (enable_code && maxscore).then(Default::default),
+        maxscore: {
+            if enable_code && !maxscore {
+                crate::code::CodeIndex::disable_maxscore();
+            }
+            (enable_code && maxscore).then(Default::default)
+        },
         navigation: Mutex::new(navigation),
         evidence: Mutex::default(),
         actor,

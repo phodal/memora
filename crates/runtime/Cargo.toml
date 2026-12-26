@@ -11,6 +11,7 @@ cli-translation = ["workbench"]
 code = [
     "memora-context/code", "dep:memora-code", "dep:pulldown-cmark",
     "dep:percent-encoding", "dep:rune-leiden", "dep:strsim",
+    "memora-code/maxscore", "memora-context/maxscore",
 ]
 # ACP stdio server host. Independent of the workbench UI stack.
 acp = [

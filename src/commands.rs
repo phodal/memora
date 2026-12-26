@@ -80,10 +80,14 @@ impl From<ProfileArg> for memora::code::IndexProfile {
 #[derive(Parser)]
 #[command(version, about)]
 pub(super) struct Args {
-    /// Build or use the experimental Tantivy MAXSCORE accelerator for code-index, code and mcp --code.
+    /// MAXSCORE lexical accelerator (on by default). Kept for compatibility.
     #[cfg(feature = "maxscore")]
     #[arg(long, global = true)]
     pub(super) maxscore: bool,
+    /// Fall back to the SQLite FTS5 lexical path.
+    #[cfg(feature = "maxscore")]
+    #[arg(long, global = true)]
+    pub(super) no_maxscore: bool,
     #[arg(long)]
     pub(super) project: Option<PathBuf>,
     #[arg(long)]

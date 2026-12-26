@@ -24,12 +24,12 @@ fn transition_scale(seed: f32, anchored: bool, weights: impl Iterator<Item = f32
 }
 
 pub(super) struct Neighbor {
-    file: i64,
+    pub(super) file: i64,
     pub(super) id: i64,
     pub loc: Location,
     pub incoming: bool,
     pub test: bool,
-    relevance: f32,
+    pub(super) relevance: f32,
 }
 
 pub(super) fn typed_receiver(loc: &Location) -> bool {

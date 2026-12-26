@@ -33,7 +33,7 @@ publish = false
 [features]
 maxscore = ["code", "memora-context/maxscore"]
 jev = ["cli", "web", "dep:ureq", "dep:memora-decision", "memora-runtime/cli-translation"]
-default = ["cli", "web", "acp"]
+default = ["cli", "web", "acp", "maxscore"]
 # Loopback HTTP adapter. Pulls workbench orchestration from memora-runtime.
 web = ["code", "dep:tiny_http", "dep:getrandom", "local-model", "memora-runtime/workbench"]
 # Optional local llama-server clients for embeddings, rerank, and consolidation.

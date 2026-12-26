@@ -98,7 +98,11 @@ fn main() -> Result<()> {
         memora::code::TrackedTree::prepare_search_git();
     }
     #[cfg(feature = "maxscore")]
-    let maxscore = args.maxscore.then(memora::code::MaxScoreCache::default);
+    if args.no_maxscore {
+        memora::code::CodeIndex::disable_maxscore();
+    }
+    #[cfg(feature = "maxscore")]
+    let maxscore = (!args.no_maxscore).then(memora::code::MaxScoreCache::default);
     if let Command::Memory { action } = &args.command {
         let (options, install) = match action {
             MemoryGuideCmd::Setup(options) => (options, true),
@@ -570,7 +574,7 @@ fn main() -> Result<()> {
         } => {
             #[cfg(feature = "maxscore")]
             let tools = mcp::ToolOptions {
-                maxscore: args.maxscore,
+                maxscore: !args.no_maxscore,
                 ..tools
             };
             mcp::serve_with_catalog(service, agent, code, session, tools)
