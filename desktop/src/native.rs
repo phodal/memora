@@ -2,7 +2,7 @@
 mod sidebar;
 use gpui_kit::{
     component::{
-        IconName, Selectable, Sizable,
+        Selectable, Sizable,
         button::{Button, ButtonVariants},
         h_flex, v_flex,
     },

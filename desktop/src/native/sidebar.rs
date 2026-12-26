@@ -1,8 +1,11 @@
 //! Memora owns the sidebar, while Pero owns the draft, ACP state and Markdown.
 use super::*;
 use crate::studio::{Glass, stroke_icon};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use pero_chat_ui::{Conversation, stream};
+use gpui_kit::component::{
+    Icon,
+    menu::{DropdownMenu, PopupMenuItem},
+};
+use pero_chat_ui::{Conversation, assets::UiIcon, stream};
 
 impl Selection {
     fn label(&self) -> String {
@@ -36,93 +39,114 @@ impl Dock {
     fn header(&self, glass: Glass, cx: &Context<Self>) -> impl IntoElement {
         let panel = self.panel.read(cx);
         let current = panel.active_chat;
-        let current_title = current
-            .and_then(|i| panel.chats.get(i))
-            .map(title)
-            .unwrap_or_else(|| "新对话".into());
         let history = panel
             .chats
             .iter()
             .map(|chat| (chat.id.clone(), title(chat)))
             .collect::<Vec<_>>();
         let target = self.panel.downgrade();
+        let control = |id: &'static str, icon: UiIcon, label: &'static str| {
+            theme::ghost_icon_button(id, theme::Chrome::from_app(cx), cx)
+                .icon(Icon::default().path(icon.path()).size(px(17.)))
+                .rounded_full()
+                .tooltip(label)
+                .accessibility_label(label)
+        };
+        let new_chat =
+            control("new", UiIcon::Plus, "新对话").on_click(cx.listener(|this, _, window, cx| {
+                this.panel.update(cx, |p, cx| {
+                    p.new_chat(cx);
+                    p.composer.update(cx, |input, cx| input.focus(window, cx));
+                });
+                this.selections.remove(&this.active(cx));
+                this.advanced = false;
+                this.invalidate(cx);
+            }));
+        // Match Pero's grouped session controls. Keep long prompts in the
+        // history picker so a new message never displaces the header actions.
+        let sessions =
+            h_flex()
+                .flex_shrink_0()
+                .rounded_full()
+                .border_1()
+                .border_color(glass.line())
+                .p(px(2.))
+                .child(new_chat)
+                .when(history.len() > 1, |group| {
+                    group
+                        .child(div().w(px(1.)).h(px(14.)).mx(px(2.)).bg(glass.line()))
+                        .child(
+                            control("history", UiIcon::Clock, "切换对话")
+                                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                                    history.iter().enumerate().rev().fold(
+                                        menu.min_w(px(220.))
+                                            .max_w(px(320.))
+                                            .max_h(px(320.))
+                                            .scrollable(true),
+                                        |menu, (i, (id, title))| {
+                                            let target = target.clone();
+                                            let id = id.clone();
+                                            menu.item(
+                                                PopupMenuItem::new(title.clone())
+                                                    .checked(current == Some(i))
+                                                    .on_click(move |_, _, cx| {
+                                                        let _ = target.update(cx, |panel, cx| {
+                                                            if let Some(index) = panel
+                                                                .chats
+                                                                .iter()
+                                                                .position(|c| c.id == id)
+                                                            {
+                                                                panel.focus_chat(Some(index), cx);
+                                                            }
+                                                        });
+                                                    }),
+                                            )
+                                        },
+                                    )
+                                }),
+                        )
+                });
         h_flex()
             .w_full()
             .flex_shrink_0()
-            .h(px(50.))
-            .px_3()
-            .gap_1()
+            .h(px(56.))
+            .pl(px(18.))
+            .pr(px(12.))
+            .gap(px(8.))
             .border_b_1()
             .border_color(glass.line())
             .child(
+                Icon::default()
+                    .path(UiIcon::MessageCircle.path())
+                    .size(px(20.))
+                    .text_color(glass.accent()),
+            )
+            .child(
                 div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .pl_1()
-                    .text_sm()
+                    .flex_shrink_0()
+                    .text_size(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(current_title),
-            )
-            .when(history.len() > 1, |row| {
-                row.child(
-                    Button::new("history")
-                        .ghost()
-                        .small()
-                        .icon(stroke_icon("clock"))
-                        .tooltip("切换对话")
-                        .accessibility_label("切换对话")
-                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                            history.iter().enumerate().rev().fold(
-                                menu.min_w(px(220.))
-                                    .max_w(px(320.))
-                                    .max_h(px(320.))
-                                    .scrollable(true),
-                                |menu, (i, (id, title))| {
-                                    let target = target.clone();
-                                    let id = id.clone();
-                                    menu.item(
-                                        PopupMenuItem::new(title.clone())
-                                            .checked(current == Some(i))
-                                            .on_click(move |_, _, cx| {
-                                                let _ = target.update(cx, |panel, cx| {
-                                                    if let Some(index) =
-                                                        panel.chats.iter().position(|c| c.id == id)
-                                                    {
-                                                        panel.focus_chat(Some(index), cx);
-                                                    }
-                                                });
-                                            }),
-                                    )
-                                },
-                            )
-                        }),
-                )
-            })
-            .child(
-                Button::new("new")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Plus)
-                    .tooltip("新对话")
-                    .accessibility_label("新对话")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.panel.update(cx, |p, cx| {
-                            p.new_chat(cx);
-                            p.composer.update(cx, |input, cx| input.focus(window, cx));
-                        });
-                        this.selections.remove(&this.active(cx));
-                        this.advanced = false;
-                        this.invalidate(cx);
-                    })),
+                    .child("对话"),
             )
             .child(
-                Button::new("close")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Close)
+                div()
+                    .text_color(glass.muted().opacity(0.42))
+                    .text_size(px(14.))
+                    .child("/"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(glass.muted())
+                    .child(panel.workspace.clone()),
+            )
+            .child(sessions)
+            .child(
+                control("close", UiIcon::X, "收起对话")
                     .tooltip("收起对话  ⌘J")
-                    .accessibility_label("收起对话")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigation::Close))),
             )
     }
