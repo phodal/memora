@@ -362,7 +362,7 @@ async function showPatterns(picker, seq, paths) {
         const active = grants.filter(g => g.key === item.key);
         return `<div class="patternGrant">
           ${active.map(g => `<div><b>${esc(g.channel.toUpperCase())} · ${esc(g.target)}</b>
-            <div>${g.semantic ? '关键词 + 本机语义（含双语索引）' : '仅关键词'} · ${esc(g.condition)} → ${esc(g.summary)} · 送达 ${g.deliveries} 次</div>
+            <div>${g.semantic ? '关键词 + 本机语义' : '仅关键词'} · ${esc(g.condition)} → ${esc(g.summary)} · 送达 ${g.deliveries} 次</div>
             <small>决策主题 · ${esc(g.topic)}${g.overridden ? ' · 项目组优先，已暂停' : ''}</small>
             ${g.conflict ? `<aside>已暂停 · 与“${esc(g.conflicting_summary)}”冲突</aside>` : ''}
             <button data-ungrant="${esc(g.reference)}">撤销授权</button></div>`).join('')}
@@ -370,7 +370,7 @@ async function showPatterns(picker, seq, paths) {
           <label>目标项目<select name="target"><option value="">选择项目</option>${targets.map(t=>`<option>${esc(t)}</option>`).join('')}</select></label>
           <label>渠道<select name="channel"><option value="mcp">MCP · Codex / Claude Code</option><option value="cli">CLI</option><option value="hook">Hook</option></select></label>
           <label>任务关键词<input name="condition" maxlength="64" placeholder="例如，交付验收"></label>
-          <label>匹配方式<select name="semantic"><option value="false">仅关键词</option><option value="true">关键词 + 本机语义（含双语索引）</option></select></label>
+          <label>匹配方式<select name="semantic"><option value="false">仅关键词</option><option value="true">关键词 + 本机双语语义</option></select></label>
           <label>决策主题<input name="topic" maxlength="64" placeholder="可选"></label>
           <label>脱敏摘要<input name="summary" maxlength="160"></label>
           <button data-grant="${i}">授权召回</button>

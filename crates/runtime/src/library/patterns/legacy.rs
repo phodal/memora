@@ -52,3 +52,45 @@ pub(super) fn matches(
     }
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_requires_the_bound_summary_and_exact_eligible_quote() {
+        let mut evidence = [Evidence {
+            project: "a".into(),
+            repository: "a".into(),
+            workspace: 1,
+            agent: "test".into(),
+            path: "turn".into(),
+            position: "1".into(),
+            occurrence: 1,
+            quote: "second".into(),
+            document: 2,
+            memory: None,
+            version: None,
+            session: String::new(),
+            kind: String::new(),
+        }];
+        let digest =
+            blake3::hash(&serde_json::to_vec(&("rule", "approved", &evidence)).unwrap()).to_hex();
+        let quotes = BTreeMap::from([(1, vec!["first".into(), "second".into()])]);
+        evidence[0].quote = "first".into();
+        assert!(matches(&quotes, &mut evidence, "rule", "approved", &digest).unwrap());
+        assert_eq!(evidence[0].quote, "second");
+        evidence[0].quote = "first".into();
+        assert!(!matches(&quotes, &mut evidence, "rule", "changed", &digest).unwrap());
+        assert!(
+            !matches(
+                &BTreeMap::from([(1, vec!["first".into()])]),
+                &mut evidence,
+                "rule",
+                "approved",
+                &digest
+            )
+            .unwrap()
+        );
+    }
+}

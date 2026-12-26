@@ -46,7 +46,7 @@ impl Studio {
                 g["deliveries"]
             );
             let mode = if g["semantic"] == true {
-                "关键词 + 本机语义（含双语索引）"
+                "关键词 + 本机语义"
             } else {
                 "仅关键词"
             };
@@ -142,7 +142,7 @@ impl Studio {
         let toggle = theme::button(
             format!("semantic-{i}"),
             if semantic {
-                "关键词 + 本机语义（含双语索引） ✓"
+                "关键词 + 本机双语语义 ✓"
             } else {
                 "仅关键词"
             },

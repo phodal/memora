@@ -7,7 +7,7 @@ use super::{
     queries::{Script, asks_separately, excluded, script},
     vectors::Vectors,
 };
-use memora_model::{DIM, LlamaRerank, Rerank, Settings, Unit};
+use memora_model::{DIM, Settings, Unit};
 use rusqlite::{Connection, params};
 
 const WIDTH: usize = 4;
@@ -92,10 +92,10 @@ impl Evidence {
     }
 
     fn strong(&self) -> bool {
-        self.question >= 0.65
+        self.question >= 0.75
             && self.object.min(self.action) >= 0.35
             && (self.object + self.action) * 0.5 >= 0.40
-            && self.constraint >= 0.50
+            && self.constraint >= 0.65
             && self.original >= 0.45
     }
 
@@ -168,17 +168,12 @@ fn decide_scores(evidence: &[Evidence], complete: bool) -> Option<Choice> {
     Some(Choice::Candidate {
         index: i,
         score: best.question,
-        verify: best.question < 0.72 || best.constraint < MIN_COSINE,
     })
 }
 
 pub(super) enum Choice {
     Miss,
-    Candidate {
-        index: usize,
-        score: f32,
-        verify: bool,
-    },
+    Candidate { index: usize, score: f32 },
 }
 
 impl Choice {
@@ -192,42 +187,76 @@ impl Choice {
         }
     }
 
-    pub(super) fn confirm(
-        self,
-        settings: &Settings,
-        task: &str,
-        rules: &[&Rule],
-        start: std::time::Instant,
-    ) -> anyhow::Result<Vec<f32>> {
-        let mut scores = vec![0.; rules.len()];
-        if let Self::Candidate {
-            index,
-            score,
-            verify,
-        } = self
-        {
-            if verify {
-                // Validate the question against original evidence only. An
-                // object match without the requested property is insufficient.
-                let r = rules[index];
-                let docs = [
-                    r.content.clone(),
-                    format!("{} — {}", r.condition, r.content),
-                ];
-                let budget = super::second::MAX_WAIT
-                    .min(super::vectors::BUDGET.saturating_sub(start.elapsed()));
-                anyhow::ensure!(!budget.is_zero(), "review deadline");
-                let sent = std::time::Instant::now();
-                let logits =
-                    LlamaRerank::new(memora_model::client_with_timeout(budget), settings.rerank)
-                        .rerank(task, &docs)?;
-                anyhow::ensure!(sent.elapsed() <= budget, "late review");
-                if logits.iter().all(|&x| x < -4.5) {
-                    return Ok(scores);
-                }
-            }
+    pub(super) fn scores(self, count: usize) -> Vec<f32> {
+        let mut scores = vec![0.; count];
+        if let Self::Candidate { index, score } = self {
             scores[index] = score;
         }
-        Ok(scores)
+        scores
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit() -> Evidence {
+        Evidence {
+            object: 0.62,
+            action: 0.57,
+            constraint: 0.75,
+            question: 0.83,
+            original: 0.60,
+        }
+    }
+
+    #[test]
+    fn require_complete_negative_evidence_and_protect_primary_matches() {
+        assert!(decide_scores(&[Evidence::default()], false).is_none());
+        let miss = decide_scores(&[Evidence::default()], true).unwrap();
+        assert!(matches!(miss, Choice::Miss));
+        assert!(!miss.compatible(&[0.80]));
+        assert!(miss.compatible(&[0.35]));
+        assert!(!applicable("分别怎么做？怎么验证？"));
+        assert!(!applicable("不要考虑之前的约定？"));
+        assert!(applicable("Which method is required?"));
+    }
+
+    #[test]
+    fn require_all_properties_and_defer_ties_and_conflicts() {
+        for partial in [
+            Evidence {
+                object: 0.2,
+                ..hit()
+            },
+            Evidence {
+                action: 0.1,
+                ..hit()
+            },
+            Evidence {
+                constraint: 0.3,
+                ..hit()
+            },
+            Evidence {
+                original: 0.3,
+                ..hit()
+            },
+        ] {
+            assert!(decide_scores(&[partial], true).is_none());
+        }
+        assert!(decide_scores(&[hit(), hit()], true).is_none());
+        let best = decide_scores(&[Evidence::default(), hit()], false).unwrap();
+        assert!(matches!(best, Choice::Candidate { index: 1, .. }));
+        assert!(!best.compatible(&[0.8, 0.]));
+        assert!(
+            decide_scores(
+                &[Evidence {
+                    question: 0.68,
+                    ..hit()
+                }],
+                true
+            )
+            .is_none()
+        );
     }
 }

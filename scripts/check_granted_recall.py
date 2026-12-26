@@ -57,13 +57,16 @@ def paired(suite, data, project, db, binaries, index):
 def run(args):
     data = cases(args.suite)
     fixed = "source" in data[0]
+    if args.index and (not fixed or not args.chat_port):
+        raise ValueError("--index requires a fixed-summary suite and --chat-port")
     if not fixed and not args.chat_port:
         raise ValueError("Previous discovery suites require --chat-port")
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         db, project = root / "local.db", root / "consumer"
-        matches = discover(args.baseline, root, db, project, data, args.embedding_port, args.rerank_port,
-                           not fixed, None if fixed else args.chat_port)
+        matches = discover(args.binary if args.index else args.baseline, root, db, project, data,
+                           args.embedding_port, args.rerank_port, not fixed,
+                           args.chat_port if args.index or not fixed else None, index=args.index)
         if fixed:
             assert matches == list(range(len(data)))
         rows = []
@@ -111,6 +114,8 @@ def run(args):
             assert not call("memory.recall", task=probe).get("shared_context")
             with sqlite3.connect(db) as cx:
                 assert not cx.execute("SELECT 1 FROM shared_vectors LIMIT 1").fetchone()
+                if args.index:
+                    assert not cx.execute("SELECT 1 FROM shared_facets LIMIT 1").fetchone()
 
 
 if __name__ == "__main__":
@@ -120,8 +125,10 @@ if __name__ == "__main__":
     parser.add_argument("--embedding-port", type=int, required=True)
     parser.add_argument("--rerank-port", type=int, required=True)
     parser.add_argument("--chat-port", type=int)
-    parser.add_argument("--suite", choices=["discovery", "equivalence", "holdout", "granted", "transfer", "alignment"],
+    parser.add_argument("--suite", choices=["discovery", "equivalence", "holdout", "granted", "transfer", "alignment",
+                                           "facets", "parallel", "property"],
                         default="transfer")
+    parser.add_argument("--index", action="store_true", help="Build bilingual grant vectors before comparison")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--rounds", type=int, default=1, help="Reopen both MCP servers and alternate order")
     args = parser.parse_args()

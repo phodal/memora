@@ -364,10 +364,7 @@ fn score(
             facets::decide(db, settings, task, pending, &raw[0], &probe, &conditions)
         && choice.compatible(&scores)
     {
-        return match choice.confirm(settings, task, pending, start) {
-            Ok(result) => Ok((result, true, false)),
-            Err(_) => Ok((scores, false, false)),
-        };
+        return Ok((choice.scores(pending.len()), true, false));
     }
     if allow_second
         && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED
