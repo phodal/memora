@@ -713,7 +713,10 @@ impl ContextPack {
             // Last resort for very small budgets: metadata yields before
             // the request fails.
             self.grounding = GroundingBuckets::default();
-            self.coverage.gaps.clear();
+            // Do not silently turn withheld rules into absent evidence.
+            self.coverage.gaps.retain(|gap| {
+                gap.facet == "approved_memory" && gap.reason.starts_with("[conflict #")
+            });
             self.coverage.covered.clear();
             self.next_queries.clear();
             size = self.measure_bytes()?;
@@ -909,6 +912,22 @@ mod memory_anchor_serde_tests {
             "drift": [{"hint": "z".repeat(400)}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn last_resort_budget_keeps_conflict_ids_or_fails() {
+        let mut pack = injected_pack(1024, 0, 0);
+        pack.note_memory_conflicts(vec!["[conflict #12 / #49] Withheld pending review.".into()]);
+        pack.coverage.gaps.push(Gap {
+            facet: "other".into(),
+            reason: "x".repeat(4096),
+        });
+        pack.rebudget_after_injection().unwrap();
+        assert_eq!(pack.coverage.gaps.len(), 1);
+        assert!(pack.coverage.gaps[0].reason.contains("#12 / #49"));
+        assert!(pack.measure_bytes().unwrap() <= 1024);
+        pack.budget.limit_bytes = 1;
+        assert!(pack.rebudget_after_injection().is_err());
     }
 
     #[test]

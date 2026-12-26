@@ -247,3 +247,32 @@ fn unmatched_positive_rule_still_blocks_its_negative_peer() -> Result<()> {
     assert_eq!(s.recall(&q, 5)?.selected, vec![b]);
     Ok(())
 }
+
+#[test]
+fn review_notice_has_room_before_other_matching_text() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut s = MemoraService::open(":memory:", temp.path())?;
+    add(
+        &mut s,
+        "Preserve the gateway header for payment retries.",
+        true,
+    )?;
+    add(
+        &mut s,
+        "Replace the gateway header for payment retries.",
+        true,
+    )?;
+    let neutral = add(&mut s, "Document payment retries in the handbook.", true)?;
+    let q = memora::ContextRequest::new("payment retries", 64);
+    let context = s.recall(&q, 4)?;
+    assert!(
+        context.text.contains("conflict #1 / #2"),
+        "{}",
+        context.text
+    );
+    assert!(context.bytes <= q.budget);
+    assert_eq!(context.bytes, context.text.len());
+    assert!(!context.selected.contains(&neutral));
+    assert!(context.over_budget.contains(&neutral));
+    Ok(())
+}

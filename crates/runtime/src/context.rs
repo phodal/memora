@@ -46,14 +46,7 @@ impl Library {
                 }
                 let mut query = memora_context::ContextRequest::new(question, 6000);
                 query.limit = Some(8);
-                let engine = memora_context::ContextEngine::new(&self.db, &path);
-                let mut conflicts = vec![];
-                let mut context = engine
-                    .inspect_with_filter(&query, now, |ids| {
-                        crate::reconcile::guard(&self.db, &path, ids, now, &mut conflicts)
-                    })?
-                    .context;
-                crate::reconcile::attach_notices(&mut context, &conflicts, query.budget);
+                let (context, _) = crate::reconcile::guarded_recall(&self.db, &path, &query, now)?;
                 a.ids = context.selected;
                 a.text = context.text;
             }

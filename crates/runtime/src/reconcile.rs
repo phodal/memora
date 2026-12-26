@@ -317,6 +317,20 @@ pub(crate) fn compare_visible(
     Ok(conflicts)
 }
 
+pub(crate) fn guarded_recall(
+    db: &rusqlite::Connection,
+    project: &str,
+    query: &memora_context::ContextRequest,
+    now: i64,
+) -> Result<(memora_context::Context, Vec<Memory>)> {
+    memora_context::ContextEngine::new(db, project).recall_with_notices(query, now, |ids| {
+        let mut notices = Vec::new();
+        let excluded = guard(db, project, ids, now, &mut notices)?;
+        Ok((excluded, notices))
+    })
+}
+
+#[cfg(feature = "workbench")]
 pub(crate) fn attach_notices(
     context: &mut memora_context::Context,
     notices: &[String],

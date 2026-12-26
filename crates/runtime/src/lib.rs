@@ -246,14 +246,7 @@ impl MemoraService {
         now: i64,
     ) -> Result<(Context, Vec<memora_memory::Memory>)> {
         lifecycle::refresh(&self.store, now)?;
-        let mut conflicts = vec![];
-        let (mut context, records) =
-            self.engine()
-                .recall_with_sources_filtered(request, now, |ids| {
-                    reconcile::guard(self.connection(), self.project(), ids, now, &mut conflicts)
-                })?;
-        reconcile::attach_notices(&mut context, &conflicts, request.budget);
-        Ok((context, records))
+        reconcile::guarded_recall(self.connection(), self.project(), request, now)
     }
 
     fn attach_applicability(
