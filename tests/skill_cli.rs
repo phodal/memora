@@ -186,3 +186,43 @@ fn separate_tasks_and_ordered_recovery_are_required_for_a_workflow() -> Result<(
     assert!(md.contains("cargo test all") && md.contains("validation #"));
     Ok(())
 }
+
+#[test]
+fn incompatible_or_interrupted_checks_do_not_make_a_workflow() -> Result<()> {
+    let lint = "lint:passed:cargo clippy";
+    let test = "test:passed:cargo test retry";
+    for second in [
+        vec![test, lint],
+        vec![lint, "test:unknown:cargo test refunds", test],
+    ] {
+        let dir = tempfile::tempdir()?;
+        let root = repo(dir.path())?;
+        for (session, checks) in [("first", vec![lint, test]), ("second", second)] {
+            let mut args = vec![
+                "checkpoint",
+                "create",
+                session,
+                "--session",
+                session,
+                "--file",
+                "pay.rs",
+            ];
+            for check in checks {
+                args.extend(["--validation", check]);
+            }
+            let checkpoint = read(&root, &args);
+            read(
+                &root,
+                &[
+                    "checkpoint",
+                    "review",
+                    checkpoint["id"].as_str().unwrap(),
+                    "--approve",
+                ],
+            );
+        }
+        read(&root, &["patterns", "run"]);
+        assert_eq!(read(&root, &["patterns", "skills"]), json!([]));
+    }
+    Ok(())
+}

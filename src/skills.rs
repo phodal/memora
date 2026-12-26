@@ -157,13 +157,16 @@ fn history(service: &MemoraService, candidate: &DistillCandidate) -> Result<Runs
                 });
             }
         }
-        let steps: Vec<_> = sequence
-            .iter()
-            .flatten()
-            .filter(|s| supported(s))
-            .cloned()
-            .collect();
-        if !steps.is_empty() {
+        // Ignore earlier attempts and trailing checks, but never stitch
+        // together successes across a failed, unknown or unrelated step.
+        let included = |step: &Option<Step>| step.as_ref().is_some_and(supported);
+        let Some(first) = sequence.iter().position(included) else {
+            continue;
+        };
+        let last = sequence.iter().rposition(included).unwrap();
+        let path = &sequence[first..=last];
+        if path.iter().all(included) {
+            let steps: Vec<_> = path.iter().flatten().cloned().collect();
             sequences
                 .entry(steps.iter().map(|s| s.command.clone()).collect())
                 .or_default()
@@ -350,7 +353,7 @@ pub fn run(
             continue;
         }
         let runs = history(service, &candidate)?;
-        if runs.passes.is_empty() {
+        if runs.steps.is_empty() {
             continue;
         }
         ensure!(
