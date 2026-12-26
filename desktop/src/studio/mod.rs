@@ -521,8 +521,14 @@ impl Studio {
     where
         F: FnOnce(&mut Self, Result<Value, String>, &mut Context<Self>) + 'static,
     {
+        self.call_in_project(self.project, body, cx, done);
+    }
+
+    fn call_in_project<F>(&self, project: i64, body: Value, cx: &mut Context<Self>, done: F)
+    where
+        F: FnOnce(&mut Self, Result<Value, String>, &mut Context<Self>) + 'static,
+    {
         let host = self.host.clone();
-        let project = self.project;
         cx.spawn(async move |this, cx| {
             let executor = cx.background_executor().clone();
             let result = executor

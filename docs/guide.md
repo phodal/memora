@@ -64,6 +64,16 @@ Discovery reads up to 32 lines or 256 KiB per unarchived Codex, Claude Code, Pi 
 
 Choose **导入所选会话** to import the selected directories in the background. This leaves code and rule files alone. Repeating the import checks for appends, rewrites and removed files. Search across the library and inspect a match under **资料库 → 历史会话**. **撤回** deactivates non-archived session evidence for that directory and retains original files and historical database rows for audit. Disable scheduled project sync before withdrawing. A later import can restore this evidence. Imported messages require review before agent recall.
 
+### Review common practices across projects
+
+In **发现会话**, select imported directories from at least two projects and choose **提炼共同经验**. The offline rules compare explicit preferences, constraints, decisions and a small set of recurring practices. The scan considers up to 5,000 recent eligible user messages per directory, each up to 4 KiB. It skips assistant replies and probable secrets. A repository and its linked worktrees count once. Copies with a common provider session ID count once.
+
+1. Open **查看上下文** to check a lead. A lead alone has no effect on retrieval.
+2. **采纳为项目记忆** approves the displayed summary for one project. That project's Agent can now recall it. At least two independent, live project approvals are required before the separate cross-project review.
+3. Choose **采纳为个人记忆** or **采纳到来源项目组**. The group starts with the supporting repositories. Open **跨项目记忆** to change its members or withdraw the decision. Changes to membership are versioned separately. Rejected items stay hidden for the same evidence and wording.
+
+This workbench feature adds no cross-project Agent access. A shared item is shown only while its exact source occurrences and project approvals still support it. Revoking a shared decision preserves the project approvals. The proposal for future delivery controls is in [ADR-0001](adr/0001-cross-project-memory.md).
+
 | View | Purpose |
 | --- | --- |
 | 全局记忆 | Browse projects, search the database and revisit pinned summaries |

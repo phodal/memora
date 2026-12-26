@@ -568,6 +568,30 @@ pub(crate) fn summary(
     }
     Ok(id)
 }
+/// An explicit human decision about one displayed project summary. The
+/// caller holds the write transaction that validated this exact occurrence.
+pub fn confirm_project_summary(
+    tx: &Transaction,
+    project: &str,
+    document: i64,
+    occurrence: i64,
+    content: String,
+    kind: Kind,
+    now: i64,
+) -> Result<i64> {
+    let id = summary(tx, project, "local", vec![document], content, kind, now)?;
+    ensure!(
+        tx.prepare(
+            "SELECT 1 FROM memory_source_ref WHERE memory_id=? AND document_id=? AND occurrence=?"
+        )?
+        .exists(params![id, document, occurrence])?,
+        "来源已变化，请重新审核"
+    );
+    ensure_distill_sources_ready(tx, id)?;
+    decide(tx, project, id, Review::Approve, "local", now)?;
+    Ok(id)
+}
+
 fn decide(
     tx: &Transaction,
     project: &str,

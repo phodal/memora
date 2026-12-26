@@ -237,3 +237,137 @@ fn normal_scan_keeps_bound_other_slug_and_batch_invalidates_auto_brief() -> Resu
     assert_eq!(store.scan(&home, false, 25)?.withdrawn, 1);
     Ok(())
 }
+
+#[test]
+fn cross_project_review_requires_independent_live_user_evidence() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let db = home.join("test.db");
+    let host = WorkbenchHandle::open(db.clone(), home.clone(), None)?;
+    let a = home.join("alpha");
+    let b = home.join("beta");
+    let c = home.join("gamma");
+    let linked = home.join("linked");
+    let admin = a.join(".git/worktrees/linked");
+    fs::create_dir_all(&admin)?;
+    fs::create_dir_all(&linked)?;
+    fs::write(
+        linked.join(".git"),
+        format!("gitdir: {}\n", admin.display()),
+    )?;
+    fs::write(admin.join("commondir"), "../..\n")?;
+    fs::write(admin.join("gitdir"), format!("{}/.git\n", linked.display()))?;
+    for (idx, path) in [&a, &linked, &b, &c].iter().enumerate() {
+        fs::create_dir_all(path)?;
+        let agent = if idx % 2 == 0 { "claude" } else { "qoder" };
+        // Same basename, no native ID. Separate paths must stay independent.
+        let msg = |role: &str, s: &str| json!({"type":role,"cwd":path,"message":{"role":role,"content":s}});
+        write(
+            &home.join(format!(".{agent}/projects/{idx}/x.jsonl")),
+            &[
+                msg("user", "我偏好通过事件驱动来解耦"),
+                msg("user", "请补充回归测试"),
+                msg("user", "请创建一个独立 worktree"),
+                msg("user", "不要复用这个组件"),
+                msg("assistant", "请用真实数据进行测试"),
+                msg("user", "优先使用 token 进行鉴权"),
+                msg(
+                    "user",
+                    if idx == 2 {
+                        "暂缓更新"
+                    } else {
+                        "统一采用领域模型管理实体"
+                    },
+                ),
+            ],
+        )?;
+    }
+    // A continuation copied to another checkout is still one session.
+    for (file, dir) in [("copy1", &a), ("copy2", &b)] {
+        write(
+            &home.join(format!(".claude/projects/{file}/same.jsonl")),
+            &[
+                json!({"type":"user","cwd":dir,"sessionId":"shared","message":{"role":"user","content":"我偏好使用本地工具"}}),
+            ],
+        )?;
+    }
+    import(&host, &[&a, &linked, &b, &c])?;
+    let paths = json!([a, linked, b]);
+    let find =
+        |dirs: &Value| host.dispatch_json(&json!({"op":"session_patterns","paths":dirs}), None);
+    assert!(find(&json!([a, linked])).is_err());
+    assert!(find(&json!([a, b, home])).is_err());
+    let report = find(&paths)?;
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{report}");
+    assert_eq!(find(&json!([b, a, linked, a]))?, report);
+    for item in items {
+        assert_eq!(item["state"], "lead");
+        assert_eq!(item["evidence"].as_array().unwrap().len(), 2);
+        assert!(!item.to_string().contains(c.to_str().unwrap()));
+    }
+    assert!(
+        host.dispatch_json(
+            &json!({"op":"review_pattern","paths":paths,"key":items[0]["key"],"approve":true}),
+            None
+        )
+        .is_err()
+    );
+    for n in 0..3 {
+        for _ in 0..2 {
+            let report = find(&paths)?;
+            let item = &report["items"][n];
+            let e = item["evidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["memory"].is_null())
+                .unwrap();
+            host.dispatch_json(&json!({"op":"confirm_pattern_source","paths":paths,"key":item["key"],"occurrence":e["occurrence"]}),None)?;
+        }
+    }
+    let report = find(&paths)?;
+    let items = report["items"].as_array().unwrap();
+    assert!(items.iter().all(|i| i["state"] == "pending"));
+    let review = |n: usize, approve: bool| {
+        host.dispatch_json(
+            &json!({"op":"review_pattern","paths":paths,"key":items[n]["key"],"approve":approve}),
+            None,
+        )
+    };
+    let saved = || host.dispatch_json(&json!({"op":"saved_patterns"}), None);
+    assert_eq!(saved()?["items"], json!([]));
+    review(0, true)?;
+    assert!(review(0, true).is_err());
+    review(1, false)?;
+    assert_eq!(find(&paths)?["items"].as_array().unwrap().len(), 2);
+    assert_eq!(saved()?["items"][0]["key"], items[0]["key"]);
+    host.dispatch_json(&json!({"op":"revoke_pattern","key":items[0]["key"]}), None)?;
+    assert_eq!(saved()?["items"], json!([]));
+    assert!(review(1, true).is_err());
+    host.dispatch_json(&json!({"op":"review_pattern","paths":paths,"key":items[2]["key"],"approve":true,"grouped":true}),None)?;
+    assert_eq!(saved()?["items"].as_array().unwrap().len(), 1);
+    let group = || -> Result<Value> { Ok(saved()?["items"][0]["group"].clone()) };
+    let change = |project: &Path, member: bool, revision: i64| {
+        host.dispatch_json(
+        &json!({"op":"pattern_member","key":items[2]["key"],"project":project,"member":member,"revision":revision}),None)
+    };
+    let rev = group()?["revision"].as_i64().unwrap();
+    assert_eq!(group()?["members"], json!([a, b]));
+    assert!(change(&home, true, rev).is_err());
+    change(&a, false, rev)?;
+    assert!(change(&a, true, rev).is_err());
+    assert_eq!(group()?["members"], json!([b]));
+    change(&a, true, group()?["revision"].as_i64().unwrap())?;
+    assert!(group()?["revision"].as_i64().unwrap() > rev);
+    assert_eq!(group()?["members"], json!([a, b]));
+    host.dispatch_json(&json!({"op":"detach_sessions","path":b}), None)?;
+    assert_eq!(saved()?["items"], json!([]));
+    assert!(review(2, true).is_err());
+    let db = Connection::open(db)?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM memory", [], |r| r.get::<_, i64>(0))?,
+        6
+    );
+    Ok(())
+}

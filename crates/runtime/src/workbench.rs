@@ -59,6 +59,31 @@ pub enum Command {
     Projects,
     RecentProjects,
     SessionCatalog,
+    SessionPatterns {
+        paths: Vec<String>,
+    },
+    SavedPatterns,
+    ConfirmPatternSource {
+        paths: Vec<String>,
+        key: String,
+        occurrence: i64,
+    },
+    ReviewPattern {
+        paths: Vec<String>,
+        key: String,
+        approve: bool,
+        #[serde(default)]
+        grouped: bool,
+    },
+    PatternMember {
+        key: String,
+        project: String,
+        member: bool,
+        revision: i64,
+    },
+    RevokePattern {
+        key: String,
+    },
     ImportSessions {
         paths: Vec<String>,
     },
@@ -298,6 +323,12 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
         | Command::Connection { .. }
         | Command::Models { .. }
         | Command::SessionCatalog
+        | Command::SessionPatterns { .. }
+        | Command::SavedPatterns
+        | Command::ConfirmPatternSource { .. }
+        | Command::ReviewPattern { .. }
+        | Command::PatternMember { .. }
+        | Command::RevokePattern { .. }
         | Command::ImportSessions { .. }
         | Command::SessionProgress
         | Command::DetachSessions { .. }
@@ -745,6 +776,26 @@ impl Workbench {
                     .unwrap()
                     .handle(&self.library.db, request);
             }
+            Command::SessionPatterns { paths } => return self.session_patterns(paths, None, now),
+            Command::ConfirmPatternSource {
+                paths,
+                key,
+                occurrence,
+            } => return self.confirm_pattern_source(paths, key, occurrence, now),
+            Command::ReviewPattern {
+                paths,
+                key,
+                approve,
+                grouped,
+            } => return self.session_patterns(paths, Some((key, approve, grouped)), now),
+            Command::PatternMember {
+                key,
+                project,
+                member,
+                revision,
+            } => return self.pattern_member(key, project, member, revision, now),
+            Command::SavedPatterns => return self.saved_patterns(None, now),
+            Command::RevokePattern { key } => return self.saved_patterns(Some(key), now),
             Command::SessionCatalog => return self.session_catalog(),
             Command::ImportSessions { paths } => return self.import_sessions(paths, now),
             Command::SessionProgress => return Ok(self.session_batch.status()),
