@@ -2,6 +2,10 @@
 //! channel. Nothing in the task or MCP arguments selects a wider scope.
 use crate::MemoraService;
 mod matching;
+#[cfg(feature = "workbench")]
+mod prewarm;
+#[cfg(feature = "workbench")]
+pub(crate) use prewarm::Prewarm;
 mod queries;
 mod vectors;
 use anyhow::Result;

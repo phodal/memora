@@ -159,6 +159,9 @@ impl Workbench {
             )?;
         }
         tx.commit()?;
+        if g.semantic {
+            self.prewarm.schedule(db, id, g.target, g.channel);
+        }
         self.saved_patterns(None, now)
     }
     pub(crate) fn ungrant_shared(&mut self, reference: String, now: i64) -> Result<Value> {

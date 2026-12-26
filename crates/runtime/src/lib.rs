@@ -295,6 +295,9 @@ impl MemoraService {
         let mut demotion_ids = context.selected.clone();
         demotion_ids.extend(context.withheld.iter().copied());
         context.demotions = self.recall_demotions(&demotion_ids, now)?;
+        if context.selected.is_empty() {
+            return Ok(());
+        }
         let head = hook::head_commit(self.project());
         self.record_delivery(
             context.selected.iter().copied(),

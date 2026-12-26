@@ -204,7 +204,7 @@ pub fn matches(
     now: i64,
     mixed: bool,
 ) -> Result<Matches> {
-    if sensitive(task) {
+    if sensitive(task) || !may_have_vectors(db, project, mixed)? {
         return Ok(Matches::default());
     }
     let backend = current_backend(db)?;
@@ -225,6 +225,34 @@ pub fn matches(
     )?
     .remove(0);
     score_rows(stmt.query(args)?, &q)
+}
+
+// Resolving a backend can hash the entire weights file on a process's first
+// request. Only skip that work when no index could contribute. This is an
+// upper bound, never an authorization or vector-space check. Repository rules
+// can come from another worktree, and mixed searches also use source documents.
+fn may_have_vectors(db: &Connection, project: &str, mixed: bool) -> Result<bool> {
+    if mixed
+        && db
+            .prepare_cached("SELECT 1 FROM source_embedding LIMIT 1")?
+            .exists([])?
+    {
+        return Ok(true);
+    }
+    if !db
+        .prepare_cached("SELECT 1 FROM embedding LIMIT 1")?
+        .exists([])?
+    {
+        return Ok(false);
+    }
+    Ok(db
+        .prepare_cached(
+            "SELECT 1 FROM repository_memory
+         UNION ALL
+         SELECT 1 FROM memory m CROSS JOIN embedding e ON e.memory_id=m.id
+         WHERE m.project=?1 AND (m.state='active' OR ?2) AND e.model=?3 LIMIT 1",
+        )?
+        .exists(params![project, mixed, MODEL])?)
 }
 
 fn matches_sql(scope: &str) -> String {
@@ -479,6 +507,48 @@ mod tests {
         assert_ne!(space_backend_key(&a), space_backend_key(&b));
         assert_eq!(space_backend_key(&a), space_backend_key(&a.clone()));
         assert!(space_backend_key(&a).starts_with("llama.cpp:"));
+    }
+
+    #[test]
+    fn empty_or_unindexed_targets_do_not_probe_a_model() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut store = MemoryStore::open(":memory:", directory.path())?;
+        let pending = add(&mut store, "index me", false)?;
+        let db = store.connection();
+        // Any call to Settings::read would fail.
+        db.execute(
+            "INSERT OR REPLACE INTO local_models VALUES(1,'invalid')",
+            [],
+        )?;
+        assert!(
+            matches(db, store.project(), "task", 3, true)?
+                .scores
+                .is_empty()
+        );
+        db.execute(
+            "INSERT INTO embedding(memory_id,model,backend,digest,vector) VALUES(?,?,?,?,?)",
+            params![
+                pending,
+                MODEL,
+                LEGACY_LLAMA_BACKEND,
+                "a",
+                vector(1.).bytes()
+            ],
+        )?;
+        assert!(
+            matches(db, store.project(), "task", 3, false)?
+                .scores
+                .is_empty()
+        );
+        assert!(matches(db, "other", "task", 3, true)?.scores.is_empty());
+        assert!(matches(db, store.project(), "task", 3, true).is_err());
+        store.review(pending, Review::Approve, "test", 2)?;
+        let db = store.connection();
+        assert!(may_have_vectors(db, store.project(), false)?);
+        // A reviewed repository rule may be visible from a different worktree.
+        db.execute("INSERT INTO repository_memory VALUES(?,'repo')", [pending])?;
+        assert!(may_have_vectors(db, "other", false)?);
+        Ok(())
     }
 
     #[test]

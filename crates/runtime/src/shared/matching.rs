@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SHARED: usize = 3;
-const MAX_CONDITIONS: usize = 24;
+pub(super) const MAX_CONDITIONS: usize = 24;
 const MIN_COSINE: f32 = 0.62;
 
 fn topic(rule: &Rule) -> String {
@@ -60,7 +60,7 @@ impl Decision {
     }
 }
 
-fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
+pub(super) fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
     let mut topics = BTreeMap::<String, Decision>::new();
     for rule in rules {
         topics

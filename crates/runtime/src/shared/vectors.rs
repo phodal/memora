@@ -58,6 +58,11 @@ fn identity(port: u16, rule: &Rule) -> [u8; 32] {
     *hash.finalize().as_bytes()
 }
 
+#[cfg(feature = "workbench")]
+pub(super) fn cached(db: &Connection, port: u16, rule: &Rule) -> bool {
+    read(db, port, rule).is_some()
+}
+
 fn read(db: &Connection, port: u16, rule: &Rule) -> Option<Entry> {
     let mut stmt = db
         .prepare_cached("SELECT probe,vectors FROM shared_vectors WHERE grant_id=? AND identity=?")
