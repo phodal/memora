@@ -1,0 +1,176 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1190" viewBox="0 0 1240 1190" role="img" aria-labelledby="title desc">
+  <title id="title">Memora 总体架构 · 领域类图</title>
+  <desc id="desc">Agent 产生会话，也发起任务。项目拥有来源和记忆。运行时调用上下文引擎，按任务组合证据。共享上下文是本次任务上下文中获准跨项目使用的条目集合。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L10 6L1 11" stroke="#476584" stroke-width="2" fill="none"/></marker>
+    <marker id="diamond" markerWidth="24" markerHeight="16" refX="0" refY="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 8L12 1L24 8L12 15Z" fill="#476584"/></marker>
+  </defs>
+  <style>
+    text{font:19px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#253e59}
+    .name{font:700 20px Arial,Helvetica,sans-serif;fill:inherit}
+    .zh{font-size:18px;font-weight:600;fill:inherit}
+    .wire{stroke:#476584;stroke-width:2.2;fill:none}
+    .uses{stroke-dasharray:7 5;marker-end:url(#arrow)}
+    .part{marker-start:url(#diamond)}
+    .label,.side,.n{font-size:17px;fill:#385470;text-anchor:middle}
+    .side{text-anchor:start}
+    .n{font:16px Menlo,monospace}
+    .key{font-size:17px;fill:#425c77}
+  </style>
+  <rect width="1240" height="1190" rx="22" fill="#f4f8fc"/>
+  <text x="36" y="53" style="font-size:33px;font-weight:700">Memora 总体架构</text>
+  <text x="1204" y="50" text-anchor="end" style="font-size:21px;fill:#476584">领域类图　/　ADR-0001 提案</text>
+
+  <g class="cls" transform="translate(36 90)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#e1edff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#295d99">AgentClient</text>
+    <text class="zh" x="297" y="32" style="fill:#295d99" text-anchor="end">智能体客户端</text>
+    <text x="15" y="81">provider · profile</text><text x="15" y="111">Codex / Claude Code / Cursor</text>
+  </g>
+
+  <g class="cls" transform="translate(464 90)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#e1edff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#295d99">Session</text>
+    <text class="zh" x="297" y="32" style="fill:#295d99" text-anchor="end">会话</text>
+    <text x="15" y="81">nativeId · startedAt</text><text x="15" y="111">可跨多个工作目录</text>
+  </g>
+
+  <g class="cls" transform="translate(892 90)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#e1edff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#295d99">Segment</text>
+    <text class="zh" x="297" y="32" style="fill:#295d99" text-anchor="end">会话片段</text>
+    <text x="15" y="81">cwd · range · revision</text><text x="15" y="111">每段至多归属一个项目</text>
+  </g>
+  <path class="wire " d="M348 154h116"/><text x="406" y="142" class="label">记录</text><text x="371" y="178" class="n">1</text><text x="440" y="178" class="n">*</text><path class="wire part" d="M776 154h116"/><text x="834" y="142" class="label">包含</text><text x="799" y="178" class="n">1</text><text x="868" y="178" class="n">*</text>
+  <path class="wire " d="M192 218v82"/><text x="203" y="266" class="side">发起</text><text x="165" y="239" class="n">1</text><text x="170" y="289" class="n">*</text><path class="wire uses" d="M1048 218v82"/><text x="1059" y="266" class="side">可作为来源</text><text x="1021" y="239" class="n"></text><text x="1026" y="289" class="n"></text>
+
+  <g class="cls" transform="translate(36 300)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#e1edff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#295d99">TaskRequest</text>
+    <text class="zh" x="297" y="32" style="fill:#295d99" text-anchor="end">任务请求</text>
+    <text x="15" y="81">query · channel · budget</text><text x="15" y="111">目标项目与请求范围</text>
+  </g>
+
+  <g class="cls" transform="translate(464 300)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#daf4ef"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#11655c">Project</text>
+    <text class="zh" x="297" y="32" style="fill:#11655c" text-anchor="end">逻辑项目</text>
+    <text x="15" y="81">id · checkouts · groups</text><text x="15" y="111">一个项目可含多个工作树</text>
+  </g>
+
+  <g class="cls" transform="translate(892 300)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#daf4ef"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#11655c">Source</text>
+    <text class="zh" x="297" y="32" style="fill:#11655c" text-anchor="end">信息源</text>
+    <text x="15" y="81">kind · revision · visibility</text><text x="15" y="111">会话、代码、文档、Git 历史</text>
+  </g>
+  <path class="wire " d="M348 364h116"/><text x="406" y="352" class="label">目标</text><text x="371" y="388" class="n">*</text><text x="440" y="388" class="n">1</text><path class="wire " d="M776 364h116"/><text x="834" y="352" class="label">绑定</text><text x="799" y="388" class="n">1</text><text x="868" y="388" class="n">*</text>
+  <path class="wire" d="M960 428V469H718V510"/>
+  <text x="841" y="459" class="label">提供依据</text><text x="942" y="449" class="n">*</text><text x="700" y="499" class="n">*</text>
+  <path class="wire uses" d="M192 510V428"/><text x="203" y="476" class="side">处理请求</text><path class="wire " d="M620 428v82"/><text x="631" y="476" class="side">拥有</text><text x="593" y="449" class="n">1</text><text x="598" y="499" class="n">*</text>
+
+  <g class="cls" transform="translate(36 510)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#183857" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#183857"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#ffffff">MemoraService</text>
+    <text class="zh" x="297" y="32" style="fill:#ffffff" text-anchor="end">运行时</text>
+    <text x="15" y="81">resolveScope(request)</text><text x="15" y="111">verifyAndDeliver(context)</text>
+  </g>
+
+  <g class="cls" transform="translate(464 510)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#eee7ff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#6944a7">Memory</text>
+    <text class="zh" x="297" y="32" style="fill:#6944a7" text-anchor="end">项目记忆</text>
+    <text x="15" y="81">claim · status · validity</text><text x="15" y="111">项目约定、决策、经验</text>
+  </g>
+
+  <g class="cls" transform="translate(464 720)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#daf4ef"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#11655c">EvidenceProvider</text>
+    <text class="zh" x="297" y="32" style="fill:#11655c" text-anchor="end">证据提供方</text>
+    <text x="15" y="81">retrieve(query, scope)</text><text x="15" y="111">代码、知识、记忆等检索接口</text>
+  </g>
+  <path class="wire uses" d="M348 574h116"/><text x="406" y="562" class="label">管理</text><text x="371" y="598" class="n"></text><text x="440" y="598" class="n"></text>
+  <path class="wire " d="M776 574h116"/><text x="834" y="562" class="label">支持</text><text x="799" y="598" class="n">2..*</text><text x="868" y="598" class="n">*</text>
+  <path class="wire uses" d="M192 638v82"/><text x="203" y="686" class="side">编排</text><text x="165" y="659" class="n"></text><text x="170" y="709" class="n"></text><path class="wire uses" d="M620 720V638"/><text x="631" y="688" class="side">检索记忆</text><path class="wire " d="M1048 638v82"/><text x="1059" y="702" class="side">绑定修订</text><text x="1021" y="659" class="n">1</text><text x="1026" y="709" class="n">*</text>
+
+  <g class="cls" transform="translate(36 720)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#183857" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#183857"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#ffffff">ContextEngine</text>
+    <text class="zh" x="297" y="32" style="fill:#ffffff" text-anchor="end">上下文引擎</text>
+    <text x="15" y="81">select(request, candidates)</text><text x="15" y="111">相关性、冲突、去重与预算</text>
+  </g>
+
+  <g class="cls" transform="translate(892 510)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#eee7ff"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#6944a7">SharedMemory</text>
+    <text class="zh" x="297" y="32" style="fill:#6944a7" text-anchor="end">共享记忆</text>
+    <text x="15" y="81">revision · status · scope</text><text x="15" y="111">个人经验或项目组约定</text>
+  </g>
+
+  <g class="cls" transform="translate(464 930)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#daf4ef"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#11655c">ContextItem</text>
+    <text class="zh" x="297" y="32" style="fill:#11655c" text-anchor="end">上下文条目</text>
+    <text x="15" y="81">content · cost · originRef</text><text x="15" y="111">可核验的一条任务证据</text>
+  </g>
+  <path class="wire uses" d="M348 784h116"/><text x="406" y="772" class="label">调用</text><text x="371" y="808" class="n"></text><text x="440" y="808" class="n"></text>
+  <path class="wire uses" d="M738 720V675H1037C1037 661 1059 661 1059 675H1221V365H1204"/>
+  <text x="815" y="665" class="label">直接检索来源</text>
+  <path class="wire uses" d="M620 848v82"/><text x="631" y="896" class="side">提供候选</text><text x="593" y="869" class="n"></text><text x="598" y="919" class="n"></text>
+  <path class="wire uses" d="M192 848v82"/><text x="203" y="896" class="side">组装</text><text x="165" y="869" class="n"></text><text x="170" y="919" class="n"></text><path class="wire " d="M1048 848v82"/><text x="1059" y="896" class="side">受授权约束</text><text x="1021" y="869" class="n">1..*</text><text x="1026" y="919" class="n">*</text>
+
+  <g class="cls" transform="translate(36 930)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#183857" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#183857"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#ffffff">TaskContext</text>
+    <text class="zh" x="297" y="32" style="fill:#ffffff" text-anchor="end">任务上下文</text>
+    <text x="15" y="81">items · usedBudget</text><text x="15" y="111">本次任务选中的全部证据</text>
+  </g>
+
+  <g class="cls" transform="translate(892 930)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#fff1d8"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#86510a">SharedContext</text>
+    <text class="zh" x="297" y="32" style="fill:#86510a" text-anchor="end">共享上下文</text>
+    <text x="15" y="81">requestId · grantedItems</text><text x="15" y="111">本次获准跨项目使用的子集</text>
+  </g>
+
+  <g class="cls" transform="translate(892 720)">
+    <rect width="312" height="128" rx="10" fill="white" stroke="#9eb1c7" stroke-width="1.6"/>
+    <path d="M1 10Q1 1 10 1H302Q311 1 311 10V49H1Z" fill="#fff1d8"/>
+    <path d="M0 49H312" stroke="#a8bad0"/>
+    <text class="name" x="15" y="32" style="fill:#86510a">Grant</text>
+    <text class="zh" x="297" y="32" style="fill:#86510a" text-anchor="end">交付授权</text>
+    <text x="15" y="81">target · channel · revision</text><text x="15" y="111">绑定共享修订、目标与渠道</text>
+  </g>
+  <path class="wire part" d="M348 994h116"/><text x="406" y="982" class="label">包含</text><text x="371" y="1018" class="n">1</text><text x="440" y="1018" class="n">*</text><path class="wire " d="M776 994h116"/><text x="834" y="982" class="label">引用条目</text><text x="799" y="1018" class="n">1..*</text><text x="868" y="1018" class="n">0..1</text>
+  <path d="M36 1086H1204" stroke="#c8d6e5"/>
+  <text x="36" y="1123" class="key">◆  组合　　 1  恰好一个　　 *  零到多个　　 0..1  可选　　 n..*  至少 n 个　　 虚线箭头表示依赖</text>
+  <text x="36" y="1158" class="key">同一条共享记忆可供多次任务选用。每次任务的共享上下文由目标、渠道、授权和预算共同决定。</text>
+</svg>
