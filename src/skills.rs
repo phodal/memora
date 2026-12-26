@@ -68,16 +68,22 @@ struct Runs {
 fn history(service: &MemoraService, candidate: &DistillCandidate) -> Result<Runs> {
     let mut runs = Runs::default();
     let mut stmt = service.connection().prepare(
-        "SELECT DISTINCT c.id,v.command,v.status,v.target_paths,v.id,v.recorded_at,
-          COALESCE('work:' || nullif(c.work_item_id,''),(
-            SELECT CASE WHEN count(DISTINCT session_id)=1 THEN 'session:'||min(session_id) END
-            FROM work_checkpoint_slice s WHERE s.project=c.project AND s.checkpoint_id=c.id AND session_id!=''))
-         FROM work_checkpoint c
-         JOIN work_checkpoint_validation v ON v.project=c.project AND v.checkpoint_id=c.id
-         JOIN work_checkpoint_change f ON f.project=c.project AND f.checkpoint_id=c.id
-         WHERE c.project=?1 AND c.review_status='confirmed' AND c.source='native' AND f.path=?2
-         AND (?3='' OR f.stable_id=?3) AND (?4='' OR f.symbol_name=?4)
-         AND v.status IN ('passed','failed','unknown','observed')
+        "WITH checkpoints AS (
+           SELECT c.id, COALESCE('work:' || nullif(c.work_item_id,''),(
+             SELECT CASE WHEN count(DISTINCT session_id)=1 THEN 'session:'||min(session_id) END
+             FROM work_checkpoint_slice s
+             WHERE s.project=c.project AND s.checkpoint_id=c.id AND session_id!='')) AS task,
+             c.review_status='confirmed' AND EXISTS (
+               SELECT 1 FROM work_checkpoint_change f
+               WHERE f.project=c.project AND f.checkpoint_id=c.id AND f.path=?2
+                 AND (?3='' OR f.stable_id=?3) AND (?4='' OR f.symbol_name=?4)
+             ) AS relevant
+           FROM work_checkpoint c WHERE c.project=?1 AND c.source='native'
+         )
+         SELECT c.id,v.command,v.status,v.target_paths,v.id,c.task,c.relevant
+         FROM checkpoints c
+         JOIN work_checkpoint_validation v ON v.project=?1 AND v.checkpoint_id=c.id
+         WHERE c.relevant OR c.task IN (SELECT task FROM checkpoints WHERE relevant)
          ORDER BY v.recorded_at,v.id LIMIT 4097",
     )?;
     let evidence = &candidate.evidence;
@@ -94,10 +100,18 @@ fn history(service: &MemoraService, candidate: &DistillCandidate) -> Result<Runs
         count += 1;
         ensure!(count <= 4096, "too many validations for skill preview");
         let id: String = row.get(0)?;
+        let task: Option<String> = row.get(5)?;
+        // Keep the boundary without using any evidence from an unconfirmed
+        // checkpoint or from a different file in the same task.
+        if !row.get::<_, bool>(6)? {
+            if let Some(task) = task {
+                tasks.entry(task).or_default().push(None);
+            }
+            continue;
+        }
         let command: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
         let status: String = row.get(2)?;
         let paths: Vec<String> = serde_json::from_str(row.get_ref(3)?.as_str()?)?;
-        let task: Option<String> = row.get(6)?;
         let eligible = safe_command(&command)
             && (paths.is_empty() || paths.contains(&evidence.path))
             && matches!(status.as_str(), "passed" | "failed");

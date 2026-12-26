@@ -148,7 +148,7 @@ fn never_follow_redirected_directories_or_overwrite_an_existing_skill() -> Resul
 fn separate_tasks_and_ordered_recovery_are_required_for_a_workflow() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = repo(dir.path())?;
-    let create = |label: &str, session: &str, checks: &[&str]| {
+    let create = |label: &str, session: &str, file: &str, checks: &[&str]| {
         let mut args = vec![
             "checkpoint",
             "create",
@@ -156,7 +156,7 @@ fn separate_tasks_and_ordered_recovery_are_required_for_a_workflow() -> Result<(
             "--session",
             session,
             "--file",
-            "pay.rs",
+            file,
         ];
         for check in checks {
             args.extend(["--validation", check]);
@@ -166,15 +166,29 @@ fn separate_tasks_and_ordered_recovery_are_required_for_a_workflow() -> Result<(
         id
     };
     let checks = ["lint:passed:cargo clippy", "test:passed:cargo test retry"];
-    create("before", "one", &checks);
-    create("same task", "one", &checks);
+    create("before", "one", "pay.rs", &checks);
+    create("same task", "one", "pay.rs", &checks);
     read(&root, &["patterns", "run"]);
     assert_eq!(read(&root, &["patterns", "skills"]), json!([]));
-    let failure = create("failure", "two", &["test:failed:cargo test all"]);
-    let recovery = create("isolate", "two", &checks);
+    let failure = create("failure", "two", "pay.rs", &["test:failed:cargo test all"]);
+    let recovery = create("isolate", "two", "pay.rs", &checks);
+    create(
+        "interrupted",
+        "three",
+        "pay.rs",
+        &["test:failed:cargo test full"],
+    );
+    create(
+        "other file",
+        "three",
+        "refs.go",
+        &["test:unknown:go test ./..."],
+    );
+    create("resume", "three", "pay.rs", &checks);
     read(&root, &["patterns", "run"]);
     let values = read(&root, &["patterns", "skills"]);
     let draft = &values[0];
+    assert_eq!(draft["recoveries"].as_array().unwrap().len(), 1, "{draft}");
     let branch = &draft["recoveries"][0];
     assert_eq!(branch["failed"]["checkpoint"], failure, "{draft}");
     assert_eq!(branch["next"]["checkpoint"], recovery);
