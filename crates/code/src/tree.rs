@@ -156,7 +156,7 @@ fn list_visible_with_rules(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct Stamp {
+pub(crate) struct Stamp {
     modified: SystemTime,
     len: u64,
     #[cfg(unix)]
@@ -182,7 +182,7 @@ pub struct FileChecks {
 }
 
 impl Stamp {
-    fn reusable(self) -> bool {
+    pub(crate) fn reusable(self) -> bool {
         #[cfg(unix)]
         {
             // Do not reuse whole-second change times on coarse filesystems.
@@ -191,6 +191,24 @@ impl Stamp {
         #[cfg(not(unix))]
         {
             false
+        }
+    }
+
+    pub(crate) fn of(path: &Path) -> Result<Option<Self>> {
+        match path.symlink_metadata() {
+            Ok(m) if m.is_file() => {
+                #[cfg(unix)]
+                use std::os::unix::fs::MetadataExt;
+                Ok(Some(Self {
+                    modified: m.modified()?,
+                    len: m.len(),
+                    #[cfg(unix)]
+                    identity: (m.dev(), m.ino(), m.ctime(), m.ctime_nsec()),
+                }))
+            }
+            Ok(_) => Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
         }
     }
 }
@@ -394,10 +412,18 @@ pub fn text_file(path: &Path) -> bool {
 }
 
 pub(super) enum Change {
-    Document { digest: String, src: String },
+    Document {
+        digest: String,
+        src: String,
+    },
     Skipped,
     Unchanged,
-    Updated(crate::blob::Key, ParsedFile),
+    Updated(
+        crate::blob::Key,
+        ParsedFile,
+        Vec<u8>,
+        Vec<crate::trigram::PreparedSegment>,
+    ),
     Cached(i64),
 }
 
@@ -432,16 +458,16 @@ impl TrackedTree {
             let parsed =
                 parse::extract_path_with(Path::new(path), &src, parse::ExtractMode::Index)?;
             timer.lap("file.parse", 1);
-            Ok(Change::Updated(
-                key,
-                ParsedFile {
-                    digest,
-                    symbols: parsed.symbols,
-                    imports: parsed.imports,
-                    impls: parsed.impls,
-                    package: parsed.package,
-                },
-            ))
+            let parsed = ParsedFile {
+                digest,
+                symbols: parsed.symbols,
+                imports: parsed.imports,
+                impls: parsed.impls,
+                package: parsed.package,
+            };
+            let payload = serde_json::to_vec(&parsed)?;
+            let segments = crate::trigram::prepare(&self.repository, &parsed)?;
+            Ok(Change::Updated(key, parsed, payload, segments))
         };
         let checks = checks.filter(|c| self.root == c.root && self.repository == c.repository);
         let mut pending = Vec::new();
@@ -458,7 +484,7 @@ impl TrackedTree {
         }
         let lanes = std::thread::available_parallelism()
             .map_or(1, usize::from)
-            .min(4);
+            .min(8);
         if lanes == 1 || pending.len() < 32 {
             for path in pending {
                 accept(path, parse_one(path)?)?;
@@ -468,7 +494,9 @@ impl TrackedTree {
         std::thread::scope(|scope| {
             let mut receivers = Vec::with_capacity(lanes);
             for i in 0..lanes {
-                let (tx, rx) = std::sync::mpsc::sync_channel(2);
+                // Bound read-ahead so parsed files cannot accumulate without
+                // limit while the single SQLite writer drains Git order.
+                let (tx, rx) = std::sync::mpsc::sync_channel(lanes.saturating_mul(4).max(4));
                 receivers.push(rx);
                 let pending = &pending;
                 scope.spawn(move || {

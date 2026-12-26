@@ -300,11 +300,12 @@ impl Cache {
         ensure!(parsed.digest == digest, "invalid parse cache");
         Ok(parsed)
     }
-    pub fn store(
+    pub fn store_prepared(
         db: &Connection,
         repository: &[u8; 32],
         key: Key,
-        parsed: &ParsedFile,
+        payload: Vec<u8>,
+        segments: &[crate::trigram::PreparedSegment],
     ) -> Result<i64> {
         let mut stmt=db.prepare_cached("INSERT OR IGNORE INTO code_blob(repository,version,oid,grammar,digest,payload) VALUES(?,?,?,?,?,?)")?;
         if stmt.execute(params![
@@ -313,11 +314,11 @@ impl Cache {
             key.oid,
             key.grammar,
             key.digest,
-            serde_json::to_vec(parsed)?
+            payload
         ])? == 1
         {
             let row = db.last_insert_rowid();
-            crate::trigram::store(db, repository, row, parsed)?;
+            crate::trigram::store_prepared(db, row, segments)?;
             return Ok(row);
         }
         Ok(db.query_row("SELECT id FROM code_blob WHERE repository=? AND version=? AND oid=? AND grammar=? AND digest=?",params![repository,version(),key.oid,key.grammar,key.digest],|r|r.get(0))?)
