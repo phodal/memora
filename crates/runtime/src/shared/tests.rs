@@ -2,12 +2,9 @@ use super::*;
 use crate::WorkbenchHandle;
 use std::fs;
 
-#[test]
-fn stale_selection_cannot_cross_revoke_regrant_or_expiry() -> Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path().canonicalize()?;
+fn approved(home: &std::path::Path) -> Result<(WorkbenchHandle, Vec<Value>)> {
     let db = home.join("local.db");
-    let host = WorkbenchHandle::open(db.clone(), home.clone(), None)?;
+    let host = WorkbenchHandle::open(db.clone(), home.to_owned(), None)?;
     let dispatch = |body: Value| host.dispatch_json(&body, None);
     let dirs = [home.join("first"), home.join("second")];
     for (i, dir) in dirs.iter().enumerate() {
@@ -49,7 +46,7 @@ fn stale_selection_cannot_cross_revoke_regrant_or_expiry() -> Result<()> {
         keys.push(key.clone());
         dispatch(json!({"op":"review_pattern","paths":dirs,"key":key,"approve":true}))?;
     }
-    let key = &keys[0];
+
     let target = home.join("consumer");
     fs::create_dir(&target)?;
     // Register the target without starting an unrelated code-index worker.
@@ -57,7 +54,108 @@ fn stale_selection_cannot_cross_revoke_regrant_or_expiry() -> Result<()> {
         "INSERT INTO workspace(path) VALUES(?)",
         [target.to_str().unwrap()],
     )?;
-    let service = MemoraService::open(&db, &target)?;
+    Ok((host, keys))
+}
+
+#[test]
+fn semantic_grant_warms_only_approved_inputs_without_a_delivery() -> Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::time::{Duration, Instant};
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let (host, keys) = approved(&home)?;
+    let db = Connection::open(home.join("local.db"))?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    memora_model::Settings {
+        embedding: listener.local_addr()?.port(),
+        ..Default::default()
+    }
+    .save(&db)?;
+    for (key, semantic, summary) in [
+        (&keys[0], false, "仅关键词规则"),
+        (&keys[1], true, "需要独立检查"),
+    ] {
+        host.dispatch_json(
+            &json!({"op":"grant_shared","grant":{
+                "target":home.join("consumer"),"channel":"mcp","key":key,
+                "semantic":semantic,"condition":summary,"summary":summary
+            }}),
+            None,
+        )?;
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((socket, _)) => break socket,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut reader = BufReader::new(&stream);
+    let mut length = 0;
+    for header in reader.by_ref().lines() {
+        let line = header?;
+        if line.is_empty() {
+            break;
+        }
+        if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = n.trim().parse()?;
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    let data: Value = serde_json::from_slice(&body)?;
+    assert_eq!(
+        data["input"],
+        json!([
+            "Memora",
+            "需要独立检查",
+            "需要独立检查 — 需要独立检查",
+            "需要独立检查"
+        ])
+    );
+    // No open write transaction while the loopback server is waiting.
+    db.execute_batch("BEGIN IMMEDIATE; ROLLBACK;")?;
+    let rows: Vec<_> = (0..4)
+        .map(|i| json!({"index":i,"embedding":vec![1.;memora_model::DIM]}))
+        .collect();
+    let reply = json!({"model":memora_model::MODEL,"data":rows}).to_string();
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+        reply.len()
+    )?;
+    loop {
+        if let Ok(mut q) = db.prepare("SELECT count(*) FROM shared_vectors")
+            && q.query_row([], |r| r.get::<_, i64>(0))? == 1
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "missing prewarmed grant");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM shared_receipt", [], |r| r
+            .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn stale_selection_cannot_cross_revoke_regrant_or_expiry() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let (host, keys) = approved(&home)?;
+    let key = &keys[0];
+    let dispatch = |body: Value| host.dispatch_json(&body, None);
+    let service = MemoraService::open(home.join("local.db"), home.join("consumer"))?;
+    let target = home.join("consumer");
     let grant = || {
         dispatch(
             json!({"op":"grant_shared","grant":{"target":target,"key":key,"channel":"mcp","condition":"release","summary":"Include regression coverage"}}),

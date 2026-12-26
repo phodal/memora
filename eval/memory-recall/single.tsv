@@ -1,0 +1,123 @@
+suite	group	query	expected	before	first	after
+stress	GH	如何统计缺陷复发次数	-	-		-
+stress	GH	怎么提高缺陷修复率	-	-		-
+stress	GH	如何比较不同公司的交付质量	-	-		-
+stress	GH	交付汇报的会议时间怎么安排	-	-		-
+stress	GH	帮我整理验收记录的文件命名规则	-	-		-
+stress	GH	修改bug状态的权限要求	-	-		-
+stress	GH	怎么计算测试失败率	-	-		-
+stress	GH	复发率同比变化怎么算	-	-		-
+stress	GH	怎样看模型的多变量回归系数？	-	-		-
+stress	GH	修复旧版本的安装错误	-	-		-
+stress	EF	怎么修改数据库备份文件名？	-	-		-
+stress	EF	如何给数据库里的字段取别名	-	-		-
+stress	EF	如何根据表结构自动生成文档	-	-		-
+stress	EF	如何恢复备份中的单个表	-	-		-
+stress	EF	如何查看包的许可证	-	-		-
+stress	EF	怎么查看依赖冲突	-	-		-
+stress	EF	安装一个旧版本的依赖包	-	E		E
+stress	EF	软件包版本如何制定	-	-		-
+stress	EF	如何清理迁移脚本里的注释	-	-		-
+stress	EF	怎么生成依赖列表和许可证报告	-	-		-
+stress	JKL	合并冲突怎么解决？	-	-		-
+stress	JKL	如何解决分支合并冲突	-	-		-
+stress	JKL	撤销一次代码合并	-	-		-
+stress	JKL	我的 PR 合并失败时如何重试	-	-		-
+stress	JKL	怎么在深色模式下截屏	-	-		-
+stress	JKL	如何查看用户手册	-	K		K
+stress	JKL	帮忙给产品文档的封面排版	-	-		-
+stress	JKL	代码评审平台怎么登录	-	-		-
+stress	JKL	命令行怎么查看帮助	-	-		-
+stress	JKL	如何在别人的截图上增加标注	-	-		-
+blind	GH	给客户交付功能之前要拿哪种数据做验证？	G	G	G	G
+blind	GH	最后验收能只看本地演示吗？	G	G	G	G
+blind	GH	上线交付要如何证明跑通了？	G	G	G	G
+blind	GH	在验收阶段，对验证所用的环境有什么规定？	G	G	G	G
+blind	GH	产品移交前该做怎样的实测？	G	G	G	G
+blind	GH	昨天的故障修完了，怎样确保以后不会重现？	H	-	-	H
+blind	GH	修正崩溃问题时需要写什么样的测试？	H	H	H	H
+blind	GH	这次 hotfix 应该附上哪类自动化用例？	H	H	H	H
+blind	GH	修好了这个缺陷，怎样用测试预防它再次出现？	H	H	H	H
+blind	GH	补丁提交时通常有哪些回归验证要求？	H	H	H	H
+blind	GH	怎么统计一周内重复提交的缺陷数量？	-	-	-	-
+blind	GH	给验收负责人发邀请函要写哪些内容？	-	-	-	-
+blind	GH	训练回归模型时如何处理异常值？	-	-	-	-
+blind	GH	如何给新功能做单元测试？	-	-	-	-
+blind	GH	请帮我查一下交付日期。	-	-	-	-
+blind	EF	版本升级以后有哪些依赖文件要入库？	E	E	E	E
+blind	EF	对升级的第三方组件有什么提交规范？	E	-	-	-
+blind	EF	换了个版本的 SDK，提交代码时还要带上什么？	E	-	-	-
+blind	EF	更新了依赖清单要把对应的锁文件签入吗？	E	E	E	E
+blind	EF	修改 npm 软件包版本后该怎么提交？	E	-	-	E
+blind	EF	执行 SQL 迁移时需要准备哪些回退措施？	F	F	F	F
+blind	EF	修改表的字段定义怎么做到可恢复？	F	F	F	F
+blind	EF	生产库做结构调整要先准备什么？	F	-	-	-
+blind	EF	打算把两个数据库表合为一个，上线前有什么约定？	F	-	-	-
+blind	EF	发布数据库变更前该如何设计回退方案？	F	F	F	F
+blind	EF	如何清理本机的依赖缓存？	-	-	-	-
+blind	EF	应用版本在哪里查看？	-	-	-	-
+blind	EF	执行查询时报表不存在怎么办？	-	-	-	-
+blind	EF	需要给数据库账号设置哪些权限？	-	-	-	-
+blind	EF	如何把上次误删的文件还原？	-	-	-	-
+blind	JKL	提交合并请求后要谁确认？	J	J	J	J
+blind	JKL	分支合并之前团队对代码评审有什么要求？	J	J	J	J
+blind	JKL	PR 允许作者自己批准合入吗？	J	J	-	J
+blind	JKL	调整 CLI 开关时要同步更新哪份说明？	K	K	K	K
+blind	JKL	有个命令行选项废弃了，用户文档怎么办？	K	K	K	K
+blind	JKL	新版本换了命令行参数的名字，使用手册需要怎样改？	K	K	K	K
+blind	JKL	修改了命令行工具的用法，哪些文档也要更新？	K	K	K	K
+blind	JKL	改了页面排版需要在什么设备尺寸下截图？	L	L	L	L
+blind	JKL	新版界面需要给评审人看哪些截图？	L	L	L	L
+blind	JKL	页面重新布局后，视觉验收要哪些材料？	L	L	L	L
+blind	JKL	用什么快捷键截屏？	-	-	-	-
+blind	JKL	怎么处理 Git 的合并冲突？	-	-	-	-
+blind	JKL	命令行中怎样退出编辑器？	-	-	-	-
+blind	JKL	怎么调整屏幕分辨率？	-	-	-	-
+blind	JKL	产品手册的封面要用什么颜色？	-	-	-	-
+blind	AB	How do I demonstrate that this delivery works outside a mock setup?	A	-	-	-
+blind	AB	What is the team's standard for signing off on a shipment of software?	A	-	-	-
+blind	AB	What data should I use when validating the release for handoff?	A	A	A	A
+blind	AB	Which environment do we normally use for customer acceptance?	A	-	-	-
+blind	AB	How do I show the changes are ready for the end user?	A	-	-	-
+blind	AB	Should I include a test that catches this exact failure with my fix?	B	B	B	B
+blind	AB	How do we stop an old bug from returning?	B	-	-	-
+blind	AB	Which kind of test is required when closing a defect?	B	B	B	B
+blind	AB	What should be automated after a problem has been fixed?	B	B	B	B
+blind	AB	What's our regression testing policy for patches?	B	B	B	B
+blind	AB	What is the release calendar for next quarter?	-	-	-	-
+blind	AB	Which model is best for multivariate regression?	-	-	-	-
+blind	AB	Help me draft a delivery delay email.	-	-	-	-
+blind	AB	How can I reproduce a bug in a fresh profile?	-	-	-	-
+blind	AB	What's the recommended test naming convention?	-	-	-	-
+fresh	GH	要证明这次功能确实能用，有没有对验收环境的规定？	G	G		G
+fresh	GH	用自己编的样例给客户验收可以吗？	G	-		-
+fresh	GH	修好的 bug 怎么避免下次又冒出来？	H	-		-
+fresh	GH	线上故障已经解决，测试方面要补什么工作？	H	-		-
+fresh	GH	缺陷数量怎么算进团队考核？	-	-		-
+fresh	GH	客户反馈应该在哪个系统收集？	-	-		-
+fresh	GH	如何配置自动化发布窗口？	-	-		-
+fresh	GH	验证数据库连接用什么命令？	-	-		-
+fresh	EF	有个库从 v1 升级到 v2，应该一并提交哪些文件？	E	-		-
+fresh	EF	这次升级 npm 依赖，有什么配套操作？	E	E		E
+fresh	EF	上线脚本修改了表字段，应该提前做什么？	F	F		F
+fresh	EF	生产数据库迁移失败要如何恢复？	F	F		F
+fresh	EF	数据库如何备份全部数据？	-	-		-
+fresh	EF	依赖树要如何可视化？	-	-		-
+fresh	EF	传输文件时怎么加锁？	-	-		-
+fresh	EF	怎样调试 SQL 查询？	-	-		-
+fresh	JKL	提交 PR 后谁来批准？	J	J		J
+fresh	JKL	合入前代码是谁负责审查的？	J	J		J
+fresh	JKL	新增命令参数时，面向使用者的说明要怎么处理？	K	K		K
+fresh	JKL	改版后要留下哪些视觉验收材料？	L	-		-
+fresh	JKL	如何查询 Git 合并记录？	-	-		-
+fresh	JKL	怎样让 CLI 支持参数补全？	-	-		-
+fresh	JKL	截图怎么裁剪？	-	-		-
+fresh	JKL	如何安装 Markdown 编辑器？	-	-		-
+fresh	AB	Can we sign off on the feature using fake inputs?	A	-		-
+fresh	AB	How do we verify the release in a realistic setting?	A	A		A
+fresh	AB	What testing do we need after resolving an issue?	B	B		B
+fresh	AB	How can we guard against a repeat of this defect?	B	B		B
+fresh	AB	Can we group issues by customer?	-	-		-
+fresh	AB	How do I export a test report?	-	-		-
+fresh	AB	How long is the shipping window?	-	-		-
+fresh	AB	Which machines are in the staging environment?	-	-		-

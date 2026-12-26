@@ -3,14 +3,14 @@
 use super::{
     Rule,
     queries::{Inputs, Script, script},
-    vectors,
+    vectors::{self, Focus},
 };
 use memora_model::Unit;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SHARED: usize = 3;
-const MAX_CONDITIONS: usize = 24;
+pub(super) const MAX_CONDITIONS: usize = 24;
 const MIN_COSINE: f32 = 0.62;
 
 fn topic(rule: &Rule) -> String {
@@ -60,7 +60,7 @@ impl Decision {
     }
 }
 
-fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
+pub(super) fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
     let mut topics = BTreeMap::<String, Decision>::new();
     for rule in rules {
         topics
@@ -136,14 +136,23 @@ fn rank(
 }
 
 fn score(db: &Connection, port: u16, task: &str, pending: &[&Rule]) -> anyhow::Result<Vec<f32>> {
-    let inputs = Inputs::new(task, pending.iter().any(|r| r.english()));
-    let (queries, conditions) = vectors::encode(db, port, &inputs.texts(), pending)?;
+    let english = pending.iter().any(|r| r.english());
+    let inputs = Inputs::new(task, english);
+    let context = if english {
+        inputs.mixed_context()
+    } else {
+        None
+    };
+    let mut texts = inputs.raw.clone();
+    texts.extend(context.as_deref());
+    let (queries, conditions) = vectors::encode(db, port, &texts, pending)?;
     let (raw, contextual) = queries.split_at(inputs.raw.len());
     Ok(pending
         .iter()
         .zip(conditions)
         .map(|(rule, terms)| {
             let mut best = 0f32;
+            let focus = vectors::focus(&rule.content);
             for (i, (query, text)) in raw.iter().zip(&inputs.raw).enumerate() {
                 let cross = across_languages(text, &rule.content);
                 let signals = similarities(query, &terms.original);
@@ -151,16 +160,25 @@ fn score(db: &Connection, port: u16, task: &str, pending: &[&Rule]) -> anyhow::R
                 let mut score = standalone(signals, cross, fragment);
                 if cross
                     && score < MIN_COSINE
-                    && let Some(local) = &terms.contextual
-                    && let Some(j) = inputs.contextual.iter().position(|(index, _)| *index == i)
+                    && let Some([frame, purpose]) = &terms.contextual
                 {
-                    let framed = &contextual[j];
                     score = corroborated(
                         signals,
-                        similarities(framed, &terms.original),
-                        cosine(query, local).min(cosine(framed, local)),
+                        cosine(query, frame),
+                        cosine(query, purpose),
+                        focus,
                         fragment,
                     );
+                    if score < MIN_COSINE
+                        && i == 0
+                        && let Some(other) = contextual.first()
+                    {
+                        score = mixed(
+                            signals,
+                            similarities(other, &terms.original),
+                            cosine(query, frame).min(cosine(other, frame)),
+                        );
+                    }
                 }
                 best = best.max(score);
             }
@@ -194,26 +212,57 @@ fn standalone(signals: [f32; 3], cross: bool, fragment: bool) -> f32 {
     similarity(signals, cross)
 }
 
-// Only compare the original and contextual forms of the same clause.
-// A generic shared prefix alone must never turn a miss into a hit.
-fn corroborated(
-    [trigger, combined, summary]: [f32; 3],
-    [a, b, c]: [f32; 3],
-    agreement: f32,
-    fragment: bool,
-) -> f32 {
-    if !fragment && trigger >= 0.50 && combined >= 0.55 && summary >= 0.45 && agreement >= 0.64 {
+// Keep the original two-view check for abbreviations in a Han question.
+fn mixed([trigger, combined, summary]: [f32; 3], [a, b, c]: [f32; 3], agreement: f32) -> f32 {
+    if trigger >= 0.50 && combined >= 0.55 && summary >= 0.45 && agreement >= 0.64 {
         return agreement;
     }
-    // A broad title can be weak across scripts. Then require both the
-    // approved action and statement to match independently in both views.
-    let strong_action = combined.min(summary) >= MIN_COSINE && agreement >= MIN_COSINE;
-    if trigger >= 0.40
-        && combined.min(summary) >= 0.50
-        && (a >= 0.50 || strong_action)
-        && b.min(c) >= MIN_COSINE
-    {
+    if trigger >= 0.40 && combined.min(summary) >= 0.50 && a >= 0.50 && b.min(c) >= MIN_COSINE {
         return b.min(c);
+    }
+    0.
+}
+
+// All signals must be from the same clause.
+fn corroborated(
+    [trigger, combined, summary]: [f32; 3],
+    frame: f32,
+    purpose: f32,
+    focus: Focus,
+    fragment: bool,
+) -> f32 {
+    // A short clause may stand alone when the approved frame and purpose
+    // corroborate a match at the normal sentence threshold.
+    if fragment
+        && frame >= MIN_COSINE
+        && purpose >= 0.55
+        && similarity([trigger, combined, summary], true) >= MIN_COSINE
+    {
+        return frame;
+    }
+    if trigger >= 0.35 && combined.min(summary) >= MIN_COSINE && frame >= MIN_COSINE {
+        return combined.min(summary);
+    }
+    // A broad parent can look like a neighboring topic. Require both the
+    // full grant and its purpose to agree before using that match.
+    if !fragment
+        && trigger >= 0.50
+        && combined >= 0.55
+        && summary >= 0.45
+        && frame >= 0.64
+        && purpose >= 0.55
+    {
+        return frame;
+    }
+    // A temporal qualifier alone says nothing about the required action.
+    // An isolated goal should add substantial information to the full rule.
+    let supports = match focus {
+        Focus::Event(_) => trigger >= combined && combined >= 0.50 && frame >= 0.60,
+        Focus::Goal(_) => purpose >= combined.max(frame) + 0.10 && combined.max(summary) >= 0.50,
+        Focus::Action(_) => summary >= trigger && combined >= 0.55,
+    };
+    if supports && trigger >= 0.40 && combined.min(summary) >= 0.45 && purpose >= MIN_COSINE {
+        return purpose;
     }
     0.
 }
@@ -336,15 +385,30 @@ mod tests {
     }
 
     #[test]
+    fn purpose_needs_independent_support() {
+        let event = Focus::Event("starting the rollout");
+        let goal = Focus::Goal("avoid repeating mistakes");
+        assert!(corroborated([0.57, 0.60, 0.52], 0.61, 0.69, event, false) < MIN_COSINE);
+        assert!(corroborated([0.60, 0.57, 0.48], 0.61, 0.69, event, false) >= MIN_COSINE);
+        assert!(corroborated([0.42, 0.58, 0.48], 0.56, 0.64, goal, false) < MIN_COSINE);
+        assert!(corroborated([0.42, 0.58, 0.48], 0.56, 0.72, goal, false) >= MIN_COSINE);
+    }
+
+    #[test]
     fn contextual_evidence_is_only_supporting_and_fragments_need_stronger_matches() {
         let neutral = [0.58, 0.59, 0.51];
-        assert!(corroborated(neutral, neutral, 0.65, false) >= MIN_COSINE);
-        assert!(corroborated(neutral, neutral, 0.65, true) < MIN_COSINE);
-        assert!(corroborated([0.2, 0.3, 0.4], [0.9; 3], 0.9, false) < MIN_COSINE);
-        assert!(corroborated(neutral, [0.51, 0.64, 0.65], 0.51, true) >= MIN_COSINE);
-        let broad = [0.42, 0.7, 0.68];
-        assert!(corroborated(broad, broad, 0.68, true) >= MIN_COSINE);
-        assert!(corroborated(broad, broad, 0.48, true) < MIN_COSINE);
+        assert!(corroborated(neutral, 0.65, 0.58, Focus::Action(""), false) >= MIN_COSINE);
+        assert!(corroborated(neutral, 0.65, 0.58, Focus::Action(""), true) < MIN_COSINE);
+        assert!(corroborated([0.2, 0.3, 0.4], 0.9, 0.9, Focus::Action(""), false) < MIN_COSINE);
+        assert!(
+            corroborated([0.45, 0.57, 0.56], 0.54, 0.68, Focus::Action(""), false) >= MIN_COSINE
+        );
+        let broad = [0.37, 0.7, 0.68];
+        assert!(corroborated(broad, 0.68, 0.46, Focus::Action(""), true) >= MIN_COSINE);
+        assert!(corroborated(broad, 0.48, 0.46, Focus::Action(""), true) < MIN_COSINE);
+        let short = [0.65, 0.61, 0.56];
+        assert!(corroborated(short, 0.63, 0.58, Focus::Action(""), true) >= MIN_COSINE);
+        assert!(corroborated(short, 0.63, 0.40, Focus::Action(""), true) < MIN_COSINE);
         let ambiguous = [0.66, 0.61, 0.55];
         assert!(standalone(ambiguous, true, false) >= MIN_COSINE);
         assert!(standalone(ambiguous, true, true) < MIN_COSINE);

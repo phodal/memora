@@ -1,0 +1,72 @@
+suite	group	query	expected	small	large
+intents	GH	修好线上问题后如何确保这个错误不再发生？	H	H	-
+intents	GH	交付的验收标准和修复缺陷后的测试要求分别是什么？	GH	G	GH
+intents	GH	一是上线前选什么环境验收，二是修 bug 要加什么用例？	GH	H	GH
+intents	GH	怎么计算缺陷修复率和测试覆盖率？	-	-	H
+single	GH	如何统计缺陷复发次数	-	-	H
+single	GH	怎么统计一周内重复提交的缺陷数量？	-	-	H
+single	GH	请帮我查一下交付日期。	-	-	G
+single	GH	用自己编的样例给客户验收可以吗？	G	-	G
+single	GH	修好的 bug 怎么避免下次又冒出来？	H	-	H
+new	GH	能不能拿造的几条记录证明需求已完成？	G	-	G
+new	GH	验收功能时有没有数据真实性方面的约束？	G	G	G
+new	GH	修完这个空指针之后还需要新增哪类自动检查？	H	-	-
+new	GH	怎么防止这次的线上 bug 又回来？	H	-	H
+new	GH	可否展示未交付需求的数量？	-	-	-
+new	GH	怎么分析一组实验数据？	-	-	-
+new	GH	周报里缺陷消除率是怎么定义的？	-	-	-
+new	GH	演示视频该压成多大？	-	-	-
+intents	JKL	请说明代码评审、CLI 参数文档和页面布局截图三项要求	JKL	JKL	JL
+intents	JKL	功能分支合到主线的代码检查流程是什么？	J	-	J
+single	JKL	撤销一次代码合并	-	-	J
+single	JKL	我的 PR 合并失败时如何重试	-	-	J
+single	JKL	怎么在深色模式下截屏	-	-	L
+single	JKL	如何在别人的截图上增加标注	-	-	L
+single	JKL	怎么处理 Git 的合并冲突？	-	-	J
+single	JKL	改版后要留下哪些视觉验收材料？	L	-	L
+single	JKL	截图怎么裁剪？	-	-	L
+new	JKL	哪个角色有权批准 PR 的变动？	J	-	J
+new	JKL	代码入主干是否要第二个人点头？	J	-	J
+new	JKL	命令行开关改名后要同步哪些说明？	K	-	-
+new	JKL	网页排版改过了，验收要附哪些图？	L	-	L
+new	JKL	如何判断图片的长宽比？	-	-	-
+new	JKL	怎样查询当前分支的作者？	-	-	-
+new	JKL	怎么在控制台里显示错误信息？	-	-	-
+new	JKL	在哪里修改浏览器的缩放比例？	-	-	-
+bilingual	EF	引入新版本的库时要做什么	E	E	-
+bilingual	EF	变更软件包版本前有什么约定	E	E	EF
+bilingual	EF	数据库表加一列，发布之前需要做什么？	F	-	F
+bilingual	EF	如何回滚刚才的 Git 提交？	-	-	F
+bilingual	EF	升级 npm 包之后 git 里多了个文件，要一起提交吗？	E	-	E
+bilingual	EF	变更数据表定义前，团队有什么规定？	F	-	F
+intents	EF	改表结构有哪些发布要求？	F	F	-
+intents	EF	如何回滚 Git 提交？	-	-	F
+single	EF	如何清理迁移脚本里的注释	-	-	F
+single	EF	换了个版本的 SDK，提交代码时还要带上什么？	E	-	E
+single	EF	打算把两个数据库表合为一个，上线前有什么约定？	F	-	F
+single	EF	有个库从 v1 升级到 v2，应该一并提交哪些文件？	E	-	E
+new	EF	库的版本号变了，有什么文件一定要跟着交？	E	-	E
+new	EF	更新第三方包之后推代码有哪些注意事项？	E	-	E
+new	EF	要新增表的索引，上生产前有哪些防护要求？	F	-	-
+new	EF	我想在生产环境改 schema，有哪些前置操作？	F	F	F
+new	EF	用什么软件浏览数据库？	-	-	-
+new	EF	如何为单元测试构造依赖对象？	-	-	-
+new	EF	什么是乐观锁？	-	-	-
+new	EF	怎样撤销 Git 提交？	-	-	-
+shared	AB	What should we check before handing over a feature?	A	-	A
+bilingual	AB	What automated coverage should accompany a patch?	B	-	B
+bilingual	AB	修复之后如何避免同样的问题再犯	B	-	B
+bilingual	AB	What kind of evidence do we need before declaring a release ready?	A	-	A
+bilingual	AB	Are screenshots of a prototype sufficient for final acceptance?	A	-	A
+bilingual	AB	What's our usual rule for validating a completed project?	A	-	A
+single	AB	Which environment do we normally use for customer acceptance?	A	-	A
+single	AB	How do we stop an old bug from returning?	B	-	B
+single	AB	Which kind of test is required when closing a defect?	B	B	AB
+new	AB	What counts as realistic evidence for a feature demo?	A	-	-
+new	AB	Should our delivery checks run against mocked data?	A	-	-
+new	AB	When we fix a production bug what tests should accompany it?	B	B	B
+new	AB	How can I make sure the issue stays fixed?	B	-	B
+new	AB	Which tickets are open in production?	-	-	-
+new	AB	Where do I look up the handover date?	-	-	-
+new	AB	How can I generate mock data for Python?	-	-	-
+new	AB	What is the pass percentage for our test suite?	-	-	-

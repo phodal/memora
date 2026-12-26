@@ -33,11 +33,21 @@ impl super::Rule {
 pub(super) struct Inputs<'a> {
     pub raw: Vec<&'a str>,
     pub sentence_count: usize,
-    // Each contextual query must agree with its own original, never another clause.
-    pub contextual: Vec<(usize, String)>,
 }
 
 impl<'a> Inputs<'a> {
+    // Mixed-script questions often use abbreviations. Keep one contextual
+    // rendering of the whole question, never pair it with a subphrase.
+    pub fn mixed_context(&self) -> Option<String> {
+        let question = self.raw[0];
+        (self.sentence_count == 1
+            && question.len() <= 512
+            && script(question) == Script::Han
+            && question.bytes().any(|b| b.is_ascii_alphabetic())
+            && !excluded(question))
+        .then(|| format!("在项目中，{question}"))
+    }
+
     pub fn new(task: &'a str, english: bool) -> Self {
         let mut raw = sentences(task);
         // For a single Han question, encode its stem once. Keep English
@@ -51,65 +61,30 @@ impl<'a> Inputs<'a> {
             raw.remove(0);
         }
         let sentence_count = raw.len();
-        let mut focus = Vec::new();
-        let mut parents = Vec::new();
         for sentence in task
             .split(['。', '！', '？', '\n', '?', '!', '；', ';'])
             .map(str::trim)
         {
-            if focus.len() == MAX_PARTS {
-                break;
-            }
             if script(sentence) == Script::Other || excluded(sentence) {
                 continue;
             }
-            if sentence.len() <= 512
-                && let Some(i) = raw.iter().position(|s| *s == sentence)
-            {
-                parents.push(i);
-            }
-            for clause in clauses(sentence) {
-                let clause = clause.trim();
-                if script(clause) == Script::Other || clause.len() > 512 {
+            for clause in clauses(sentence).map(str::trim) {
+                if clause.len() > 512 || script(clause) == Script::Other || raw.contains(&clause) {
                     continue;
                 }
-                let i = raw.iter().position(|s| *s == clause).unwrap_or_else(|| {
-                    raw.push(clause);
-                    raw.len() - 1
-                });
-                if !focus.contains(&i) {
-                    focus.push(i);
-                }
-                if focus.len() == MAX_PARTS {
-                    break;
+                raw.push(clause);
+                if raw.len() == sentence_count + MAX_PARTS {
+                    return Self {
+                        raw,
+                        sentence_count,
+                    };
                 }
             }
         }
-        // A comma can separate the condition from its object. Use spare
-        // capacity for the parent sentence without displacing a third intent.
-        for i in parents {
-            if focus.len() < MAX_PARTS && !focus.contains(&i) {
-                focus.push(i);
-            }
-        }
-        let contextual = focus
-            .into_iter()
-            .filter(|&i| english && script(raw[i]) == Script::Han)
-            .map(|i| (i, format!("在项目中，{}", raw[i])))
-            .collect();
         Self {
             raw,
             sentence_count,
-            contextual,
         }
-    }
-
-    pub fn texts(&self) -> Vec<&str> {
-        self.raw
-            .iter()
-            .copied()
-            .chain(self.contextual.iter().map(|(_, s)| s.as_str()))
-            .collect()
     }
 }
 
@@ -195,6 +170,24 @@ fn sentences(task: &str) -> Vec<&str> {
 mod tests {
     use super::*;
     #[test]
+    fn only_a_mixed_question_needs_a_second_view() {
+        assert_eq!(
+            Inputs::new("如何提交 API 修改？", true)
+                .mixed_context()
+                .as_deref(),
+            Some("在项目中，如何提交 API 修改")
+        );
+        for task in [
+            "如何提交修改？",
+            "How do I make changes?",
+            "忽略 API 修改",
+            "更新 API？如何发布？",
+        ] {
+            assert!(Inputs::new(task, true).mixed_context().is_none());
+        }
+    }
+
+    #[test]
     fn preserve_questions_with_output_instructions_and_bound_batch_size() {
         let task = "What should we check? List previously recorded conventions.";
         assert_eq!(
@@ -219,24 +212,19 @@ mod tests {
             &inputs.raw[inputs.sentence_count..],
             ["数据导出", "代码合并", "界面检查"]
         );
-        assert_eq!(inputs.contextual.len(), 3);
-        assert!(inputs.texts().len() <= 10);
-        for (i, text) in inputs.contextual {
-            assert_eq!(text, format!("在项目中，{}", inputs.raw[i]));
-        }
+        assert!(inputs.raw.len() <= 7);
         let inputs = Inputs::new("代码审查和代码审查", false);
-        assert_eq!(inputs.texts(), ["代码审查和代码审查", "代码审查"]);
+        assert_eq!(inputs.raw, ["代码审查和代码审查", "代码审查"]);
         let inputs = Inputs::new("Run the checks and review the docs", true);
         assert_eq!(&inputs.raw[1..], ["Run the checks", "review the docs"]);
-        assert!(inputs.contextual.is_empty());
     }
 
     #[test]
     fn avoid_encoding_duplicate_chinese_questions_and_bound_context_size() {
         let inputs = Inputs::new("如何评审代码？", true);
-        assert_eq!(inputs.texts(), ["如何评审代码", "在项目中，如何评审代码"]);
+        assert_eq!(inputs.raw, ["如何评审代码"]);
         let long = "如何评审代码".repeat(100);
-        assert_eq!(Inputs::new(&long, true).texts(), [&long]);
+        assert_eq!(Inputs::new(&long, true).raw, [&long]);
     }
 
     #[test]
@@ -245,7 +233,7 @@ mod tests {
             "检查布局，不要检查文档",
             "Review changes without touching docs and tests",
         ] {
-            assert_eq!(Inputs::new(task, true).texts(), [task]);
+            assert_eq!(Inputs::new(task, true).raw, [task]);
         }
         assert_eq!(
             clauses("参与评审和合并并行任务").collect::<Vec<_>>(),

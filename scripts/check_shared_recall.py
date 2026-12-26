@@ -120,13 +120,13 @@ def run(home, binary, port):
 
         def check(filename, mode, suite=None, group=None):
             with (ROOT / "eval/memory-recall" / filename).open(encoding="utf-8") as rows:
-                field, value = ("group", group) if group else ("suite", suite)
-                cases = [c for c in csv.DictReader(rows, delimiter="\t") if c.get(field) == value]
+                cases = [c for c in csv.DictReader(rows, delimiter="\t")
+                         if (not group or c["group"] == group) and (not suite or c["suite"] == suite)]
             assert cases
             hits = [recalled(c["query"]) for c in cases]
             exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))
             changes = [(c["query"], c[mode], hit) for c, hit in zip(cases, hits) if hit != c[mode]]
-            print(group or suite or mode, exact, "/", len(cases), "changed results", changes)
+            print(filename, group or suite or mode, exact, "/", len(cases), "changed results", changes)
             assert not changes
 
         def revoke_all():
@@ -135,6 +135,8 @@ def run(home, binary, port):
 
         def cache_size():
             with sqlite3.connect(db) as conn:
+                if not conn.execute("SELECT 1 FROM sqlite_schema WHERE name='shared_vectors'").fetchone():
+                    return 0
                 return conn.execute("SELECT count(*) FROM shared_vectors").fetchone()[0]
 
         with client(target, db, "codex", binary=binary) as call:
@@ -154,13 +156,23 @@ def run(home, binary, port):
                 ]:
                     for label in labels:
                         grant(label, semantic=True)
+                    # No recall has run for these grants. Check the background
+                    # fill separately so a foreground cache miss cannot mask it.
+                    deadline = time.monotonic() + 5
+                    while cache_size() != len(labels):
+                        if time.monotonic() >= deadline:
+                            raise AssertionError(f"prewarm did not complete for {labels}")
+                        time.sleep(0.02)
+                    assert all(g["deliveries"] == 0 for g in api("saved_patterns")["grants"])
                     if labels == "AB":
                         check("shared.tsv", "bilingual")
                         assert recalled("How should we check for regressions? List recorded conventions.") == "B"
                     for suite in suites:
-                        check("bilingual.tsv", "multi", suite)
+                        check("bilingual.tsv", "focus", suite)
                     if labels != "AB":
-                        check("intents.tsv", "after", group=labels)
+                        check("intents.tsv", "focus", group=labels)
+                    check("single.tsv", "after", group=labels)
+                    check("models.tsv", "small", suite="new", group=labels)
                     assert cache_size() == len(labels)
                     revoke_all()
                     assert cache_size() == 0
