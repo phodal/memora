@@ -1,6 +1,6 @@
 """Offline CLI contract check. The loopback stub is not a model quality test."""
 
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import subprocess
@@ -42,7 +42,11 @@ class Handler(BaseHTTPRequestHandler):
                 revision += " Unless the network is offline."
             if len(evidence) > 2:
                 citations.append({"source": "worktree:pay.rs", "quote": evidence["worktree:pay.rs"]})
-        if self.server.case == "retire" and "worktree:pay.rs" in evidence:
+        if self.server.case in ("retire", "race") and "worktree:pay.rs" in evidence:
+            if self.server.case == "race":
+                # Stage retain_both while the first caller is still generating retirement.
+                self.server.case = "ok"
+                self.server.winner = self.server.compete()
             action = "review_retirement"
             citations.append({"source": "worktree:pay.rs", "quote": evidence["worktree:pay.rs"]})
         if self.server.case == "loss":
@@ -65,7 +69,9 @@ def run(binary, root, server):
 
     git("init", "-q")
     (root / "pay.rs").write_text("fn payment(key: String) -> String { key }")
-    git("add", "pay.rs")
+    large = root / "large.rs"
+    large.write_text("// header\n" * 512 + "fn rules() {}")
+    git("add", "pay.rs", "large.rs")
     git("commit", "-qm", "add payment")
     a = cli("store", "Preserve the idempotency key on payment retries.")
     b = cli("store", "Only generate a new idempotency key on payment retries if the order is closed.")
@@ -114,7 +120,14 @@ def run(binary, root, server):
                           "reconcile", "--approve-suggestion", str(fresh)], capture_output=True)
     assert bad.returncode and cli("explain", a)["memory"]["state"] == "active"
     cli("locus", a, "--path", "pay.rs")
+    cli("locus", a, "--path", "large.rs")
+    pre_rebind = cli(*stage)["suggestion"]
+    large.write_text(large.read_text() + "\n// new revision")
+    cli("locus", a, "--path", "large.rs")
+    staged = {r["suggestion"]: r for r in cli("reconcile", "--suggestions")}
+    assert staged[pre_rebind]["state"] == "stale"
     final = cli(*stage)["suggestion"]
+    assert final != pre_rebind
     approved = cli("reconcile", "--approve-suggestion", final)
     assert cli("explain", approved["memory"])["memory"]["replaces"] == a
     assert cli("explain", a)["memory"]["state"] == "superseded"
@@ -154,7 +167,15 @@ def check_owner(binary, root, server, case):
     before = len(server.inputs)
     cli(a, *args, 2, denied=True)
     assert len(server.inputs) == before
-    suggestion = cli(a, *args, 1)["suggestion"]
+    if case == "race":
+        server.compete = lambda: cli(a, *args, 1)
+        loser = cli(a, *args, 1)
+        del server.compete
+        assert loser == server.winner == cli(a, *args, 1)
+        assert loser["advice"]["action"] == "retain_both"
+        suggestion = loser["suggestion"]
+    else:
+        suggestion = cli(a, *args, 1)["suggestion"]
     assert cli(b, "reconcile", "--suggestions") == []
     cli(b, "reconcile", "--approve-suggestion", suggestion, denied=True)
     for repo in (a, b):
@@ -163,7 +184,7 @@ def check_owner(binary, root, server, case):
     cli(a, "reconcile", "--approve-suggestion", suggestion, denied=True)
     local = cli(a, "recall", "payment retries")["text"]
     linked = cli(b, "recall", "payment retries")["text"]
-    if case == "ok":
+    if case in ("ok", "race"):
         # Deciding that two rules can coexist only affects this worktree.
         assert result is None and "Preserve" in local and "Generate" in local, local
         assert "conflict" in linked and "Generate" not in linked, linked
@@ -178,13 +199,13 @@ def check_owner(binary, root, server, case):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             binary = sys.argv[1] if len(sys.argv) > 1 else "target/debug/memora"
             run(binary, Path(tmp), server)
-            for case in ("grounded", "ok", "retire"):
+            for case in ("grounded", "ok", "retire", "race"):
                 with tempfile.TemporaryDirectory() as extra:
                     check_owner(binary, Path(extra), server, case)
         finally:

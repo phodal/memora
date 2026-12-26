@@ -332,7 +332,13 @@ fn snapshot(service: &MemoraService, pair: i64, target: i64) -> Result<(String, 
     }
     code(service, rows, &mut inputs)?;
     originals(service, rows, &mut inputs)?;
-    let digest = blake3::hash(&serde_json::to_vec(&(report, &inputs))?)
+    // File excerpts are bounded and may be omitted. Bind every stored
+    // anchor, including hashes, even if rebinding restores the same verdict.
+    let anchors = rows
+        .iter()
+        .map(|row| service.loci(row["claim"]["id"].as_i64().context("missing memory id")?))
+        .collect::<Result<Vec<_>>>()?;
+    let digest = blake3::hash(&serde_json::to_vec(&(report, &inputs, anchors))?)
         .to_hex()
         .to_string();
     Ok((digest, inputs))
@@ -379,9 +385,20 @@ fn validate_action(
 pub fn stage(service: &MemoraService, pair: i64, target: i64, port: u16) -> Result<Value> {
     let (digest, _) = snapshot(service, pair, target)?;
     let db = service.connection();
-    let find = || {
-        db.query_row("SELECT id,state FROM comparison_suggestion WHERE project=? AND pair=? AND target=? AND digest=?",params![service.project(),pair,target,digest],
- |r|Ok(json!({"suggestion":r.get::<_,i64>(0)?,"state":r.get::<_,String>(1)?,"applied":false}))).optional()
+    let find = || -> Result<Option<Value>> {
+        let stored: Option<(i64, String, String)> = db.query_row(
+            "SELECT id,state,advice FROM comparison_suggestion WHERE project=? AND pair=? AND target=? AND digest=?",
+            params![service.project(), pair, target, digest],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).optional()?;
+        let Some((id, state, raw)) = stored else {
+            return Ok(None);
+        };
+        let mut result = json!({"suggestion":id,"state":state,"target":target,"applied":false});
+        if state == "pending" {
+            result["advice"] = serde_json::from_str(&raw)?;
+        }
+        Ok(Some(result))
     };
     if let Some(existing) = find()? {
         return Ok(existing);
@@ -392,10 +409,9 @@ pub fn stage(service: &MemoraService, pair: i64, target: i64, port: u16) -> Resu
     ensure!(current == digest, "sources changed during generation");
     validate_action(service, target, advice, &inputs, pair)?;
     db.execute("INSERT OR IGNORE INTO comparison_suggestion(project,pair,target,digest,advice,created_at) VALUES(?,?,?,?,?,?)",params![service.project(),pair,target,digest,advice.to_string(),crate::now()])?;
-    let mut result = find()?.context("missing suggestion")?;
-    result["advice"] = advice.clone();
-    result["target"] = json!(target);
-    Ok(result)
+    // A concurrent writer may have won the unique key while we inferred.
+    // Display precisely what approval will load, including on a retry.
+    find()?.context("missing suggestion")
 }
 
 pub fn suggestions(service: &MemoraService) -> Result<Value> {
