@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="400" height="390" viewBox="0 0 400 390" role="img" aria-labelledby="title desc">
+  <title id="title">试算一条待审规则，Agent 能看到吗？</title>
+  <desc id="desc">Memora 从自己的仓库找到实现与回归测试。待审规则只在预览里出现，Agent 收到的内容保持不变。</desc>
+  <style>
+    :root{--ink:#142b45;--note:#51677a;--line:#536e8626;--edge:#647d90;--teal:#00747e;--strong:#005b69;--purple:#60558b;--canvas:#f6f9fc;--glass:#fff;--surface:#fff;--border:#fff;--rim:#29486047;--near:#1d416128;--far:#2045791c;--wash:#00adbd16;--a:#8ee9df;--b:#b4bcff;--c:#b4e3ff;--d:#ffe3c5;--halo:1}
+    @media(prefers-color-scheme:dark){
+      :root{--ink:#f1f7ff;--note:#afc3d8;--line:#aec8e832;--edge:#90aabe;--teal:#66e5de;--strong:#9ef5ec;--purple:#bfb7e6;--canvas:#091320;--glass:#132336;--surface:#203447;--border:#ffffff40;--rim:#aec8e850;--near:#00000073;--far:#00000055;--wash:#43dfdf1c;--a:#115f68;--b:#423f87;--c:#164164;--d:#543e50;--halo:1.6}
+    }
+    text{font:600 18px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,"PingFang SC","Microsoft YaHei",sans-serif;fill:var(--ink)}
+    .sub{font-size:17px;font-weight:400;fill:var(--note)}
+    .tag{font-size:13px;letter-spacing:.5px}
+    .label{font-size:14px;letter-spacing:1.1px;fill:var(--note)}
+    .mono{font:16px Menlo,Consolas,monospace;fill:var(--note)}
+    .small{font-size:17px}.title,.stat{font-size:23px}
+    .bright,.stat{fill:var(--strong)}
+    .edge,.dash,.icon,.flow,.output{fill:none;stroke-linecap:round;stroke-linejoin:round}
+    .edge,.dash{stroke:var(--edge);stroke-width:1.65}
+    .dash,.flow{stroke-dasharray:5 5}
+    .icon{color:var(--teal);stroke:currentColor;stroke-width:2.35}
+    .flow{stroke:var(--purple);stroke-width:1.65}
+    .output{stroke:var(--teal);stroke-width:1.9}
+    .line{stroke:var(--line);stroke-width:1}
+    .node,.ice,.mint,.opt{fill:var(--surface);fill-opacity:.69;stroke:var(--border);stroke-width:1.1}
+    .mint{fill:var(--wash);fill-opacity:1}
+    .opt{stroke:var(--purple);stroke-opacity:.68;stroke-dasharray:5 5}
+    .violet,.tag{fill:var(--purple)}.purple{color:var(--purple)}
+    .panel{fill:url(#frost);stroke:var(--rim);stroke-width:1;filter:url(#shadow)}
+    .field{fill:var(--surface);stroke:var(--rim);stroke-width:1;filter:url(#shadow)}
+    .rim{fill:none;stroke:url(#lip);stroke-width:1.4}
+    .ring1{fill-opacity:calc(.0314 * var(--halo))}.ring2{fill-opacity:calc(.0627 * var(--halo))}
+    .ring3{fill-opacity:calc(.0863 * var(--halo))}.ring4{fill-opacity:calc(.0471 * var(--halo))}
+    .question{font-size:17px;font-weight:500}
+    .code{font:14px Menlo,Consolas,monospace;fill:var(--note)}
+    .icon{stroke-width:2}
+  </style>
+  <defs>
+    <clipPath id="frame"><rect width="400" height="390" rx="28"/></clipPath>
+    <filter id="shadow" x="-25%" y="-55%" width="150%" height="225%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="var(--near)"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="var(--far)" result="drop"/>
+      <feComponentTransfer in="SourceAlpha" result="mask"><feFuncA type="linear" slope="3"/></feComponentTransfer>
+      <feComposite in="drop" in2="mask" operator="out" result="outer"/>
+      <feMerge><feMergeNode in="outer"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="blur" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="5.5"/></filter>
+    <linearGradient id="frost" x2="0" y2="1">
+      <stop stop-color="var(--glass)" stop-opacity=".62"/><stop offset="1" stop-color="var(--glass)" stop-opacity=".42"/>
+    </linearGradient>
+    <linearGradient id="lip" x2="0" y2="1">
+      <stop stop-color="var(--border)"/><stop offset=".4" stop-color="var(--border)" stop-opacity=".16"/>
+      <stop offset="1" stop-color="var(--border)" stop-opacity=".64"/>
+    </linearGradient>
+    <g id="light">
+      <circle r="100" class="ring1"/><circle r="74" class="ring2"/>
+      <circle r="50" class="ring3"/><circle r="30" class="ring4"/>
+    </g>
+    <g id="sky">
+      <rect width="400" height="390" fill="var(--canvas)"/>
+      <use href="#light" transform="translate(76.0 78.0) scale(1.488)" fill="var(--a)"/>
+      <use href="#light" transform="translate(344.0 81.9) scale(1.260)" fill="var(--b)"/>
+      <use href="#light" transform="translate(192.0 331.5) scale(1.356)" fill="var(--a)"/>
+      <use href="#light" transform="translate(64.0 308.1) scale(1.160)" fill="var(--c)"/>
+      <use href="#light" transform="translate(154.8 265.2) scale(1.292)" fill="var(--d)"/>
+    </g>
+  </defs>
+  <use href="#sky" clip-path="url(#frame)"/>
+  <clipPath id="panes"><rect x="12" y="12" width="376" height="83" rx="23" class="mask"/><rect x="12" y="108" width="376" height="270" rx="23" class="mask"/></clipPath>
+  <g clip-path="url(#panes)"><use href="#sky" filter="url(#blur)"/></g>
+  <rect x="12" y="12" width="376" height="83" rx="23" class="panel"/>
+  <rect x="13" y="13" width="374" height="81" rx="22" class="rim"/>
+  <rect x="12" y="108" width="376" height="270" rx="23" class="panel"/>
+  <rect x="13" y="109" width="374" height="268" rx="22" class="rim"/>
+  <g transform="translate(27 31) scale(.35)">
+  <defs>
+    <linearGradient id="tile" x2=".8" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#def1ff"/>
+    </linearGradient>
+    <linearGradient id="fold" x2="1" y2="1">
+      <stop stop-color="#02e7c0"/><stop offset=".46" stop-color="#0092ab"/><stop offset="1" stop-color="#184197"/>
+    </linearGradient>
+    <linearGradient id="wing" x1=".1" y1=".8" x2=".95" y2=".1">
+      <stop stop-color="#117ecc"/><stop offset=".55" stop-color="#4d74ee"/><stop offset="1" stop-color="#a96af7"/>
+    </linearGradient>
+    <linearGradient id="shine" x1=".8" y1="0" x2=".1" y2=".8">
+      <stop stop-color="#c6fffd"/><stop offset="1" stop-color="#53fbff" stop-opacity=".1"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="35" fill="url(#tile)" stroke="white" stroke-width="3"/>
+  <path d="M18 95V43Q18 19 39 28L72 56V91L42 65V81Q42 101 18 95Z" fill="url(#fold)"/>
+  <path d="M86 94V64L57 90Q48 97 43 88V64L89 27Q110 17 110 42V82Q110 100 86 94Z" fill="url(#wing)"/>
+  <path d="M18 43Q18 18 40 29L85 66V85Q85 100 72 91L29 55Q18 46 18 43Z" fill="url(#shine)"/>
+  <path d="M44 64L89 27Q102 20 108 32L57 77Z" fill="#aeecff" opacity=".33"/>
+</g>
+  <text x="83" y="47">phodal/memora</text>
+  <text x="83" y="72" class="sub">本地检索 · 8,192 tokens</text>
+  <rect x="24" y="124" width="352" height="48" rx="24" class="field"/>
+  <path transform="translate(37 137) scale(0.72)" class="icon" d="M21 21L27 27M23 13A10 10 0 1 1 3 13A10 10 0 1 1 23 13Z"/>
+  <text x="67" y="153" class="question">试算待审规则时，Agent 能看到吗？</text>
+  <path transform="translate(34 192) scale(0.8)" class="icon" d="M9 15L13 19L21 10M27 15A12 12 0 1 1 3 15A12 12 0 1 1 27 15Z"/>
+  <text x="68" y="210" class="bright">不会。规则只出现在预览里。</text>
+  <path d="M32 232h336" class="line"/>
+  <path transform="translate(32 251) scale(0.66)" class="icon" d="M9 9L3 15L9 21M21 9L27 15L21 21M18 4L12 26"/>
+  <text x="62" y="267" class="small">正式召回</text>
+  <text x="205" y="267" class="code">lib.rs · 178</text>
+  <path transform="translate(32 292) scale(0.66)" class="icon" d="M9 9L3 15L9 21M21 9L27 15L21 21M18 4L12 26"/>
+  <text x="62" y="308" class="small">规则试算</text>
+  <text x="205" y="308" class="code">lib.rs · 206</text>
+  <path transform="translate(32 333) scale(0.66)" class="icon" d="M9 3H21M12 4V11L4 24Q3 27 6 27H24Q27 27 26 24L18 11V4M9 18H21"/>
+  <text x="62" y="349" class="small">回归测试</text>
+  <text x="205" y="349" class="code">context.rs · 37–42</text>
+</svg>

@@ -1,31 +1,61 @@
-<p align="center"><img src="web/memora.svg" width="88" alt="Memora"></p>
+# <img src="web/memora.svg" width="40" alt="" align="absmiddle"> Memora
 
-# Memora
+**编程 Agent 的本地上下文引擎。** Memora 在 token 预算内选出相关代码、测试和已采纳的项目规则，并标明出处。
 
-[![CI](https://github.com/phodal/memora/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/phodal/memora/actions/workflows/ci.yml)
-[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+[快速开始](#快速开始) · [上下文引擎](#上下文引擎) · [架构](#架构) · [English](README.md)
 
-[English](README.md) · **简体中文**
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/memora-preview-mobile.zh-CN.svg">
+  <img src="docs/assets/memora-preview.zh-CN.svg" width="100%" alt="试算待审规则会改变 Agent 的召回结果吗？不会。用 8,192 个 token 的预算，Memora 找到了 lib.rs 中的正式召回和试算逻辑，以及 context.rs 里的回归测试。">
+</picture>
 
-**Memora 是面向编程 Agent 的本地优先上下文引擎（Context Engine）。**
+[正式召回](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/crates/context/src/lib.rs#L170-L178) · [规则试算](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/crates/context/src/lib.rs#L204-L216) · [回归测试](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/tests/context.rs#L37-L42)
 
-给出任务和 token 预算，Memora 会沿着跨文件的调用和引用关系查找实现，结合相关测试、文档、近期 Git 提交和已采纳的项目决策，整理出一份可核对的上下文。Agent 可以按文件行号、提交哈希或记忆 ID 回查出处。
+## 快速开始
 
-只需一个 Git 工作树，就能通过 CLI 或 MCP 在本机检索。你也可以在浏览器工作台或 macOS 应用中核对不同 Agent 的会话原文、处理冲突，把确认过的经验留给下一次任务。
+在项目目录中用 Node.js 18 或更高版本启动工作台，也可以[下载离线演示](https://github.com/phodal/memora/raw/refs/heads/main/docs/demo.html)。
 
-[上下文引擎](#上下文引擎) · [架构](#架构) · [快速开始](#快速开始) · [工作台](#本地工作台) · [本机模型](#用本机模型整理) · [MCP](#mcp-与库接入) · [命令行](#命令行) · [隐私](#隐私)
+```sh
+npx @phodal/memora web
+```
+
+打开终端输出的链接，选择「打开文件夹」。**请勿分享链接**，持有链接的人可以访问整个数据库。
+
+[安装与试用](#安装与试用) · [工作台](#本地工作台) · [本机模型](#用本机模型整理) · [MCP](#mcp-与库接入) · [命令行](#命令行) · [隐私](#隐私)
+
+<details>
+<summary>用 Rust CLI 复现上图的检索结果</summary>
+
+在 macOS 或 Linux 上准备好 Git、支持 Rust 2024 的稳定版 Rust 和 C 编译器。以下命令使用与图中一致的代码版本和临时数据库，无需启动模型或导入会话。
+
+```sh
+git clone https://github.com/phodal/memora.git
+cd memora
+git checkout --detach e24ccf4bc817a44210b3965c79319b5628614a31
+demo=$(mktemp -d)
+db="$demo/memora.sqlite3"
+cargo run --locked -- --db "$db" task-context "ContextEngine::simulate preview tests" \
+  --lexical --budget-tokens 8192 > "$demo/context.json"
+echo "$demo/context.json"
+```
+
+打开输出的 JSON 文件，在 `evidence` 中对照 `crates/context/src/lib.rs` 和 `tests/context.rs` 的行号。引擎先算出正式结果，再单独生成包含待审规则的预览。
+
+</details>
 
 **TypeScript** · [用几行代码联合检索本地工作树和 GitHub PR](docs/context-engine-sdk-typescript.md)。[按平台安装](sdk/README.md) 只需一个原生引擎。
 
 ## 上下文引擎
 
-**在工作台试算一条待审记忆，会改变 Agent 实际收到的内容吗？** 在当前分支的 Memora 仓库根目录运行下面的命令，无需启动模型或导入会话。`task-context` 需要从源码构建，v0.0.2 发布包尚未包含这个命令。
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/memora-overview-mobile.zh-CN.svg">
+  <img src="docs/assets/memora-overview.zh-CN.svg" width="100%" alt="BM25 和可选向量检索召回候选符号，调用图扩展后进行文件排序、代码块选择和预算校验。一次词项检索从 489 个候选符号中选出 32 项命中，最终返回 282 行源码，整个响应占 4,090 个 token。">
+</picture>
 
-```sh
-cargo run --locked -- task-context "ContextEngine::simulate 待审记忆 测试" --lexical --budget-tokens 4096
-```
+[符号检索](crates/code/src/search/pipeline.rs) · [文件与代码块排序](crates/code/src/navigation/compact/rank.rs) · [预算分配](crates/code/src/navigation/compact/packing.rs) · [响应校验](crates/runtime/src/task.rs)
 
-在返回的 JSON 中可以对照两处证据。[实现](crates/context/src/lib.rs)先计算正式召回结果，再生成预览。[测试](tests/context.rs)验证待审记忆出现在预览里时，Agent 仍然只收到已采纳的记忆。
+<details>
+<summary>不同任务和预算会改变哪些证据？</summary>
 
 Memora 会根据中英文关键词识别意图。也可以用 `--intent` 指定优先把预算留给哪些证据。
 
@@ -39,15 +69,29 @@ Memora 会根据中英文关键词识别意图。也可以用 `--intent` 指定�
 
 在[固定中英文回归集](eval/evidence/budget/task/README.md)的 150 次查询中，**4,096 token 预算下有 100 次首轮就找齐了全部指定源码行，8,192 token 下有 119 次**。这些题参与过调优，结果只衡量这组题的证据覆盖情况。详见[任务上下文、预算与多工作区](docs/task-context.md)。
 
+下载交互示例后用浏览器打开。[词项检索](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-engine.html) · [混合检索与重排](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-fusion.html)
+
+</details>
+
 ## 架构
 
-代码、文档和已采纳的项目记忆都可以成为任务证据。[ADR-0001](docs/adr/0001-cross-project-memory.md) 提议用 `SharedContext` 表示本次 `TaskContext` 中获准跨项目使用的条目。
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/memora-architecture-mobile.zh-CN.svg">
+  <img src="docs/assets/memora-architecture.zh-CN.svg" width="100%" alt="四层架构与 ADR-0001 的跨项目共享提案。项目 A 和 B 的已采纳记忆支持一条回滚规则。经人工审核和交付授权后，项目 C 的本次任务可以引用该规则，原始会话仍留在各自项目。">
+</picture>
+
+[运行时](crates/runtime/src/task.rs) · [架构设计](docs/architecture.md) · [证据图谱](docs/evidence-graph.md) · [跨项目共享上下文提案](docs/adr/0001-cross-project-memory.md)
+
+<details>
+<summary>领域类图 · SharedContext 和 TaskContext 是什么关系？</summary>
+
+按 ADR-0001 的提案，`SharedMemory` 保存可复用的规则。`SharedContext` 是本次 `TaskContext` 中获准跨项目使用的条目的只读视图。每个条目只占用一次预算。
 
 [![Memora 总体类图，展示 Agent、会话、项目信息源、记忆与任务上下文的关系，以及跨项目共享提案。](docs/assets/shared-context-classes.svg)](docs/assets/shared-context-classes.svg)
 
-[架构设计](docs/architecture.md) · [证据图谱](docs/evidence-graph.md)
+</details>
 
-## 快速开始
+## 安装与试用
 
 ![Atlas 项目总览，包含四条整理建议、一组冲突和五条已采纳记忆](docs/screenshots/overview.jpg)
 
@@ -407,6 +451,8 @@ node desktop/cargo.mjs run --locked
 
 ## 贡献与验证
 
+[![CI](https://github.com/phodal/memora/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/phodal/memora/actions/workflows/ci.yml)
+
 提交问题或修复时请附上最小复现步骤和合成数据。请勿附带真实会话、数据库、访问链接、模型文件或含私人路径的日志。
 
 ```sh
@@ -429,5 +475,7 @@ Windows CI 会编译整个 workspace，并冒烟测试 release CLI。
 测试仅使用临时合成数据。最后一个脚本启动两个本地 MCP 进程，在它们保持连接时执行审核、替代与撤销。
 
 ## 许可证
+
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
 Memora 代码采用 [MIT + No Capture License (MITNC-1.1)](LICENSE)（Source-Available 许可证），[生成的查询表](crates/code/data/QUERY-GRAMMAR.md)采用 CC BY-SA 4.0。发行包的 LICENSE 包含内嵌数据的署名。

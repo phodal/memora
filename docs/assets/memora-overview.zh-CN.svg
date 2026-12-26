@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="960" height="775" viewBox="0 0 960 775" role="img" aria-labelledby="title desc">
+  <title id="title">Memora 如何为一次任务组装上下文</title>
+  <desc id="desc">从 BM25 和可选的向量检索出发，沿调用图扩展，融合文件排名并选择互补的代码块。代码、提交、规则和命令行显式启用的会话摘录共用一份预算。本次词项检索返回 282 行源码，整个响应占 4,090 个 token。</desc>
+  <style>
+    :root{--ink:#142b45;--note:#51677a;--line:#536e8626;--edge:#647d90;--teal:#00747e;--strong:#005b69;--purple:#60558b;--canvas:#f6f9fc;--glass:#fff;--surface:#fff;--border:#fff;--rim:#29486047;--near:#1d416128;--far:#2045791c;--wash:#00adbd16;--a:#8ee9df;--b:#b4bcff;--c:#b4e3ff;--d:#ffe3c5;--halo:1}
+    @media(prefers-color-scheme:dark){
+      :root{--ink:#f1f7ff;--note:#afc3d8;--line:#aec8e832;--edge:#90aabe;--teal:#66e5de;--strong:#9ef5ec;--purple:#bfb7e6;--canvas:#091320;--glass:#132336;--surface:#203447;--border:#ffffff40;--rim:#aec8e850;--near:#00000073;--far:#00000055;--wash:#43dfdf1c;--a:#115f68;--b:#423f87;--c:#164164;--d:#543e50;--halo:1.6}
+    }
+    text{font:600 20px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,"PingFang SC","Microsoft YaHei",sans-serif;fill:var(--ink)}
+    .sub{font-size:17px;font-weight:400;fill:var(--note)}
+    .tag{font-size:13px;letter-spacing:.5px}
+    .label{font-size:14px;letter-spacing:1.1px;fill:var(--note)}
+    .mono{font:16px Menlo,Consolas,monospace;fill:var(--note)}
+    .small{font-size:17px}.title,.stat{font-size:23px}
+    .bright,.stat{fill:var(--strong)}
+    .edge,.dash,.icon,.flow,.output{fill:none;stroke-linecap:round;stroke-linejoin:round}
+    .edge,.dash{stroke:var(--edge);stroke-width:1.65}
+    .dash,.flow{stroke-dasharray:5 5}
+    .icon{color:var(--teal);stroke:currentColor;stroke-width:2.35}
+    .flow{stroke:var(--purple);stroke-width:1.65}
+    .output{stroke:var(--teal);stroke-width:1.9}
+    .line{stroke:var(--line);stroke-width:1}
+    .node,.ice,.mint,.opt{fill:var(--surface);fill-opacity:.69;stroke:var(--border);stroke-width:1.1}
+    .mint{fill:var(--wash);fill-opacity:1}
+    .opt{stroke:var(--purple);stroke-opacity:.68;stroke-dasharray:5 5}
+    .violet,.tag{fill:var(--purple)}.purple{color:var(--purple)}
+    .panel{fill:url(#frost);stroke:var(--rim);stroke-width:1;filter:url(#shadow)}
+    .field{fill:var(--surface);stroke:var(--rim);stroke-width:1;filter:url(#shadow)}
+    .rim{fill:none;stroke:url(#lip);stroke-width:1.4}
+    .ring1{fill-opacity:calc(.0314 * var(--halo))}.ring2{fill-opacity:calc(.0627 * var(--halo))}
+    .ring3{fill-opacity:calc(.0863 * var(--halo))}.ring4{fill-opacity:calc(.0471 * var(--halo))}
+  </style>
+  <defs>
+    <clipPath id="frame"><rect width="960" height="775" rx="28"/></clipPath>
+    <filter id="shadow" x="-25%" y="-55%" width="150%" height="225%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="var(--near)"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="var(--far)" result="drop"/>
+      <feComponentTransfer in="SourceAlpha" result="mask"><feFuncA type="linear" slope="3"/></feComponentTransfer>
+      <feComposite in="drop" in2="mask" operator="out" result="outer"/>
+      <feMerge><feMergeNode in="outer"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="blur" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="5.5"/></filter>
+    <linearGradient id="frost" x2="0" y2="1">
+      <stop stop-color="var(--glass)" stop-opacity=".62"/><stop offset="1" stop-color="var(--glass)" stop-opacity=".42"/>
+    </linearGradient>
+    <linearGradient id="lip" x2="0" y2="1">
+      <stop stop-color="var(--border)"/><stop offset=".4" stop-color="var(--border)" stop-opacity=".16"/>
+      <stop offset="1" stop-color="var(--border)" stop-opacity=".64"/>
+    </linearGradient>
+    <g id="light">
+      <circle r="100" class="ring1"/><circle r="74" class="ring2"/>
+      <circle r="50" class="ring3"/><circle r="30" class="ring4"/>
+    </g>
+    <g id="sky">
+      <rect width="960" height="775" fill="var(--canvas)"/>
+      <use href="#light" transform="translate(182.4 155.0) scale(3.571)" fill="var(--a)"/>
+      <use href="#light" transform="translate(825.6 162.8) scale(3.024)" fill="var(--b)"/>
+      <use href="#light" transform="translate(460.8 658.8) scale(3.254)" fill="var(--a)"/>
+      <use href="#light" transform="translate(153.6 612.2) scale(2.784)" fill="var(--c)"/>
+      <use href="#light" transform="translate(371.5 527.0) scale(3.101)" fill="var(--d)"/>
+    </g>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--edge)" stroke-width="1.8"/></marker>
+  </defs>
+  <use href="#sky" clip-path="url(#frame)"/>
+  <clipPath id="panes"><rect x="10" y="57" width="639" height="453" rx="28" class="mask"/><rect x="662" y="57" width="287" height="453" rx="28" class="mask"/><rect x="24" y="543" width="912" height="85" rx="26" class="mask"/><rect x="24" y="651" width="912" height="105" rx="26" class="mask"/></clipPath>
+  <g clip-path="url(#panes)"><use href="#sky" filter="url(#blur)"/></g>
+  <rect x="10" y="57" width="639" height="453" rx="28" class="panel"/>
+  <rect x="11" y="58" width="637" height="451" rx="27" class="rim"/>
+  <rect x="662" y="57" width="287" height="453" rx="28" class="panel"/>
+  <rect x="663" y="58" width="285" height="451" rx="27" class="rim"/>
+  <rect x="24" y="543" width="912" height="85" rx="26" class="panel"/>
+  <rect x="25" y="544" width="910" height="83" rx="25" class="rim"/>
+  <rect x="24" y="651" width="912" height="105" rx="26" class="panel"/>
+  <rect x="25" y="652" width="910" height="103" rx="25" class="rim"/>
+  <g transform="translate(26 19) scale(0.72)" class="icon teal"><path d="M2 5L15 18L2 31M19 30H36"/></g>
+  <text x="68" y="41">task-context</text>
+  <text x="215" y="41" class="sub">中英文查询   ·   what   /   why   /   should</text>
+  <rect x="794" y="24" width="34" height="18" rx="5" class="opt"/>
+  <text x="840" y="40" class="sub">可选</text>
+  <text x="26" y="88" class="label">源码与测试</text>
+  <text x="674" y="88" class="label">其他证据</text>
+  <rect x="24" y="104" width="292" height="82" rx="16" class="node"/>
+  <g transform="translate(39 130.0) scale(0.8)" class="icon teal"><path d="M1 4H30M1 12H19M1 20H12M1 28H9"/><circle cx="25" cy="23" r="8"/><path d="M31 29L37 35"/></g>
+  <text x="80" y="140.0">SQLite FTS5</text>
+  <text x="80" y="165.0" class="sub">BM25 · 定义与正文</text>
+  <rect x="342" y="104" width="292" height="82" rx="16" class="opt"/>
+  <g transform="translate(357 130.0) scale(0.8)" class="icon purple"><circle cx="4" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="13" cy="5" r="2" fill="currentColor" stroke="none"/><circle cx="22" cy="5" r="3" fill="currentColor" stroke="none"/><circle cx="31" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="14" r="2" fill="currentColor" stroke="none"/><circle cx="13" cy="14" r="3" fill="currentColor" stroke="none"/><circle cx="22" cy="14" r="1" fill="currentColor" stroke="none"/><circle cx="31" cy="14" r="2" fill="currentColor" stroke="none"/><circle cx="4" cy="23" r="3" fill="currentColor" stroke="none"/><circle cx="13" cy="23" r="1" fill="currentColor" stroke="none"/><circle cx="22" cy="23" r="2" fill="currentColor" stroke="none"/><circle cx="31" cy="23" r="3" fill="currentColor" stroke="none"/><circle cx="4" cy="32" r="1" fill="currentColor" stroke="none"/><circle cx="13" cy="32" r="2" fill="currentColor" stroke="none"/><circle cx="22" cy="32" r="3" fill="currentColor" stroke="none"/><circle cx="31" cy="32" r="1" fill="currentColor" stroke="none"/></g>
+  <text x="398" y="140.0">Qwen3 向量检索</text>
+  <text x="398" y="165.0" class="sub">按符号取最大余弦相似度</text>
+  <path d="M170 186V203Q170 216 157 216H128Q116 216 116 228V242" class="edge" marker-end="url(#arrow)"/>
+  <path d="M488 186V201Q488 216 473 216H158" class="dash"/>
+  <rect x="24" y="244" width="182" height="115" rx="16" class="mint"/>
+  <g transform="translate(100 257) scale(0.8)" class="icon teal"><path d="M0 4H9C21 4 13 18 27 18H37M0 18H27M0 32H9C21 32 13 18 27 18M31 12L37 18L31 24"/></g>
+  <text x="115" y="313" text-anchor="middle">排名融合</text>
+  <text x="115" y="338" class="sub" text-anchor="middle">10 / (9 + 排名)</text>
+  <rect x="238" y="244" width="182" height="115" rx="16" class="mint"/>
+  <g transform="translate(314 257) scale(0.8)" class="icon teal"><path d="M9 16L26 6M9 20L26 30"/><circle cx="5" cy="18" r="5"/><circle cx="30" cy="5" r="5"/><circle cx="30" cy="31" r="5"/></g>
+  <text x="329" y="313" text-anchor="middle">调用图</text>
+  <text x="329" y="338" class="sub" text-anchor="middle">验证调用并扩展一跳</text>
+  <rect x="452" y="244" width="182" height="115" rx="16" class="opt"/>
+  <g transform="translate(528 257) scale(0.8)" class="icon purple"><path d="M0 5H6C18 5 19 30 30 30H36M0 30H6C18 30 19 5 30 5H36M30 0L36 5L30 10"/><path d="M0 17H35" opacity=".45"/></g>
+  <text x="543" y="313" text-anchor="middle">BGE 重排</text>
+  <text x="543" y="338" class="sub" text-anchor="middle">最多重排前 8 项</text>
+  <path d="M206 301H235" class="edge" marker-end="url(#arrow)"/>
+  <path d="M420 301H449" class="dash" marker-end="url(#arrow)"/>
+  <path d="M329 359V373Q329 386 316 386H183Q170 386 170 399V411" class="edge" marker-end="url(#arrow)"/>
+  <path d="M543 359V373Q543 386 530 386H316" class="dash"/>
+  <rect x="24" y="414" width="292" height="82" rx="16" class="node"/>
+  <g transform="translate(39 440.0) scale(0.8)" class="icon teal"><path d="M7 9V3H25L34 12V28H28M25 3V12H34M1 10H18L27 19V35H1ZM18 10V19H27M7 23H19M7 29H16"/></g>
+  <text x="80" y="450.0">文件排序 · RRF</text>
+  <text x="80" y="475.0" class="sub">融合语句和函数排名</text>
+  <path d="M316 455H339" class="edge" marker-end="url(#arrow)"/>
+  <rect x="342" y="414" width="292" height="82" rx="16" class="node"/>
+  <g transform="translate(357 440.0) scale(0.8)" class="icon teal"><path d="M1 3H24M1 10H15M1 17H29M1 24H13M1 31H20"/><path d="M23 26L27 30L37 18"/></g>
+  <text x="398" y="450.0">代码块选择 · MMR</text>
+  <text x="398" y="475.0" class="sub">优先补充不同类型的证据</text>
+  <rect x="674" y="104" width="234" height="82" rx="16" class="ice"/>
+  <g transform="translate(689 114) scale(0.8)" class="icon blue"><circle cx="7" cy="5" r="4"/><circle cx="7" cy="31" r="4"/><circle cx="29" cy="7" r="4"/><path d="M7 9V27M7 25C7 16 29 25 29 11"/></g>
+  <text x="730" y="138">Git 历史</text>
+  <text x="690" y="166" class="sub">按提交统计词项稀有度</text>
+  <path d="M908 145H930" class="edge"/>
+  <rect x="674" y="259" width="234" height="82" rx="16" class="ice"/>
+  <g transform="translate(689 269) scale(0.8)" class="icon blue"><path d="M18 1L32 6V17Q32 28 18 35Q4 28 4 17V6Z M11 17L16 22L25 12"/></g>
+  <text x="730" y="293">已采纳的规则</text>
+  <text x="690" y="321" class="sub">匹配文件和符号</text>
+  <path d="M908 300H930" class="edge"/>
+  <rect x="674" y="414" width="234" height="82" rx="16" class="opt"/>
+  <g transform="translate(689 424) scale(0.8)" class="icon purple"><path d="M2 6Q2 3 6 3H31Q35 3 35 7V23Q35 27 31 27H15L6 34V27Q2 27 2 23ZM10 11H27M10 18H20"/></g>
+  <text x="730" y="448">本机会话</text>
+  <text x="690" y="476" class="sub">仅限 CLI · --sessions</text>
+  <path d="M908 455H930" class="dash"/>
+  <path d="M930 145V300" class="edge"/>
+  <path d="M930 300V501Q930 516 915 516H474" class="edge"/>
+  <path d="M488 496V503Q488 516 474 516H175Q162 516 162 529V540" class="edge" marker-end="url(#arrow)"/>
+  <g transform="translate(43 570) scale(0.85)" class="icon blue"><path d="M1 7H35M1 18H35M1 29H35"/><path d="M22 1V35" stroke-dasharray="3 4"/></g>
+  <text x="89" y="580">二分查找</text>
+  <text x="89" y="606" class="sub">找出能放入的最长前缀</text>
+  <g transform="translate(345 570) scale(0.85)" class="icon blue"><rect x="0" y="0" width="36" height="36" rx="5"/><path d="M0 14H36M20 0V14M13 14V36M25 14V36"/></g>
+  <text x="391" y="580">0/1 背包</text>
+  <text x="391" y="606" class="sub">用完整代码块填补余量</text>
+  <g transform="translate(662 570) scale(0.85)" class="icon blue"><circle cx="18" cy="18" r="16"/><path d="M10 18L16 24L27 12"/></g>
+  <text x="708" y="580">校验 JSON</text>
+  <text x="708" y="606" class="sub">检查 token 和字节上限</text>
+  <path d="M288 585H324" class="edge" marker-end="url(#arrow)"/>
+  <path d="M596 585H632" class="edge" marker-end="url(#arrow)"/>
+  <text x="46" y="683" class="label">词项检索实测</text>
+  <text x="225" y="683" class="mono">ContextEngine::simulate recall preview tests</text>
+  <text x="913" y="683" class="mono" text-anchor="end">what  ·  3d19c5d</text>
+  <text x="46" y="730" class="stat">489</text>
+  <text x="96" y="730" class="sub">个符号</text>
+  <text x="240" y="730" class="stat">32</text>
+  <text x="277" y="730" class="sub">项命中</text>
+  <text x="388" y="730" class="stat">12</text>
+  <text x="425" y="730" class="sub">个文件</text>
+  <text x="529" y="730" class="stat">282</text>
+  <text x="579" y="730" class="sub">行代码</text>
+  <text x="701" y="730" class="stat">4,090</text>
+  <text x="774" y="730" class="sub">/ 4,096 tokens</text>
+  <path d="M177 723h32" class="edge" marker-end="url(#arrow)"/>
+  <path d="M339 723h26" class="edge" marker-end="url(#arrow)"/>
+  <path d="M486 723h25" class="edge" marker-end="url(#arrow)"/>
+  <path d="M645 723h29" class="edge" marker-end="url(#arrow)"/>
+</svg>

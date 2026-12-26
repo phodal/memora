@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="400" height="1096" viewBox="0 0 400 1096" role="img" aria-labelledby="title desc">
+  <title id="title">Memora 总体架构与跨项目共享上下文提案</title>
+  <desc id="desc">宿主通过 MemoraService 调用领域引擎，使用本机存储和可选模型。ADR-0001 提议从项目 A 和 B 的已采纳记忆中提炼共享规则。经审核和授权后，项目 C 通过 MCP 发起的发布检查可以引用回滚规则。SharedContext 是该任务中获准共享条目的只读视图。原始会话留在各自项目内。</desc>
+  <style>
+    :root{--ink:#142b45;--note:#51677a;--line:#536e8626;--edge:#647d90;--teal:#00747e;--strong:#005b69;--purple:#60558b;--canvas:#f6f9fc;--glass:#fff;--surface:#fff;--border:#fff;--rim:#29486047;--near:#1d416128;--far:#2045791c;--wash:#00adbd16;--a:#8ee9df;--b:#b4bcff;--c:#b4e3ff;--d:#ffe3c5;--halo:1}
+    @media(prefers-color-scheme:dark){
+      :root{--ink:#f1f7ff;--note:#afc3d8;--line:#aec8e832;--edge:#90aabe;--teal:#66e5de;--strong:#9ef5ec;--purple:#bfb7e6;--canvas:#091320;--glass:#132336;--surface:#203447;--border:#ffffff40;--rim:#aec8e850;--near:#00000073;--far:#00000055;--wash:#43dfdf1c;--a:#115f68;--b:#423f87;--c:#164164;--d:#543e50;--halo:1.6}
+    }
+    text{font:600 18px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,"PingFang SC","Microsoft YaHei",sans-serif;fill:var(--ink)}
+    .sub{font-size:16px;font-weight:400;fill:var(--note)}
+    .tag{font-size:13px;letter-spacing:.5px}
+    .label{font-size:14px;letter-spacing:.65px;fill:var(--note)}
+    .mono{font:16px Menlo,Consolas,monospace;fill:var(--note)}
+    .small{font-size:16px}.title,.stat{font-size:23px}
+    .bright,.stat{fill:var(--strong)}
+    .edge,.dash,.icon,.flow,.output{fill:none;stroke-linecap:round;stroke-linejoin:round}
+    .edge,.dash{stroke:var(--edge);stroke-width:1.65}
+    .dash,.flow{stroke-dasharray:5 5}
+    .icon{color:var(--teal);stroke:currentColor;stroke-width:2.35}
+    .flow{stroke:var(--purple);stroke-width:1.65}
+    .output{stroke:var(--teal);stroke-width:1.9}
+    .line{stroke:var(--line);stroke-width:1}
+    .node,.ice,.mint,.opt{fill:var(--surface);fill-opacity:.69;stroke:var(--border);stroke-width:1.1}
+    .mint{fill:var(--wash);fill-opacity:1}
+    .opt{stroke:var(--purple);stroke-opacity:.68;stroke-dasharray:5 5}
+    .violet,.tag{fill:var(--purple)}.purple{color:var(--purple)}
+    .panel{fill:url(#frost);stroke:var(--rim);stroke-width:1;filter:url(#shadow)}
+    .field{fill:var(--surface);stroke:var(--rim);stroke-width:1;filter:url(#shadow)}
+    .rim{fill:none;stroke:url(#lip);stroke-width:1.4}
+    .ring1{fill-opacity:calc(.0314 * var(--halo))}.ring2{fill-opacity:calc(.0627 * var(--halo))}
+    .ring3{fill-opacity:calc(.0863 * var(--halo))}.ring4{fill-opacity:calc(.0471 * var(--halo))}
+  </style>
+  <defs>
+    <clipPath id="frame"><rect width="400" height="1096" rx="28"/></clipPath>
+    <filter id="shadow" x="-25%" y="-55%" width="150%" height="225%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="var(--near)"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="var(--far)" result="drop"/>
+      <feComponentTransfer in="SourceAlpha" result="mask"><feFuncA type="linear" slope="3"/></feComponentTransfer>
+      <feComposite in="drop" in2="mask" operator="out" result="outer"/>
+      <feMerge><feMergeNode in="outer"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="blur" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="5.5"/></filter>
+    <linearGradient id="frost" x2="0" y2="1">
+      <stop stop-color="var(--glass)" stop-opacity=".62"/><stop offset="1" stop-color="var(--glass)" stop-opacity=".42"/>
+    </linearGradient>
+    <linearGradient id="lip" x2="0" y2="1">
+      <stop stop-color="var(--border)"/><stop offset=".4" stop-color="var(--border)" stop-opacity=".16"/>
+      <stop offset="1" stop-color="var(--border)" stop-opacity=".64"/>
+    </linearGradient>
+    <g id="light">
+      <circle r="100" class="ring1"/><circle r="74" class="ring2"/>
+      <circle r="50" class="ring3"/><circle r="30" class="ring4"/>
+    </g>
+    <g id="sky">
+      <rect width="400" height="1096" fill="var(--canvas)"/>
+      <use href="#light" transform="translate(76.0 219.2) scale(2.772)" fill="var(--a)"/>
+      <use href="#light" transform="translate(344.0 230.2) scale(2.348)" fill="var(--b)"/>
+      <use href="#light" transform="translate(192.0 931.6) scale(2.526)" fill="var(--a)"/>
+      <use href="#light" transform="translate(64.0 865.8) scale(2.161)" fill="var(--c)"/>
+      <use href="#light" transform="translate(154.8 745.3) scale(2.407)" fill="var(--d)"/>
+    </g>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--edge)" stroke-width="1.8"/></marker>
+    <marker id="purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--purple)" stroke-width="1.8"/></marker>
+    <marker id="teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="var(--teal)" stroke-width="1.8"/></marker>
+  </defs>
+  <use href="#sky" clip-path="url(#frame)"/>
+  <clipPath id="panes"><rect x="6" y="8" width="388" height="492" rx="24" class="mask"/><rect x="6" y="515" width="388" height="393" rx="24" class="mask"/><rect x="15" y="928" width="370" height="151" rx="24" class="mask"/></clipPath>
+  <g clip-path="url(#panes)"><use href="#sky" filter="url(#blur)"/></g>
+  <rect x="6" y="8" width="388" height="492" rx="24" class="panel"/>
+  <rect x="7" y="9" width="386" height="490" rx="23" class="rim"/>
+  <rect x="6" y="515" width="388" height="393" rx="24" class="panel"/>
+  <rect x="7" y="516" width="386" height="391" rx="23" class="rim"/>
+  <rect x="15" y="928" width="370" height="151" rx="24" class="panel"/>
+  <rect x="16" y="929" width="368" height="149" rx="23" class="rim"/>
+  <text x="24" y="42" class="title">项目 C</text>
+  <text x="374" y="40" class="label" text-anchor="end">当前架构</text>
+  <text x="24" y="69" class="label">L3   宿主</text>
+  <rect x="15" y="81" width="370" height="50" rx="10" class="node"/>
+  <text x="200" y="112" class="small" text-anchor="middle">CLI   ·   MCP   ·   ACP   ·   Web   ·   macOS</text>
+  <path d="M202 131V168" class="edge" marker-end="url(#arrow)"/>
+  <text x="24" y="158" class="label">L2   运行时</text>
+  <rect x="15" y="171" width="228" height="71" rx="16" class="mint"/>
+  <text x="129" y="201" text-anchor="middle">MemoraService</text>
+  <text x="129" y="224" class="sub" text-anchor="middle">项目范围与预算</text>
+  <path d="M243 206H264" class="edge" marker-end="url(#arrow)"/>
+  <rect x="267" y="171" width="118" height="71" rx="16" class="ice"/>
+  <text x="326" y="201" text-anchor="middle">Harness</text>
+  <text x="326" y="224" class="sub" text-anchor="middle">ACP · 对话</text>
+  <path d="M202 242V279" class="edge" marker-end="url(#arrow)"/>
+  <text x="24" y="269" class="label">L1   领域引擎</text>
+  <rect x="15" y="282" width="370" height="117" rx="16" class="node"/>
+  <rect x="22" y="289" width="356" height="39" rx="8" class="mint"/>
+  <text x="113" y="315" text-anchor="middle">上下文</text>
+  <path d="M174 308H222" class="edge" marker-end="url(#arrow)"/>
+  <text x="281" y="315" text-anchor="middle">决策</text>
+  <text x="200" y="355" class="small" text-anchor="middle">代码   ·   记忆   ·   知识</text>
+  <text x="200" y="381" class="sub" text-anchor="middle">信息源   ·   会话   ·   任务交接</text>
+  <path d="M202 399V436" class="edge" marker-end="url(#arrow)"/>
+  <text x="24" y="426" class="label">L0   基础设施</text>
+  <rect x="15" y="439" width="370" height="51" rx="16" class="ice"/>
+  <g transform="translate(28 451) scale(0.69)" class="icon blue"><ellipse cx="18" cy="6" rx="15" ry="5"/><path d="M3 6V30A15 5 0 0 0 33 30V6M3 18A15 5 0 0 0 33 18"/></g>
+  <text x="65" y="471">SQLite</text>
+  <text x="370" y="470" class="sub" text-anchor="end">可选本地模型</text>
+  <text x="23" y="551" class="title">跨项目共享</text>
+  <rect x="191" y="526" width="186" height="33" rx="16" class="opt"/>
+  <text x="284" y="548" class="tag" text-anchor="middle">提案 · ADR-0001</text>
+  <text x="200" y="579" class="label" text-anchor="middle">已采纳的项目记忆</text>
+  <rect x="15" y="593" width="174" height="68" rx="16" class="node"/>
+  <text x="102" y="622" text-anchor="middle">项目 A</text>
+  <text x="102" y="646" class="sub" text-anchor="middle">Codex</text>
+  <rect x="211" y="593" width="174" height="68" rx="16" class="node"/>
+  <text x="298" y="622" text-anchor="middle">项目 B</text>
+  <text x="298" y="646" class="sub" text-anchor="middle">Claude Code</text>
+  <text x="200" y="687" class="sub" text-anchor="middle">会话原文留在项目 A 和 B</text>
+  <path d="M38 661V691Q38 703 50 703H188Q200 703 200 715V725" class="flow" marker-end="url(#purple)"/>
+  <path d="M361 661V691Q361 703 349 703H188" class="flow"/>
+  <rect x="15" y="728" width="370" height="73" rx="16" class="opt"/>
+  <g transform="translate(30 749.5) scale(0.8)" class="icon purple"><circle cx="15" cy="9" r="7"/><path d="M1 33V30Q1 21 15 21H17M21 27L26 32L36 20"/></g>
+  <text x="71" y="759.5">SharedMemory · 已审核</text>
+  <text x="71" y="784.5" class="sub">「发布前验证回滚方案」</text>
+  <path d="M200 801V826" class="flow" marker-end="url(#purple)"/>
+  <rect x="15" y="829" width="370" height="71" rx="16" class="opt"/>
+  <g transform="translate(30 849.5) scale(0.8)" class="icon purple"><rect x="4" y="15" width="28" height="20" rx="4"/><path d="M10 15V9A8 8 0 1 1 26 9V15M18 23V28"/></g>
+  <text x="71" y="859.5">核对交付授权</text>
+  <text x="71" y="884.5" class="sub">修订 2  ·  项目 C  ·  MCP</text>
+  <path d="M200 900V925" class="flow" marker-end="url(#purple)"/>
+  <text x="30" y="960" class="bright">TaskContext</text>
+  <text x="369" y="960" class="sub" text-anchor="end">项目 C · MCP</text>
+  <text x="30" y="988" class="sub">发布脚本与已采纳的项目规则</text>
+  <rect x="29" y="1002" width="342" height="63" rx="16" class="opt"/>
+  <text x="43" y="1027" class="violet">SharedContext</text>
+  <text x="43" y="1051" class="sub">只读视图 · 本次仅引用回滚规则</text>
+</svg>
