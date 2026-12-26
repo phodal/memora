@@ -19,7 +19,14 @@ impl Studio {
             .flatten()
             .filter(|g| g["key"] == key)
             .collect::<Vec<_>>();
-        let title = format!("Agent 召回授权 · {}", grants.len());
+        let status = if grants.iter().any(|g| g["conflict"] == true) {
+            " · 有冲突待处理"
+        } else if grants.iter().any(|g| g["overridden"] == true) {
+            " · 项目组约定优先"
+        } else {
+            ""
+        };
+        let title = format!("Agent 召回授权 · {}{status}", grants.len());
         let mut card = theme::v(8.).child(theme::h(6.).child(
             theme::button(format!("grant-{i}"), title, Btn::Secondary, p).on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -50,12 +57,14 @@ impl Studio {
             } else {
                 "仅关键词"
             };
-            let warning = if g["conflict"] == true {
-                " · 同级授权存在分歧，此主题暂停召回。请核对并撤销不适用的授权。"
+            let warning = if let Some(other) = g["conflicting_summary"].as_str() {
+                format!(
+                    " · 另一条约定要求“{other}”。同级授权存在分歧，已暂停此主题。请核对并撤销不适用的授权。"
+                )
             } else if g["overridden"] == true {
-                " · 同一主题已有项目组约定，暂停此个人授权。"
+                " · 同一主题已有项目组约定，暂停此个人授权。".into()
             } else {
-                ""
+                String::new()
             };
             card = card
                 .child(theme::muted(
@@ -83,7 +92,7 @@ impl Studio {
                     p,
                 ));
         }
-        card=card.child(theme::muted("项目记忆优先。不同主题可一起召回，同一主题优先采用项目组约定，同级分歧暂缓发送。请移除来源细节。",p));
+        card=card.child(theme::muted("项目记忆优先。互斥建议请填相同主题，项目组约定优先，同级分歧暂缓发送。Agent 会收到关键词与摘要，请移除来源细节。",p));
         for (j, t) in data["projects"]
             .as_array()
             .into_iter()

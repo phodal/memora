@@ -26,7 +26,7 @@ fn topic(rule: &Rule) -> String {
 pub(crate) struct Decision {
     grouped: bool,
     summary: Option<String>,
-    disputed: bool,
+    alternative: Option<String>,
 }
 
 impl Decision {
@@ -34,9 +34,9 @@ impl Decision {
         if self.summary.is_none() || (grouped && !self.grouped) {
             self.summary = Some(summary.to_owned());
             self.grouped = grouped;
-            self.disputed = false;
+            self.alternative = None;
         } else if grouped == self.grouped && self.summary.as_deref() != Some(summary) {
-            self.disputed = true;
+            self.alternative.get_or_insert_with(|| summary.to_owned());
         }
     }
 
@@ -45,7 +45,16 @@ impl Decision {
     }
 
     pub(crate) fn disputed(&self) -> bool {
-        self.disputed
+        self.alternative.is_some()
+    }
+
+    // Only shown to the local reviewer alongside the summary being reviewed.
+    #[cfg(feature = "workbench")]
+    pub(crate) fn compare_with(&self, current: &str) -> Option<&str> {
+        self.summary
+            .as_deref()
+            .filter(|s| *s != current)
+            .or(self.alternative.as_deref())
     }
 }
 
@@ -64,9 +73,22 @@ fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
 }
 
 pub(super) fn choose(db: &Connection, rules: &[Rule], task: &str, semantic: bool) -> Vec<Rule> {
+    rank(rules, task, semantic, |pending| {
+        let settings = memora_model::Settings::read(db)?;
+        score(settings.embedding, task, pending)
+    })
+}
+
+fn rank(
+    rules: &[Rule],
+    task: &str,
+    semantic: bool,
+    infer: impl FnOnce(&[&Rule]) -> anyhow::Result<Vec<f32>>,
+) -> Vec<Rule> {
     let lower = task.to_lowercase();
-    let mut hits = vec![];
+    let mut hits: Vec<(&Rule, f32)> = vec![];
     let mut pending = vec![];
+    let mut exact = BTreeSet::new();
     for rule in resolve(rules) {
         let term = rule.condition.to_lowercase();
         if lower.match_indices(&term).any(|(start, _)| {
@@ -75,17 +97,21 @@ pub(super) fn choose(db: &Connection, rules: &[Rule], task: &str, semantic: bool
                 || (!lower[..start].ends_with(boundary)
                     && !lower[start + term.len()..].starts_with(boundary))
         }) {
+            exact.insert(&rule.content);
             hits.push((rule, 2.0));
         } else if semantic && rule.semantic {
             pending.push(rule);
         }
     }
-    if !pending.is_empty()
+    // Exact matches on independent topics rank ahead of inferred matches.
+    // Never send redundant candidates to the model.
+    pending.retain(|r| !exact.contains(&r.content));
+    if exact.len() < MAX_SHARED
+        && !pending.is_empty()
         && pending.len() <= MAX_CONDITIONS
         && task.len() <= 4096
         && !memora_storage::sensitive(task)
-        && let Ok(settings) = memora_model::Settings::read(db)
-        && let Ok(scores) = score(settings.embedding, task, &pending)
+        && let Ok(scores) = infer(&pending)
     {
         hits.extend(
             pending
@@ -95,9 +121,8 @@ pub(super) fn choose(db: &Connection, rules: &[Rule], task: &str, semantic: bool
         );
     }
     hits.sort_by(|(a, x), (b, y)| {
-        b.group
-            .cmp(&a.group)
-            .then_with(|| y.total_cmp(x))
+        y.total_cmp(x)
+            .then_with(|| b.group.cmp(&a.group))
             .then(a.id.cmp(&b.id))
     });
     let mut seen = BTreeSet::new();
@@ -216,6 +241,47 @@ mod tests {
         ];
         let hits = choose(&db, &rules, "ONE two three four five", false);
         assert_eq!(hits.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 3, 4]);
+    }
+
+    #[test]
+    fn only_unmatched_opted_in_rules_reach_the_model() {
+        let semantic = |n, term, content| Rule {
+            semantic: true,
+            ..rule(n, term, content)
+        };
+        let rules = [
+            rule(1, "install", "Use npm"),
+            semantic(2, "install", "Use pnpm"),
+            rule(3, "reply", "Answer in English"),
+            semantic(4, "verify", "Use real data"),
+            semantic(5, "release", "Use real data"),
+            Rule {
+                group: true,
+                ..semantic(6, "review", "Review before merging")
+            },
+        ];
+        let query = "release the update";
+        let results = rank(&rules, query, true, |candidates| {
+            assert_eq!(candidates.iter().map(|r| r.id).collect::<Vec<_>>(), [6]);
+            Ok(vec![0.9])
+        });
+        assert_eq!(results, [rules[4].clone(), rules[5].clone()]);
+        let exact = &rules[4..5];
+        assert_eq!(
+            rank(&rules, query, true, |_| anyhow::bail!("offline")),
+            exact
+        );
+        assert_eq!(rank(&rules, query, false, |_| panic!()), exact);
+        assert_eq!(
+            rank(&rules, "release password=private", true, |_| panic!()),
+            exact
+        );
+        let mut full = rules.to_vec();
+        full.extend([
+            rule(7, "the", "Conventional commits"),
+            rule(8, "update", "Test on staging"),
+        ]);
+        assert_eq!(rank(&full, query, true, |_| panic!()).len(), 3);
     }
 
     #[test]

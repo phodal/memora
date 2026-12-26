@@ -65,6 +65,7 @@ jobs:
           python3 scripts/check_code_modules.py
           python3 scripts/check_acp.py
           python3 scripts/check_mcp.py
+          python3 -B scripts/check_shared_recall.py
           python3 -B eval/toolsearch/profiles.py target/debug/memora
           python3 -B -m unittest discover -s eval/toolsearch -p test_efficiency.py
           python3 -B -m unittest discover -s eval/evidence/budget/task -p test_stages.py

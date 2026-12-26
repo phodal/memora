@@ -54,6 +54,9 @@ pub(super) fn list(db: &Connection, items: &[Pattern]) -> Result<Vec<Value>> {
         let decision = &topics[&bucket(r)];
         r["overridden"] = json!(decision.overridden(r["grouped"] == true));
         r["conflict"] = json!(decision.disputed());
+        if decision.disputed() {
+            r["conflicting_summary"] = json!(decision.compare_with(r["summary"].as_str().unwrap()));
+        }
     }
     Ok(rows)
 }
