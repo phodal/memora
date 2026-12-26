@@ -149,7 +149,7 @@ impl Server {
         request.files = p.files;
         request.symbols = p.symbols;
         self.call(|db: &mut MemoraService| {
-            db.recall_for(&request, crate::runtime::Channel::Mcp, now())
+            db.recall_with_rules(&request, crate::runtime::Channel::Mcp, p.shared, now())
         })
     }
 
@@ -219,6 +219,7 @@ impl Server {
             });
             Ok(serde_json::json!({
                 "memory": e.memory,
+                "scope": e.scope,
                 "agents": agents,
                 "applicability": applicability,
                 "lifecycle": e.lifecycle.as_ref().map(|snapshot| serde_json::json!({

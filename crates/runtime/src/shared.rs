@@ -6,25 +6,10 @@ use anyhow::Result;
 #[cfg(feature = "workbench")]
 pub(crate) use matching::Decision;
 use rusqlite::{Connection, params};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 
-#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Channel {
-    Cli,
-    Mcp,
-    Hook,
-}
-impl Channel {
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Cli => "cli",
-            Self::Mcp => "mcp",
-            Self::Hook => "hook",
-        }
-    }
-}
+pub use memora_memory::shared::Channel;
 
 #[cfg(feature = "workbench")]
 pub(crate) const SCHEMA:&str="
@@ -243,31 +228,51 @@ impl MemoraService {
         channel: Channel,
         now: i64,
     ) -> Result<Value> {
+        self.recall_with_rules(request, channel, false, now)
+    }
+
+    /// Explicit standalone rule grants are a fallback after project and workbench rules.
+    pub fn recall_with_rules(
+        &self,
+        request: &memora_context::ContextRequest,
+        channel: Channel,
+        include_rules: bool,
+        now: i64,
+    ) -> Result<Value> {
         let mut context = self.context(request, now)?;
         let mut ids = vec![];
         if context.selected.is_empty()
             && context.over_budget.is_empty()
             && context.withheld.is_empty()
             && request.limit != Some(0)
-            && let Some(plan) = self.shared_selection(channel, &request.task, now, true)
         {
-            let mut extra = String::new();
-            for rule in &plan.chosen {
-                let line = rule.line();
-                if context.bytes + extra.len() + line.len() <= request.budget {
-                    extra.push_str(&line);
-                    ids.push(rule.reference.clone());
-                    if Some(ids.len()) == request.limit {
-                        break;
+            if let Some(plan) = self.shared_selection(channel, &request.task, now, true) {
+                let mut extra = String::new();
+                for rule in &plan.chosen {
+                    let line = rule.line();
+                    if context.bytes + extra.len() + line.len() <= request.budget {
+                        extra.push_str(&line);
+                        ids.push(rule.reference.clone());
+                        if Some(ids.len()) == request.limit {
+                            break;
+                        }
                     }
                 }
+                if self.confirm_shared(&plan, &ids, "memory.recall", now) {
+                    context.text.push_str(&extra);
+                } else {
+                    ids.clear()
+                }
+            } else if include_rules {
+                context.text.extend(self.store.shared_lines(
+                    request,
+                    channel,
+                    now,
+                    request.budget.saturating_sub(context.bytes),
+                    str::len,
+                )?);
             }
-            if self.confirm_shared(&plan, &ids, "memory.recall", now) {
-                context.text.push_str(&extra);
-                context.bytes = context.text.len();
-            } else {
-                ids.clear()
-            }
+            context.bytes = context.text.len();
         }
         let mut result = json!(context);
         if !ids.is_empty() {

@@ -8,6 +8,21 @@ impl ToolProfile {
         if self == Self::Standard {
             return;
         }
+        // Smaller local models often serialize optional arrays and flags as
+        // strings. Only advertise the required input in the lean catalog.
+        // All profiles still use the same strict request deserializer.
+        if self == Self::Lean && tool.name == "memory.recall" {
+            if let Some(fields) = std::sync::Arc::make_mut(&mut tool.input_schema)
+                .get_mut("properties")
+                .and_then(Value::as_object_mut)
+            {
+                fields.retain(|key, _| key == "task");
+            }
+            tool.description = Some(
+                "Recall approved project decisions for a task. Empty results are inconclusive."
+                    .into(),
+            );
+        }
         // Some validators reject schemars' Rust-specific unsigned format.
         // Preserve integer types, bounds and all other constraints.
         if let Some(fields) = std::sync::Arc::make_mut(&mut tool.input_schema)

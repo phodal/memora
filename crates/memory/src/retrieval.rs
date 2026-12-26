@@ -3,13 +3,13 @@ use crate::{
     Memory,
     domain::query,
     passage,
-    store::{READ, SCOPED, memory},
+    store::{READ, memory},
 };
 use anyhow::Result;
 use rusqlite::{Connection, params};
 use std::collections::{BTreeSet, HashMap};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct MemoryRecallRequest {
     pub task: String,
     /// Exact relative paths and identifiers. Never opened or mixed into lexical terms.
@@ -271,6 +271,7 @@ pub fn blend(
     mixed: bool,
     scores: &HashMap<i64, f32>,
 ) -> Result<Vec<Ranked>> {
+    let scope = crate::repository::recall_scope(db, project)?;
     let task = request.task.as_str();
     let q = query(task)?;
     let top = Neighbors::load(db, project, scores)?;
@@ -285,13 +286,13 @@ pub fn blend(
     );
     // Check the stored state before computing support for a large history.
     let sql = format!(
-        "{SCOPED}{READ}
+        "{scope}{READ}
         WHERE (?3 OR state='active') AND (status='active' OR (?3 AND status='pending'))
         AND (?6 OR id IN (SELECT rowid FROM terms WHERE terms MATCH ?4) OR status='active'
             OR id IN (SELECT id FROM brief_item) OR id IN (SELECT value FROM json_each(?5)))"
     );
     let mut exact =
-        db.prepare(&format!("{SCOPED} SELECT terms.rowid FROM terms JOIN scoped m ON m.id=terms.rowid WHERE terms MATCH ?3 AND (m.status='active' OR (?4 AND m.status='pending')) ORDER BY bm25(terms),terms.rowid DESC"))?;
+        db.prepare(&format!("{scope} SELECT terms.rowid FROM terms JOIN scoped m ON m.id=terms.rowid WHERE terms MATCH ?3 AND (m.status='active' OR (?4 AND m.status='pending')) ORDER BY bm25(terms),terms.rowid DESC"))?;
     let order = exact
         .query_map(params![project, now, q, mixed], |r| r.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?

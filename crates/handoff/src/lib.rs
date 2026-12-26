@@ -43,6 +43,7 @@ pub use checkpoint_hook::{
     resolve_hooks_dir, skip_commit_msg, skip_commit_source, uninstall_hooks,
 };
 
+pub use checkpoint_sync::team;
 pub use checkpoint_sync::{
     CheckpointPull, CheckpointPush, publish_after_push, pull_checkpoint, push_checkpoint,
 };

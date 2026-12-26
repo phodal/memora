@@ -3,7 +3,7 @@ use crate::{
     MemoryStore,
     domain::sensitive,
     passage::{self, Passage},
-    store::{LIBRARY, SCOPED},
+    store::LIBRARY,
 };
 use anyhow::Result;
 use rusqlite::{Connection, params};
@@ -208,7 +208,8 @@ pub fn matches(
         return Ok(Matches::default());
     }
     let backend = current_backend(db)?;
-    let mut stmt = db.prepare(&matches_sql())?;
+    let scope = crate::repository::recall_scope(db, project)?;
+    let mut stmt = db.prepare(&matches_sql(&scope))?;
     let args = params![project, now, MODEL, mixed, backend];
     if !stmt.exists(args)? {
         return Ok(Matches::default());
@@ -226,9 +227,9 @@ pub fn matches(
     score_rows(stmt.query(args)?, &q)
 }
 
-fn matches_sql() -> String {
+fn matches_sql(scope: &str) -> String {
     format!(
-        "{SCOPED} SELECT s.id,p.start_byte,p.end_byte,coalesce(p.vector,e.vector)
+        "{scope} SELECT s.id,p.start_byte,p.end_byte,coalesce(p.vector,e.vector)
          FROM embedding e CROSS JOIN scoped s ON s.id=e.memory_id
          LEFT JOIN memory_passage_embedding p ON p.memory_id=e.memory_id AND p.digest=e.digest AND p.backend=e.backend
          WHERE e.model=?3 AND e.backend=?5 AND (s.state='active' OR ?4)
@@ -275,6 +276,76 @@ fn score_rows(mut rows: rusqlite::Rows<'_>, q: &Unit) -> Result<Matches> {
     Ok(result)
 }
 
+/// Read only the newest full-text vectors per exact model namespace. This must
+/// not resolve a model endpoint, even when a local service is configured.
+pub fn cached_neighbors(
+    db: &Connection,
+    project: &str,
+    claims: &[&crate::Memory],
+) -> Result<std::collections::BTreeMap<usize, usize>> {
+    use std::collections::BTreeMap;
+    let positions: BTreeMap<_, _> = claims.iter().enumerate().map(|(i, m)| (m.id, i)).collect();
+    let mut stmt = db.prepare(
+        "SELECT m.id,e.backend,e.digest,e.vector FROM embedding e JOIN memory m ON m.id=e.memory_id
+         WHERE m.project=? AND m.state='active' AND e.model=? AND length(e.vector)=?
+         ORDER BY m.id DESC,e.backend LIMIT 512",
+    )?;
+    let mut rows = stmt.query(params![project, MODEL, (DIM * 4) as i64])?;
+    let mut groups: BTreeMap<String, Vec<(usize, Unit)>> = BTreeMap::new();
+    while let Some(r) = rows.next()? {
+        let Some(&pos) = positions.get(&r.get(0)?) else {
+            continue;
+        };
+        let backend: String = r.get(1)?;
+        let Some((_, weights)) = backend.rsplit_once(':') else {
+            continue;
+        };
+        if weights.len() != 16
+            || !weights.bytes().all(|c| c.is_ascii_hexdigit())
+            || weights == "0000000000000000"
+        {
+            continue;
+        }
+        let content = &claims[pos].content;
+        if content.chars().take(LEGACY_PREFIX_CHARS + 1).count() > LEGACY_PREFIX_CHARS
+            || digest(content) != r.get::<_, String>(2)?
+        {
+            continue;
+        }
+        let bytes: Vec<u8> = r.get(3)?;
+        if let Ok(vector) = Unit::new(
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|v| f32::from_le_bytes(*v))
+                .collect(),
+        ) {
+            groups.entry(backend).or_default().push((pos, vector));
+        }
+    }
+    let mut best = BTreeMap::<usize, (usize, f32)>::new();
+    for group in groups.values() {
+        for (i, (pos, vector)) in group.iter().enumerate() {
+            for (other, previous) in group[i + 1..].iter().take(64) {
+                if claims[*pos].kind != claims[*other].kind {
+                    continue;
+                }
+                let score = vector
+                    .values()
+                    .iter()
+                    .zip(previous.values())
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>();
+                if score >= 0.90 && best.get(pos).is_none_or(|(_, prior)| score > *prior) {
+                    best.insert(*pos, (*other, score));
+                }
+            }
+        }
+    }
+    Ok(best.into_iter().map(|(b, (a, _))| (b, a)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,7 +376,7 @@ mod tests {
     }
 
     fn stored(db: &Connection, project: &str, mixed: bool) -> Result<Matches> {
-        let mut stmt = db.prepare(&matches_sql())?;
+        let mut stmt = db.prepare(&matches_sql(crate::store::SCOPED))?;
         score_rows(
             stmt.query(params![project, 3, MODEL, mixed, LEGACY_LLAMA_BACKEND])?,
             &vector(1.),

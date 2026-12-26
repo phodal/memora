@@ -247,6 +247,11 @@ pub(crate) fn opencode_paths(home: &Path) -> Vec<PathBuf> {
 }
 
 pub fn discover(project: &str, home: &Path, archives: bool) -> Inventory {
+    discover_selected(project, home, archives, &[])
+}
+
+fn discover_selected(project: &str, home: &Path, archives: bool, agents: &[String]) -> Inventory {
+    let enabled = |agent: &str| agents.is_empty() || agents.iter().any(|name| name == agent);
     let slug = memora_storage::project_slug(project);
     let mut out = Inventory::default();
     for (agent, root, depth) in [
@@ -264,6 +269,9 @@ pub fn discover(project: &str, home: &Path, archives: bool) -> Inventory {
         ("qoder", format!(".qoder/projects/{slug}"), 1),
         ("qoder", format!(".qoder/projects/{slug}/transcript"), 1),
     ] {
+        if !enabled(agent) {
+            continue;
+        }
         out.tree(
             agent,
             home.join(root),
@@ -273,7 +281,7 @@ pub fn discover(project: &str, home: &Path, archives: bool) -> Inventory {
             project,
         )
     }
-    if archives {
+    if archives && enabled("codex") {
         out.tree(
             "codex",
             home.join(".codex/archived_sessions"),
@@ -283,15 +291,22 @@ pub fn discover(project: &str, home: &Path, archives: bool) -> Inventory {
             project,
         )
     }
-    out.add(
-        "codex",
-        home.join(".codex/memories/MEMORY.md"),
-        Format::CodexIndex,
-    );
-    for path in opencode_paths(home) {
-        out.add("opencode", path, Format::OpenCode);
+    if enabled("codex") {
+        out.add(
+            "codex",
+            home.join(".codex/memories/MEMORY.md"),
+            Format::CodexIndex,
+        );
+    }
+    if enabled("opencode") {
+        for path in opencode_paths(home) {
+            out.add("opencode", path, Format::OpenCode);
+        }
     }
     for agent in ["claude", "qoder"] {
+        if !enabled(agent) {
+            continue;
+        }
         out.tree(
             agent,
             home.join(format!(".{agent}/projects/{slug}/memory")),
@@ -308,7 +323,9 @@ pub fn discover(project: &str, home: &Path, archives: bool) -> Inventory {
         ("cursor", ".cursorrules"),
         ("qoder", "QODER.md"),
     ] {
-        out.add(agent, root.join(file), Format::Rules)
+        if enabled(agent) {
+            out.add(agent, root.join(file), Format::Rules)
+        }
     }
     for (agent, dir) in [
         ("cursor", ".cursor/rules"),
@@ -316,6 +333,9 @@ pub fn discover(project: &str, home: &Path, archives: bool) -> Inventory {
         ("claude", ".claude/rules"),
         ("project", ".agents/skills"),
     ] {
+        if !enabled(agent) {
+            continue;
+        }
         out.tree(agent, root.join(dir), Format::Rules, 3, false, project);
     }
     out
@@ -327,7 +347,16 @@ enum ScanScope<'a> {
 
 impl SourceStore<'_> {
     pub fn scan(&mut self, home: &Path, archives: bool, now: i64) -> Result<Scan> {
-        let mut inventory = discover(self.project, home, archives);
+        self.scan_selected(home, archives, now, &[])
+    }
+    pub fn scan_selected(
+        &mut self,
+        home: &Path,
+        archives: bool,
+        now: i64,
+        agents: &[String],
+    ) -> Result<Scan> {
+        let mut inventory = discover_selected(self.project, home, archives, agents);
         // Claude and Qoder may put a subdirectory's transcript in its parent's
         // slug. Refresh only already bound streams. Each turn still checks cwd.
         let known = inventory
@@ -343,7 +372,8 @@ impl SourceStore<'_> {
         })? {
             let (agent, file) = row?;
             let path = PathBuf::from(file);
-            if !known.contains(&path)
+            if (agents.is_empty() || agents.contains(&agent))
+                && !known.contains(&path)
                 && path.starts_with(home.join(format!(".{agent}/projects")))
                 && crate::catalog::managed(&agent, &path)
                 && !path.ancestors().any(Path::is_symlink)
@@ -356,6 +386,7 @@ impl SourceStore<'_> {
         self.sync_inventory(
             inventory,
             ScanScope::Project { home, archives },
+            agents,
             now,
             |_, _| {},
         )
@@ -375,6 +406,7 @@ impl SourceStore<'_> {
         self.sync_inventory(
             folder.inventory()?,
             ScanScope::Sessions(folder),
+            &[],
             now,
             progress,
         )
@@ -384,6 +416,7 @@ impl SourceStore<'_> {
         &mut self,
         inventory: Inventory,
         scope: ScanScope<'_>,
+        agents: &[String],
         now: i64,
         mut progress: impl FnMut(usize, &Scan),
     ) -> Result<Scan> {
@@ -423,6 +456,9 @@ impl SourceStore<'_> {
             progress(index + 1, &report);
         }
         for ((file, agent), generation) in previous {
+            if !agents.is_empty() && !agents.contains(&agent) {
+                continue;
+            }
             let path = Path::new(&file);
             if live.contains(path) {
                 continue;

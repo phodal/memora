@@ -319,6 +319,9 @@ pub(super) fn parse_profile(
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Recall {
+    /// Include matching personal or group rules explicitly granted to this project for MCP.
+    #[serde(default)]
+    pub(super) shared: bool,
     pub(super) task: String,
     pub(super) budget: Option<usize>,
     /// Project-relative paths mentioned in applicable rules. Files are never opened.

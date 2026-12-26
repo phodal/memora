@@ -34,21 +34,24 @@ pub struct HookOutput {
     pub text: String,
 }
 
-pub fn pre_edit(service: &MemoraService, stdin: &str, now: i64) -> HookOutput {
-    run(service, stdin, now, Mode::PreEdit)
-}
-
-pub fn post_failure(service: &MemoraService, stdin: &str, now: i64) -> HookOutput {
-    run(service, stdin, now, Mode::PostFailure)
-}
-
 enum Mode {
     PreEdit,
     PostFailure,
 }
 
-fn run(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> HookOutput {
-    match run_inner(service, stdin, now, mode) {
+pub(crate) fn run(
+    service: &MemoraService,
+    stdin: &str,
+    now: i64,
+    failure: bool,
+    shared: bool,
+) -> HookOutput {
+    let mode = if failure {
+        Mode::PostFailure
+    } else {
+        Mode::PreEdit
+    };
+    match run_inner(service, stdin, now, mode, shared) {
         Ok(text) => HookOutput { text },
         Err(_) => HookOutput {
             text: String::new(),
@@ -56,7 +59,13 @@ fn run(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> HookOutput
     }
 }
 
-fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyhow::Result<String> {
+fn run_inner(
+    service: &MemoraService,
+    stdin: &str,
+    now: i64,
+    mode: Mode,
+    shared: bool,
+) -> anyhow::Result<String> {
     let input = parse_input(stdin);
     let files = hook_files(&input, service.project());
     let symbols = hook_symbols(&input);
@@ -151,19 +160,30 @@ fn run_inner(service: &MemoraService, stdin: &str, now: i64, mode: Mode) -> anyh
         && context.selected.is_empty()
         && context.withheld.is_empty()
         && context.over_budget.is_empty()
-        && let Some(plan) = service.shared_selection(crate::Channel::Hook, &task, now, true)
     {
-        let mut ids = vec![];
-        for rule in &plan.chosen {
-            let line = rule.line();
-            if used + token_count(&line) <= DEFAULT_TOKEN_BUDGET {
-                used += token_count(&line);
-                ids.push(rule.reference.clone());
-                lines.push(line.trim_end().to_owned());
+        if let Some(plan) = service.shared_selection(crate::Channel::Hook, &task, now, true) {
+            let mut ids = vec![];
+            for rule in &plan.chosen {
+                let line = rule.line();
+                if used + token_count(&line) <= DEFAULT_TOKEN_BUDGET {
+                    used += token_count(&line);
+                    ids.push(rule.reference.clone());
+                    lines.push(line.trim_end().to_owned());
+                }
             }
-        }
-        if !service.confirm_shared(&plan, &ids, "hook", now) {
-            lines.clear()
+            if !service.confirm_shared(&plan, &ids, "hook", now) {
+                lines.clear()
+            }
+        } else if shared
+            && let Ok(extra) = service.shared_lines(
+                &request,
+                crate::Channel::Hook,
+                now,
+                DEFAULT_TOKEN_BUDGET.saturating_sub(used),
+                token_count,
+            )
+        {
+            lines.extend(extra.into_iter().map(|s| s.trim_end().to_owned()));
         }
     }
     Ok(lines.join("\n"))

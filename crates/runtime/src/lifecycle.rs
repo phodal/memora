@@ -92,6 +92,7 @@ pub fn status(store: &MemoryStore, id: Option<i64>, now: i64) -> Result<Lifecycl
 }
 
 pub fn sweep(store: &MemoryStore, actor: &str, now: i64) -> Result<LifecycleSweepReport> {
+    crate::reconcile::scan(store, now)?;
     let snapshots = refresh(store, now)?;
     let mut queued = 0usize;
     let mut reused = 0usize;
@@ -245,6 +246,19 @@ fn conflict_ids(store: &MemoryStore, memory_id: i64, now: i64) -> Result<Vec<i64
             if unresolved_conflict(store, id, now)? {
                 ids.push(id);
             }
+        }
+    }
+    let mut related = store.connection().prepare_cached(
+        "SELECT CASE WHEN lhs=?2 THEN rhs ELSE lhs END FROM memory_comparison
+         WHERE project=?1 AND state='pending' AND relation='possible_conflict'
+           AND (lhs=?2 OR rhs=?2)",
+    )?;
+    for peer in related.query_map(params![store.project(), memory_id], |row| {
+        row.get::<_, i64>(0)
+    })? {
+        let peer = peer?;
+        if unresolved_conflict(store, peer, now)? {
+            ids.push(peer);
         }
     }
     ids.sort_unstable();

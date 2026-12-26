@@ -114,7 +114,7 @@ pub fn verify(service: &MemoraService, actor: &str, now: i64) -> Result<VerifyRe
     Ok(report)
 }
 
-fn verify_memory(service: &MemoraService, id: i64, now: i64) -> Result<MemoryVerdict> {
+pub(crate) fn verify_memory(service: &MemoraService, id: i64, now: i64) -> Result<MemoryVerdict> {
     let explained = service.explain(id, now)?;
     let mut reasons = Vec::new();
     let live: Vec<&Evidence> = explained.evidence.iter().filter(|e| e.live).collect();

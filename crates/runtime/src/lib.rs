@@ -64,6 +64,8 @@ mod hook;
 mod shared;
 pub use shared::Channel;
 mod lifecycle;
+mod reconcile;
+pub use reconcile::Comparison;
 mod retrieval;
 #[cfg(feature = "code")]
 mod task;
@@ -580,12 +582,16 @@ impl MemoraService {
         verify::verify(self, actor, now)
     }
 
+    pub fn hook_context(&self, stdin: &str, failure: bool, shared: bool, now: i64) -> HookOutput {
+        hook::run(self, stdin, now, failure, shared)
+    }
+
     pub fn hook_pre_edit(&self, stdin: &str, now: i64) -> HookOutput {
-        hook::pre_edit(self, stdin, now)
+        self.hook_context(stdin, false, false, now)
     }
 
     pub fn hook_post_failure(&self, stdin: &str, now: i64) -> HookOutput {
-        hook::post_failure(self, stdin, now)
+        self.hook_context(stdin, true, false, now)
     }
 
     pub fn code_history(&self, symbol: &str, now: i64) -> Result<EnrichedHistory> {

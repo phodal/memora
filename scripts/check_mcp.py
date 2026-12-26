@@ -79,6 +79,14 @@ def run(binary, root, server=None):
             *args, "task-context", "Refunds", "--sources", "approved_memory", "--lexical"]))
         assert cli_task.get("head") is None and len(cli_task["evidence"]) == 1, cli_task
 
+        def lean_recall(catalog, call, find):
+            assert set(catalog()["memory.recall"]["properties"]) == {"task"}
+            result = call("memory.recall", task="Refunds")
+            assert "sandbox approval" in result["content"][0]["text"]
+            assert call("memory.recall", task="Refunds", shared="true")["isError"]
+
+        configured(["--tool-profile", "lean"], lean_recall, args)
+
         def memory_only(catalog, call, find):
             result = call("code.task", query="Refunds", sources=["approved_memory"], lexical=True)
             assert not result.get("isError"), result
@@ -87,6 +95,73 @@ def run(binary, root, server=None):
             assert call("code.task", query="Refunds", sources=["code"])["isError"]
 
         configured(["--code", "--pin-tool", "code.task"], memory_only, args)
+
+    # Keep the same stdio process across approval, worktree drift and revoke.
+    with tempfile.TemporaryDirectory() as tmp:
+        base_dir = pathlib.Path(tmp)
+        main = base_dir / "main"
+        linked = base_dir / "linked"
+
+        def git_scope(repo, *args):
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "-c", "commit.gpgsign=false", *args], cwd=repo, check=True)
+
+        git_scope(base_dir, "init", "-q", "main")
+        (main / "pay.rs").write_text("fn pay() {}")
+        git_scope(main, "add", ".")
+        git_scope(main, "commit", "-qm", "pay")
+        git_scope(main, "worktree", "add", "-q", "--detach", str(linked), "HEAD")
+        db_args = [binary, "--db", str(base_dir / "db.sqlite"), "--home", tmp, "--project"]
+
+        def author(*args):
+            return json.loads(subprocess.check_output([*db_args, str(main), *map(str, args)]))
+
+        rule = "payment retries use pay.rs"
+        shared = author("store", rule, "--scope", "repository")
+        private = author("store", "payment private rule")
+        author("review", private, "approve")
+
+        def linked_recall(catalog, call, find):
+            def check(expected):
+                for name, query in [("memory.recall", dict(task="payment")),
+                                    ("code.task", dict(query="payment", sources=["approved_memory"], lexical=True))]:
+                    result = call(name, **query)
+                    assert not result.get("isError"), result
+                    wire = result["content"][0]["text"]
+                    assert "private rule" not in wire and (rule in wire) == expected, (name, wire)
+
+            check(False)
+            author("review", shared, "approve")
+            check(True)
+            author("locus", shared, "--path", "pay.rs")
+            (linked / "pay.rs").write_text("fn refund() {}")
+            check(False)
+            git_scope(linked, "restore", "pay.rs")
+            check(True)
+            author("review", shared, "revoke")
+            check(False)
+            # A group grant is bound to a logical project and one host channel.
+            revision = author("shared", "propose", "review retries together", "--topic", "payments",
+                              "--group", "restricted-team", "--when", "payment", "--support", private)
+            author("shared", "review", revision, "approve")
+            author("shared", "join", "restricted-team", main)
+            author("shared", "grant", revision, main, "cli")
+
+            def shared_recall(expected, **options):
+                result = call("memory.recall", task="payment", **options)
+                assert not result.get("isError"), result
+                wire = result["content"][0]["text"]
+                assert ("review retries together" in wire) == expected, wire
+                assert "private rule" not in wire and "restricted-team" not in wire, wire
+
+            shared_recall(False, shared=True)
+            author("shared", "grant", revision, main, "mcp")
+            shared_recall(False)
+            shared_recall(True, shared=True)
+            author("shared", "withdraw", revision, main, "mcp")
+            shared_recall(False, shared=True)
+
+        configured(["--code", "--pin-tool", "code.task"], linked_recall, [*db_args, str(linked)])
 
     def preloaded(catalog, call, find):
         initial = catalog()

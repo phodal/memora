@@ -374,7 +374,7 @@ impl Scoring {
         }
         #[cfg(feature = "local-model")]
         {
-            use memora_memory::{embedding, store::SCOPED};
+            use memora_memory::embedding;
             let query = q.model_query();
             let matches = embedding::matches(engine.db, engine.project, &query, now, lab);
             let offline = matches.is_err();
@@ -391,10 +391,11 @@ impl Scoring {
                 ..Self::default()
             };
             if lab && (offline || !state.scores.is_empty()) {
+                let scope = memora_memory::repository::recall_scope(engine.db, engine.project)?;
                 let mut active = HashMap::new();
                 match embedding::current_backend(engine.db) {
                     Ok(backend) => {
-                        let mut stmt=engine.db.prepare(&format!("{SCOPED} SELECT s.id FROM scoped s JOIN embedding e ON e.memory_id=s.id WHERE s.status='active' AND e.model=?3 AND e.backend=?4"))?;
+                        let mut stmt=engine.db.prepare(&format!("{scope} SELECT s.id FROM scoped s JOIN embedding e ON e.memory_id=s.id WHERE s.status='active' AND e.model=?3 AND e.backend=?4"))?;
                         state.active_offline = false;
                         for id in stmt.query_map(
                             rusqlite::params![engine.project, now, embedding::MODEL, backend],
@@ -410,7 +411,7 @@ impl Scoring {
                     Err(_) => {
                         // Keep existing rows visible, including ONNX-only memories,
                         // and report the embedding service as offline.
-                        let mut stmt=engine.db.prepare(&format!("{SCOPED} SELECT s.id FROM scoped s JOIN embedding e ON e.memory_id=s.id WHERE s.status='active' AND e.model=?3"))?;
+                        let mut stmt=engine.db.prepare(&format!("{scope} SELECT s.id FROM scoped s JOIN embedding e ON e.memory_id=s.id WHERE s.status='active' AND e.model=?3"))?;
                         for id in stmt.query_map(
                             rusqlite::params![engine.project, now, embedding::MODEL],
                             |r| r.get::<_, i64>(0),

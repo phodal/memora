@@ -680,9 +680,10 @@ fn truncate_utf8(text: &mut String, max: usize) {
 fn memory_provenance(engine: &ContextEngine<'_>, id: i64) -> Result<Vec<MemoryProvenance>> {
     let mut stmt = engine.db.prepare(
         "SELECT agent, path, position, role FROM support_evidence WHERE owner=?1 AND memory_id=?1 AND live=1
+         AND EXISTS(SELECT 1 FROM memory WHERE id=?1 AND project=?2)
          ORDER BY agent, path, position",
     )?;
-    let rows = stmt.query_map([id], |r| {
+    let rows = stmt.query_map(rusqlite::params![id, engine.project], |r| {
         Ok(MemoryProvenance {
             agent: r.get(0)?,
             path: r.get(1)?,
@@ -703,9 +704,9 @@ fn pending_unreviewed_count(engine: &ContextEngine<'_>) -> Result<usize> {
 }
 
 fn active_memory(engine: &ContextEngine<'_>, id: i64, now: i64) -> Result<Option<MemoryAnchor>> {
-    use memora_memory::store::SCOPED;
+    let scope = memora_memory::repository::recall_scope(engine.db, engine.project)?;
     let mut stmt = engine.db.prepare(&format!(
-        "{SCOPED} SELECT id,kind,content FROM scoped WHERE id=?3 AND status='active'"
+        "{scope} SELECT id,kind,content FROM scoped WHERE id=?3 AND status='active'"
     ))?;
     let row = stmt.query_row(rusqlite::params![engine.project, now, id], |r| {
         Ok((
