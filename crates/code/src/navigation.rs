@@ -234,8 +234,9 @@ fn scan_expression(text: &str, mut state: ExpressionState) -> ExpressionState {
         }
 
         match bytes[at] {
-            quote @ (b'\'' | b'"') => {
-                let triple = bytes.get(at..at + 3).is_some_and(|part| part == [quote; 3]);
+            quote @ (b'\'' | b'"' | b'`') => {
+                let triple =
+                    quote != b'`' && bytes.get(at..at + 3).is_some_and(|part| part == [quote; 3]);
                 state.quote = Some((quote, triple, false));
                 at += if triple { 3 } else { 1 };
             }
@@ -273,7 +274,7 @@ fn assignment_value(line: &str) -> Option<&str> {
             while line.as_bytes().get(at).is_some_and(u8::is_ascii_whitespace) {
                 at += 1;
             }
-            if line.as_bytes().get(at) == Some(&b'"') {
+            if matches!(line.as_bytes().get(at), Some(b'"' | b'\'' | b'`')) {
                 at += 1;
                 while line.as_bytes().get(at).is_some_and(u8::is_ascii_whitespace) {
                     at += 1;
@@ -294,7 +295,7 @@ fn assignment_value(line: &str) -> Option<&str> {
                     if value.is_empty()
                         || matches!(
                             value.as_bytes().first(),
-                            Some(b'(' | b'[' | b'{' | b'\'' | b'"')
+                            Some(b'(' | b'[' | b'{' | b'\'' | b'"' | b'`')
                         )
                     {
                         return Some(after_colon);
@@ -316,19 +317,48 @@ fn pem_end(line: &str) -> bool {
     line.to_ascii_lowercase().contains("-----end ")
 }
 
+/// Heredoc opener (`<<EOF`, `<<-\'EOF\'`, `<<<EOF`) in an assignment value:
+/// returns the terminator word. Unknown multi-line syntax must not leak.
+fn heredoc_terminator(value: &str) -> Option<String> {
+    let at = value.find("<<")?;
+    let rest = value[at + 2..].trim_start_matches(['<', '-', '~', ' ']);
+    let rest = rest.strip_prefix(['\'', '"']).unwrap_or(rest);
+    let word: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    (!word.is_empty()).then_some(word)
+}
+
+/// A credential expression whose line ends in a continuation operator
+/// (backslash splice, string concatenation, fallback) continues on the
+/// next line even when every quote on this line is closed.
+fn continues_expression(line: &str) -> bool {
+    let line = line.trim_end();
+    line.ends_with('\\')
+        || ["+", "||", "&&", "??", ".", "|"]
+            .iter()
+            .any(|op| line.ends_with(op))
+}
+
 pub(crate) fn redact_source(src: &str) -> String {
     let lines: Vec<_> = src.lines().collect();
     let mut output = Vec::with_capacity(lines.len());
     let mut pem = false;
     let mut continuation: Option<ExpressionState> = None;
     let mut awaiting_value = false;
+    let mut heredoc: Option<String> = None;
+    let mut long_bracket = false;
 
-    for line in lines {
+    for line in &lines {
+        let line = *line;
         let lower = line.to_ascii_lowercase();
         let sensitive = memora_storage::sensitive(line);
         let redact = pem
             || continuation.is_some()
             || awaiting_value
+            || heredoc.is_some()
+            || long_bracket
             || sensitive
             || assignment_value(line).is_some();
         output.push(if redact { "[redacted]" } else { line });
@@ -341,14 +371,48 @@ pub(crate) fn redact_source(src: &str) -> String {
             pem = true;
             continue;
         }
+        if let Some(terminator) = &heredoc {
+            if line.trim() == terminator {
+                heredoc = None;
+            }
+            continue;
+        }
+        if long_bracket {
+            long_bracket = !line.contains("]]");
+            continue;
+        }
+
+        // Value text that may open a multi-line span on this line.
+        let value: Option<&str> = if continuation.is_some() || awaiting_value {
+            Some(line.trim())
+        } else {
+            assignment_value(line).map(str::trim)
+        };
+        if redact && let Some(value) = value {
+            if let Some(terminator) = heredoc_terminator(value) {
+                heredoc = Some(terminator);
+                continuation = None;
+                awaiting_value = false;
+                continue;
+            }
+            if value.contains("[[") && !value.contains("]]") {
+                long_bracket = true;
+                continuation = None;
+                awaiting_value = false;
+                continue;
+            }
+        }
 
         let next = if let Some(state) = continuation.take() {
             let state = scan_expression(line, state);
             if let Some(value) = assignment_value(line) {
                 awaiting_value = value.trim().is_empty();
             }
-            (state.quote.is_some() || state.raw_hashes.is_some() || !state.closers.is_empty())
-                .then_some(state)
+            (state.quote.is_some()
+                || state.raw_hashes.is_some()
+                || !state.closers.is_empty()
+                || continues_expression(line))
+            .then_some(state)
         } else if awaiting_value {
             awaiting_value = false;
             let value = line.trim();
@@ -357,8 +421,11 @@ pub(crate) fn redact_source(src: &str) -> String {
                 None
             } else {
                 let state = scan_expression(value, ExpressionState::default());
-                (state.quote.is_some() || state.raw_hashes.is_some() || !state.closers.is_empty())
-                    .then_some(state)
+                (state.quote.is_some()
+                    || state.raw_hashes.is_some()
+                    || !state.closers.is_empty()
+                    || continues_expression(line))
+                .then_some(state)
             }
         } else if let Some(value) = assignment_value(line) {
             let value = value.trim();
@@ -367,8 +434,11 @@ pub(crate) fn redact_source(src: &str) -> String {
                 None
             } else {
                 let state = scan_expression(value, ExpressionState::default());
-                (state.quote.is_some() || state.raw_hashes.is_some() || !state.closers.is_empty())
-                    .then_some(state)
+                (state.quote.is_some()
+                    || state.raw_hashes.is_some()
+                    || !state.closers.is_empty()
+                    || continues_expression(line))
+                .then_some(state)
             }
         } else if lower.trim_end().ends_with("authorization: bearer") {
             awaiting_value = true;
@@ -377,6 +447,12 @@ pub(crate) fn redact_source(src: &str) -> String {
             None
         };
         continuation = next;
+    }
+    // Fail closed: a credential span that never closes inside this file is
+    // syntax we do not understand. Redact the whole file (the old gate)
+    // rather than guess where the secret ends.
+    if pem || continuation.is_some() || awaiting_value || heredoc.is_some() || long_bracket {
+        return vec!["[redacted]"; lines.len()].join("\n");
     }
     output.join("\n")
 }
@@ -1003,6 +1079,65 @@ flag: bool = True"#,
                 "[redacted]\n",
                 "safe_call()",
             )
+        );
+    }
+    #[test]
+    fn unknown_multiline_credential_syntax_fails_closed() {
+        // 7-case matrix: each continuation secret must not survive, and
+        // surrounding non-sensitive lines stay visible where the span is
+        // understood.
+        let cases: &[(&str, &str)] = &[
+            // template string
+            (
+                "const password = `first\nsecond-secret`;\nsafe_call();\n",
+                "second-secret",
+            ),
+            // backslash splice
+            (
+                "password = \"first\" \\\n    \"second-secret\"\nsafe_call()\n",
+                "second-secret",
+            ),
+            // Rust raw string (regression)
+            (
+                "let password = r#\"first\nsecond-secret\"#;\nsafe_call();\n",
+                "second-secret",
+            ),
+            // single-quoted key
+            (
+                "cfg = {'password': (\n    'second-secret',\n)}\nsafe_call()\n",
+                "second-secret",
+            ),
+            // concatenation operator continuation
+            (
+                "password = \"first\" +\n    \"second-secret\"\nsafe_call()\n",
+                "second-secret",
+            ),
+            // heredoc
+            (
+                "password = <<EOF\nsecond-secret\nEOF\nsafe_call()\n",
+                "second-secret",
+            ),
+            // Lua long bracket
+            (
+                "password = [[first\nsecond-secret]]\nsafe_call()\n",
+                "second-secret",
+            ),
+        ];
+        for (src, secret) in cases {
+            let out = redact_source(src);
+            assert!(!out.contains(secret), "{src:?} -> {out:?}");
+            assert!(out.contains("safe_call"), "{src:?} -> {out:?}");
+        }
+        // Unclosed span: whole file falls back to the old gate.
+        let unclosed = "safe_before();\nconst password = `first\nsecond-secret\nsafe_after();\n";
+        let out = redact_source(unclosed);
+        assert!(!out.contains("second-secret"));
+        assert!(!out.contains("safe_before"), "{out:?}");
+        assert!(!out.contains("safe_after"), "{out:?}");
+        // Usability: a typed parameter declaration stays visible.
+        assert_eq!(
+            redact_source("fn connect_remote(password: String) {}"),
+            "fn connect_remote(password: String) {}"
         );
     }
 }
