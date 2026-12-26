@@ -43,14 +43,14 @@ async function showCatalog(notice = '') {
     });
     const total = folders.reduce((n, f) => n + f.sessions, 0);
     const multi = folders.filter(f => Object.keys(f.agents).length > 1).length;
-    const selected = new Set();
+    const selected = new Set(), expanded = new Set();
     const names = Object.keys(totals).sort((a,b) => Object.keys(agents).indexOf(a) - Object.keys(agents).indexOf(b));
     feed.innerHTML = `<section class="sessionPicker">
       <div class="pickerHeading line"><h1>本机会话</h1>
         <div class="pickerActions"><button id="savedPatterns">跨项目记忆</button><button id="rescanSessions">${icon('refresh')}重新扫描</button>
           <button id="leaveCatalog" aria-label="关闭会话目录">${icon('x')}</button></div>
       </div>
-      <p class="catalogSummary"><b>${groups.size}</b> 个项目 · <b>${fmt(total)}</b> 个会话 · ${multi} 个多工具目录</p>
+      <p class="catalogSummary"><b>${groups.size}</b> 个项目 · <b>${fmt(total)}</b> 个会话 · ${multi} 个多工具目录 · <span title="每个会话按最后更新时间计分，权重每 7 天减半">按活跃度排序</span></p>
       <div class="providers">${names.map(a => `<div>${agentIcon(a)}<span>${actor(a)}<b>${fmt(totals[a])}</b></span></div>`).join('')}</div>
       <div class="pickerTools line"><label class="search">${icon('search')}<input type="search" id="findSessionFolder" placeholder="搜索项目或工具" aria-label="搜索项目或工具"></label>
         <span id="matchCount"></span><button id="pickManually">${icon('folder')}打开文件夹</button></div>
@@ -91,8 +91,14 @@ async function showCatalog(notice = '') {
         });
         found += rows.length;
         if (!rows.length) return '';
-        const heading = indices.length > 1 ? `<div class="repoGroup">${icon('folder')} ${esc(repo.split(/[\\/]/).pop())} · ${indices.length} 个工作目录</div>` : '';
-        return heading + rows.map(i => {
+        const open = term || expanded.has(repo);
+        const count = indices.reduce((n,i) => n + folders[i].sessions, 0);
+        const heading = indices.length > 1 ? `<div class="repoGroup">
+          ${icon('folder')} <span>${esc(repo.split(/[\\/]/).pop())} · ${fmt(count)} 个会话</span>
+          ${term ? '' : `<button data-group-index="${indices[0]}" aria-expanded="${!!open}">${open ? '收起' : '展开'} ${indices.length} 个目录 ${icon(open ? 'up' : 'down')}</button>`}
+        </div>` : '';
+        const visible = rows.filter((i,k) => open || !k || selected.has(i));
+        return heading + visible.map(i => {
           const f = folders[i];
           const shortPath = f.path.startsWith(home + '/') ? '~' + f.path.slice(home.length) : f.path;
           const aliases = Object.entries(f.agents).map(([a,n]) => `${agents[a]} ${n}`).join(' · ');
@@ -117,6 +123,13 @@ async function showCatalog(notice = '') {
       updateCount();
     };
     list.onclick = async e => {
+      const toggle = e.target.closest('[data-group-index]');
+      if (toggle) {
+        const repo = folders[+toggle.dataset.groupIndex].repository;
+        if (!expanded.delete(repo)) expanded.add(repo);
+        render();
+        return;
+      }
       const button = e.target.closest('[data-detach]');
       if (!button) return;
       const folder = folders[+button.dataset.detach];

@@ -12,6 +12,7 @@ pub(in crate::studio) struct Discovery {
     context: Option<(i64, Value)>,
     saved: bool,
     selected: BTreeSet<String>,
+    expanded: BTreeSet<String>,
     confirm: Option<String>,
     busy: bool,
     note: String,
@@ -237,17 +238,46 @@ impl Studio {
                 .enumerate()
                 .filter(|(_, f)| &f["repository"] == *repo)
                 .collect::<Vec<_>>();
+            let key = repo.as_str().unwrap_or_default().to_owned();
+            let expanded = d.expanded.contains(&key);
             if members.len() > 1 {
-                listing = listing.child(theme::muted(
-                    format!(
-                        "{} · {} 个工作目录",
-                        local_label(repo.as_str().unwrap_or_default()),
-                        members.len()
-                    ),
+                let count = members
+                    .iter()
+                    .filter_map(|(_, f)| f["sessions"].as_i64())
+                    .sum();
+                let label = if expanded { "收起" } else { "展开" };
+                let button = theme::button(
+                    format!("group-{}", members[0].0),
+                    format!("{label} {} 个目录", members.len()),
+                    Btn::Ghost,
                     p,
-                ));
+                );
+                listing = listing.child(
+                    theme::h(8.)
+                        .child(
+                            theme::muted(
+                                format!("{} · {} 个会话", local_label(&key), format::comma(count)),
+                                p,
+                            )
+                            .flex_1()
+                            .truncate(),
+                        )
+                        .child(button.on_click(cx.listener(move |this, _, _, cx| {
+                            let d = &mut this.discovery;
+                            if !d.expanded.remove(&key) {
+                                d.expanded.insert(key.clone());
+                            }
+                            cx.notify();
+                        }))),
+                );
             }
-            for (i, f) in members {
+            for (index, (i, f)) in members.into_iter().enumerate() {
+                if index > 0
+                    && !expanded
+                    && !d.selected.contains(f["path"].as_str().unwrap_or_default())
+                {
+                    continue;
+                }
                 let path = f["path"].as_str().unwrap_or_default().to_owned();
                 let selected = d.selected.contains(&path);
                 let toggle = path.clone();
@@ -341,7 +371,7 @@ impl Studio {
                             .on_click(cx.listener(|this, _, _, cx| this.go_home(cx))),
                     ),
             )
-            .child(marks.flex_wrap())
+            .child(marks.child(theme::muted("按近期活跃度排序", p)).flex_wrap())
             .child(
                 div()
                     .id("session-list")

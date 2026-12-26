@@ -204,10 +204,26 @@ pub fn detach(db: &mut Connection, project: &str) -> Result<usize> {
     Ok(removed)
 }
 
+#[derive(Clone, Copy, Default)]
+struct Activity {
+    score: f64,
+    latest: u64,
+    count: usize,
+}
+impl Activity {
+    fn compare(self, other: Self) -> std::cmp::Ordering {
+        other
+            .score
+            .total_cmp(&self.score)
+            .then_with(|| other.latest.cmp(&self.latest))
+            .then_with(|| other.count.cmp(&self.count))
+    }
+}
+
 #[derive(Default)]
 struct Builder {
     folders: BTreeMap<String, Folder>,
-    sessions: BTreeSet<(String, String, String)>,
+    sessions: BTreeMap<(String, String, String), u64>,
     report: Catalog,
     valid: BTreeMap<String, bool>,
 }
@@ -230,11 +246,53 @@ impl Builder {
             .or_insert_with(|| Folder::new(cwd));
         f.files.insert((agent.into(), file.into()));
         f.modified = f.modified.max(modified);
-        if self.sessions.insert((cwd.into(), agent.into(), id)) {
+        use std::collections::btree_map::Entry;
+        let entry = self.sessions.entry((cwd.into(), agent.into(), id));
+        if let Entry::Vacant(first) = entry {
+            first.insert(modified);
             f.sessions += 1;
             *f.agents.entry(agent.into()).or_default() += 1;
             *self.report.agents.entry(agent.into()).or_default() += 1;
+        } else {
+            entry.and_modify(|at| *at = (*at).max(modified));
         }
+    }
+
+    fn finish(mut self, now: u64) -> Catalog {
+        // Count each provider session once. A new turn should refresh only its
+        // session, not every old conversation in the same working directory.
+        const WEEK: f64 = 7. * 24. * 3600.;
+        let mut directories = BTreeMap::<String, Activity>::new();
+        for ((path, _, _), at) in self.sessions {
+            let age = now.saturating_sub(at);
+            let weight = if at == 0 {
+                0.
+            } else {
+                (-(age as f64) / WEEK).exp2()
+            };
+            directories.entry(path).or_default().score += weight;
+        }
+        let mut repositories = BTreeMap::<String, Activity>::new();
+        self.report.folders = self.folders.into_values().collect();
+        for f in &self.report.folders {
+            let dir = directories.entry(f.path.clone()).or_default();
+            dir.latest = f.modified.min(now);
+            dir.count = f.sessions;
+            let repo = repositories.entry(f.repository.clone()).or_default();
+            repo.score += dir.score;
+            repo.latest = repo.latest.max(dir.latest);
+            repo.count += dir.count;
+        }
+        // Both clients group by first appearance. Keep whole repositories
+        // contiguous, then use the same ordering within each repository.
+        self.report.folders.sort_by(|a, b| {
+            repositories[&a.repository]
+                .compare(repositories[&b.repository])
+                .then_with(|| a.repository.cmp(&b.repository))
+                .then_with(|| directories[&a.path].compare(directories[&b.path]))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        self.report
     }
     fn opencode(&mut self, home: &Path, path: &Path) -> Result<()> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -438,10 +496,48 @@ pub fn discover(db: &Connection, home: &Path, registered: &[String]) -> Result<C
             );
         }
     }
-    let mut report = b.report;
-    report.folders = b.folders.into_values().collect();
-    report
-        .folders
-        .sort_by_key(|f| std::cmp::Reverse(f.modified));
-    Ok(report)
+    let now = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_secs();
+    Ok(b.finish(now))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn session_age_volume_and_repository_activity_are_combined() {
+        let home = tempfile::tempdir().unwrap();
+        let mut b = Builder::default();
+        let now = 1_800_000_000;
+        let week = 7 * 86400;
+        let mut add = |name: &str, repo: &str, n: u64, age: u64| {
+            let dir = home.path().join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.canonicalize().unwrap();
+            let cwd = path.to_str().unwrap();
+            for i in 0..n {
+                b.add(
+                    home.path(),
+                    cwd,
+                    "codex",
+                    &dir.join("file"),
+                    i.to_string(),
+                    now - age,
+                );
+            }
+            b.folders.get_mut(cwd).unwrap().repository = repo.into();
+        };
+        add("fresh", "fresh", 2, 0);
+        add("full", "full", 5, week);
+        add("old", "old", 100, week * 10);
+        add("old", "old", 1, 0); // A duplicate refreshes just one session.
+        add("other", "other", 4, week);
+        add("main", "repo", 2, 0);
+        add("linked", "repo", 3, week);
+        let report = b.finish(now);
+        let names: Vec<_> = report.folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["main", "linked", "full", "fresh", "other", "old"]);
+        assert_eq!(report.folders.last().unwrap().sessions, 100);
+    }
 }

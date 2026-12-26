@@ -113,3 +113,5 @@
 .patternGroup summary { color: var(--strong); cursor: pointer; }
 .patternGroup small { display: block; margin: 8px 0; }
 .patternActions { flex-wrap: wrap; }
+.repoGroup span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.repoGroup button { color: var(--strong); padding: 3px; font-size: 12px; }
