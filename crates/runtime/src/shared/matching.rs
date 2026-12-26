@@ -1,7 +1,7 @@
 //! Only opted-in conditions and their approved wording may be scored on
 //! loopback. The model never decides conflicts or permissions.
 use super::{
-    Channel, Rule, actions, cache, coverage,
+    Channel, Rule, actions, cache, coverage, facets,
     queries::{Inputs, Script, question, script},
     second,
     vectors::{self, Focus},
@@ -115,12 +115,27 @@ pub(super) fn choose(
             task
         };
         let key = cache::key(service.project(), channel, rules, score_key, &settings);
+        let mask = if no_exact && task.len() <= 512 && facets::applicable(score_key) {
+            facets::ready(db, &settings, pending)
+        } else {
+            0
+        };
+        let key = if mask == 0 {
+            key
+        } else {
+            let mut h = blake3::Hasher::new();
+            h.update(key.as_bytes());
+            h.update(&mask.to_le_bytes());
+            h.update(&settings.chat.to_le_bytes());
+            h.update(settings.model.as_bytes());
+            h.finalize()
+        };
         if let Some((scores, pair)) = service.shared_scores.get(key) {
             checked_pair = pair;
             completed = true;
             return Ok(scores);
         }
-        let (scores, complete, pair) = score(db, &settings, task, pending, no_exact)?;
+        let (scores, complete, pair) = score(db, &settings, task, pending, no_exact, mask)?;
         completed = complete;
         if complete {
             checked_pair = pair;
@@ -199,6 +214,7 @@ fn score(
     task: &str,
     pending: &[&Rule],
     no_exact: bool,
+    mask: u32,
 ) -> anyhow::Result<(Vec<f32>, bool, bool)> {
     let start = Instant::now();
     let allow_second = no_exact && task.len() <= 512;
@@ -216,7 +232,7 @@ fn score(
     };
     let mut texts = inputs.raw.clone();
     texts.extend(context.as_deref());
-    let (queries, conditions) = vectors::encode(db, settings.embedding, &texts, pending)?;
+    let (queries, conditions, probe) = vectors::encode(db, settings.embedding, &texts, pending)?;
     let (raw, contextual) = queries.split_at(inputs.raw.len());
     let mut primary = Vec::with_capacity(pending.len());
     let mut pools: Vec<_> = raw.iter().map(|_| second::Pool::default()).collect();
@@ -254,7 +270,7 @@ fn score(
     };
     let mut scores: Vec<_> = pending
         .iter()
-        .zip(conditions)
+        .zip(&conditions)
         .enumerate()
         .map(|(index, (rule, terms))| {
             let mut best = 0f32;
@@ -336,6 +352,20 @@ fn score(
         // A runner-up in this clause is not an independent missing topic.
         pools[inputs.sentence_count + clause].covered = true;
     }
+    // Preserve multi-topic recovery. A single matching clause is often
+    // the background of a question about another property.
+    if mask != 0
+        && scores.iter().filter(|&&s| s >= MIN_COSINE).count() <= 1
+        && !pools
+            .iter()
+            .skip(inputs.sentence_count)
+            .any(|pool| pool.needs_recovery(&scores))
+        && let Some(choice) =
+            facets::decide(db, settings, task, pending, &raw[0], &probe, &conditions)
+        && choice.compatible(&scores)
+    {
+        return Ok((choice.scores(pending.len()), true, false));
+    }
     if allow_second
         && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED
         && let Some(pass) = second::plan(task, &inputs, pools, &primary, pending, &scores)
@@ -366,7 +396,7 @@ pub(super) fn across_languages(query: &str, summary: &str) -> bool {
     )
 }
 
-fn cosine(q: &Unit, v: &Unit) -> f32 {
+pub(super) fn cosine(q: &Unit, v: &Unit) -> f32 {
     q.values().iter().zip(v.values()).map(|(x, y)| x * y).sum()
 }
 

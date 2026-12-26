@@ -20,23 +20,27 @@ impl Studio {
             .filter(|g| g["key"] == key)
             .collect::<Vec<_>>();
         let title = if open { "取消" } else { "授权给 Agent" };
-        let mut card = theme::v(8.).child(theme::h(6.).child(
-            theme::button(format!("grant-{i}"), title, Btn::Secondary, p).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    if this.discovery.busy {
-                        return;
-                    }
-                    this.discovery.confirm = (!open).then(|| panel.clone());
-                    this.discovery.target = None;
-                    this.discovery.channel = None;
-                    this.discovery.semantic = false;
-                    for field in [&this.grant_trigger, &this.grant_topic, &this.grant_summary] {
-                        field.update(cx, |input, cx| input.set_value("", window, cx));
-                    }
-                    cx.notify()
-                },
-            )),
-        ));
+        let suspended = item["state"] == "suspended";
+        let mut card = theme::v(8.);
+        if !suspended {
+            card = card.child(theme::h(6.).child(
+                theme::button(format!("grant-{i}"), title, Btn::Secondary, p).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        if this.discovery.busy {
+                            return;
+                        }
+                        this.discovery.confirm = (!open).then(|| panel.clone());
+                        this.discovery.target = None;
+                        this.discovery.channel = None;
+                        this.discovery.semantic = false;
+                        for field in [&this.grant_trigger, &this.grant_topic, &this.grant_summary] {
+                            field.update(cx, |input, cx| input.set_value("", window, cx));
+                        }
+                        cx.notify()
+                    }),
+                ),
+            ));
+        }
         for (j, g) in grants.iter().enumerate() {
             let req = json!({"op":"ungrant_shared","reference":g["reference"]});
             let info = format!(
@@ -83,7 +87,7 @@ impl Studio {
                     p,
                 ));
         }
-        if !open {
+        if !open || suspended {
             return card;
         }
         for (j, t) in data["projects"]
@@ -142,7 +146,7 @@ impl Studio {
         let toggle = theme::button(
             format!("semantic-{i}"),
             if semantic {
-                "关键词 + 本机语义 ✓"
+                "关键词 + 本机双语语义 ✓"
             } else {
                 "仅关键词"
             },

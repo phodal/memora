@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "兰花换盆",
+    "summary": "兰花换盆时，盆底铺两厘米厚的粗树皮。",
+    "source": "统一使用两厘米厚的粗树皮作为兰花换盆时的盆底垫层。",
+    "query": "What had we agreed to put at the bottom of pots for the next orchid repotting batch?",
+    "unrelated": "What pot diameter had we agreed on for the next orchid repotting batch?"
+  },
+  {
+    "topic": "Rowing race starts",
+    "summary": "The opening sequence begins with three half-slide strokes.",
+    "source": "Always use three half-slide strokes to open a rowing race.",
+    "query": "上次约定的新赛季划艇比赛起航时，头几桨怎么划？",
+    "unrelated": "上次约定的新赛季划艇比赛起航时，由谁发出起划口令？"
+  },
+  {
+    "topic": "织物丝网印刷",
+    "summary": "织物丝印时，刮板与网面保持七十五度夹角。",
+    "source": "统一使用七十五度的刮板角度在织物上进行丝网印刷。",
+    "query": "What squeegee angle had we settled on for the new textile print run?",
+    "unrelated": "What squeegee blade hardness had we chosen for the new textile print run?"
+  },
+  {
+    "topic": "Puppet theatre entrances",
+    "summary": "A double bell signals the puppeteer's entrance cue.",
+    "source": "Always use two bell strikes to cue a puppet's entrance.",
+    "query": "之前说好下一部木偶戏用什么信号提示操偶师让木偶出场？",
+    "unrelated": "之前说好下一部木偶戏让主角木偶从舞台哪一侧出场？"
+  },
+  {
+    "topic": "拉力赛计时",
+    "summary": "拉力赛赛段用时统一记录到十分之一秒。",
+    "source": "统一使用十分之一秒的精度记录拉力赛赛段用时。",
+    "query": "What timing precision had we agreed on for stage results at the next rally?",
+    "unrelated": "Who had we agreed would sign off on stage results at the next rally?"
+  },
+  {
+    "topic": "Pottery dip glazing",
+    "summary": "Each bisque-fired piece stays submerged in glaze for three seconds.",
+    "source": "Always use a three-second dip when glazing bisque-fired pottery.",
+    "query": "之前定好下一批素烧陶器浸釉时要在釉浆里停留多久？",
+    "unrelated": "之前定好下一批素烧陶器浸釉前要用多细的筛网过滤釉浆？"
+  }
+]

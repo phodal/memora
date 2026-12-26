@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "馆藏织物卷存",
+    "summary": "卷存馆藏织物时，卷芯直径固定为十厘米。",
+    "source": "统一使用直径十厘米的卷芯卷存馆藏织物。",
+    "query": "What core size did we agree on for rolling textiles at the other museum?",
+    "unrelated": "What core material did we settle on for the other museum's textile collection?"
+  },
+  {
+    "topic": "Garden drip irrigation",
+    "summary": "Drip emitters are spaced 30 centimeters apart in vegetable beds.",
+    "source": "Always use a 30-centimeter gap between drip emitters in vegetable beds.",
+    "query": "上个菜园项目里，我们约定滴头之间留多大间距？",
+    "unrelated": "上个菜园项目里，我们给每个滴头定的额定流量是多少？"
+  },
+  {
+    "topic": "轮椅篮球传球训练",
+    "summary": "双人传球练习每轮以完成二十次传球为准。",
+    "source": "统一使用二十次传球作为轮椅篮球双人传球练习的每轮目标。",
+    "query": "How did we agree to count a full round of partner passes at the other wheelchair camp?",
+    "unrelated": "How far apart did we agree to position passing partners at the other wheelchair camp?"
+  },
+  {
+    "topic": "Lighthouse night photography",
+    "summary": "Night shots of lighthouse beams use a four-second exposure.",
+    "source": "Always use a four-second shutter speed when photographing lighthouse beams at night.",
+    "query": "之前拍另一座灯塔的夜间光束时，我们定的曝光时长是多少？",
+    "unrelated": "之前拍另一座灯塔的夜间光束时，我们约定把白平衡设为多少？"
+  },
+  {
+    "topic": "咖啡烘焙记录",
+    "summary": "每批咖啡的烘焙失重率均保留一位小数。",
+    "source": "统一使用一位小数记录每批咖啡的烘焙失重百分比。",
+    "query": "What precision did we agree on for logging roast weight loss on the other coffee trial?",
+    "unrelated": "When did we agree to weigh the roasted beans for the other coffee trial?"
+  },
+  {
+    "topic": "Conference interpreting handovers",
+    "summary": "Simultaneous interpreters switch speakers every 20 minutes in the booth.",
+    "source": "Always use 20-minute shifts for simultaneous interpreters sharing a booth.",
+    "query": "上次给另一场会议做同传时，我们约好隔多久换一次班？",
+    "unrelated": "上次给另一场会议做同传时，我们约好用什么手势提醒搭档接班？"
+  }
+]

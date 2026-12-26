@@ -12,13 +12,19 @@ use review::Review;
 use std::time::{Duration, Instant};
 
 const MAX_CANDIDATES: usize = 3;
-const MAX_WAIT: Duration = Duration::from_millis(150);
+pub(super) const MAX_WAIT: Duration = Duration::from_millis(150);
 
 struct Candidate {
     index: usize,
     strength: f32,
     weak: bool,
     action: bool,
+}
+
+impl Candidate {
+    fn recoverable(&self, scores: &[f32]) -> bool {
+        scores[self.index] < MIN_COSINE && !self.weak && self.strength >= 0.55
+    }
 }
 
 #[derive(Default)]
@@ -88,8 +94,7 @@ fn pick<'a>(
         .skip(inputs.sentence_count)
         .filter(|(text, pool)| !pool.covered && usable(text))
         .filter_map(|(text, mut pool)| {
-            pool.candidates
-                .retain(|c| scores[c.index] < MIN_COSINE && !c.weak && c.strength >= 0.55);
+            pool.candidates.retain(|c| c.recoverable(scores));
             let best = pool
                 .candidates
                 .iter()
@@ -102,6 +107,12 @@ fn pick<'a>(
 }
 
 impl Pool {
+    pub(super) fn needs_recovery(&self, scores: &[f32]) -> bool {
+        !self.covered
+            && scores.iter().any(|s| *s >= MIN_COSINE)
+            && self.candidates.iter().any(|c| c.recoverable(scores))
+    }
+
     pub(super) fn consider(
         &mut self,
         index: usize,

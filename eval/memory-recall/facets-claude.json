@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "歌剧布景定位",
+    "summary": "布景定位点一律用荧光胶带标记",
+    "source": "统一使用荧光胶带标记所有布景定位点",
+    "query": "For the earlier opera tour, what did we agree about marking scenery positions?",
+    "unrelated": "For the earlier opera tour, what did we agree about numbering scenery change cues?"
+  },
+  {
+    "topic": "Trail baseline measurement",
+    "summary": "Trail distance baselines are always measured with a 100-foot steel tape.",
+    "source": "Always use a 100-foot steel tape to measure trail distance baselines",
+    "query": "上次步道测量时，基线距离的测法我们是怎么约定的？",
+    "unrelated": "上次步道测量时，测距轮的轮径校准我们是怎么约定的？"
+  },
+  {
+    "topic": "后轮辐条编法",
+    "summary": "后轮驱动侧辐条一律采用三交叉编法",
+    "source": "统一使用三交叉编法编排后轮驱动侧辐条",
+    "query": "For the prior wheel build, what had we agreed about lacing the rear drive side?",
+    "unrelated": "On the prior wheel build, what had we agreed about truing the front rim after lacing?"
+  },
+  {
+    "topic": "Planted tank photoperiod",
+    "summary": "Planted aquariums are always lit in a split photoperiod of two six-hour blocks.",
+    "source": "Always use a split photoperiod of two six-hour blocks on planted aquariums",
+    "query": "在上一个水草缸项目中，开灯时段当时说好的做法是什么？",
+    "unrelated": "在上一个水草缸项目中，灯具色温当时说好的设置是什么？"
+  },
+  {
+    "topic": "外景录音格式",
+    "summary": "外景录音一律采用48千赫兹24位WAV格式",
+    "source": "统一使用48千赫兹24位WAV格式进行外景录音",
+    "query": "On the earlier field recording trip, which recording format had we agreed on?",
+    "unrelated": "In the earlier studio session, which audio format had we agreed on for the podcast?"
+  },
+  {
+    "topic": "Quilt block piecing",
+    "summary": "Quilt blocks are pieced with a quarter-inch seam allowance throughout.",
+    "source": "Always use a quarter-inch seam allowance when piecing quilt blocks",
+    "query": "上一次拼布被项目里，拼布块的缝份当时约定的标准是什么？",
+    "unrelated": "上一次拼布被项目里，包边条宽度当时约定的标准是什么？"
+  }
+]

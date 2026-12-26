@@ -9,14 +9,15 @@ use std::{
     time::Duration,
 };
 
-struct Job {
-    id: i64,
-    target: String,
-    channel: Channel,
+#[derive(Clone)]
+pub(super) struct Job {
+    pub(super) id: i64,
+    pub(super) target: String,
+    pub(super) channel: Channel,
 }
 
 #[derive(Default)]
-pub(crate) struct Prewarm(Option<SyncSender<Job>>);
+pub(crate) struct Prewarm(Option<SyncSender<Job>>, Option<SyncSender<Job>>);
 
 impl Prewarm {
     pub(crate) fn schedule(&mut self, db: &Connection, id: i64, target: String, channel: Channel) {
@@ -25,6 +26,15 @@ impl Prewarm {
                 return;
             };
             let path = path.to_owned();
+            let index_path = path.clone();
+            let (sender, receiver) = mpsc::sync_channel(2 * matching::MAX_CONDITIONS);
+            if thread::Builder::new()
+                .name("shared-facets".into())
+                .spawn(move || super::facets::build::run(index_path, receiver))
+                .is_ok()
+            {
+                self.1 = Some(sender);
+            }
             let (tx, rx) = mpsc::sync_channel(matching::MAX_CONDITIONS);
             if thread::Builder::new()
                 .name("shared-prewarm".into())
@@ -35,13 +45,13 @@ impl Prewarm {
             }
             self.0 = Some(tx);
         }
-        if let Some(tx) = &self.0 {
-            // A full queue is fine. Foreground recall still fills any misses.
-            let _ = tx.try_send(Job {
-                id,
-                target,
-                channel,
-            });
+        let job = Job {
+            id,
+            target,
+            channel,
+        };
+        for tx in [&self.0, &self.1].into_iter().flatten() {
+            let _ = tx.try_send(job.clone());
         }
     }
 }

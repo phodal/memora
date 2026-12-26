@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "芭蕾排练记谱",
+    "summary": "芭蕾排练时一律用铅笔在乐谱每小节左侧标记节拍计数。",
+    "source": "统一使用铅笔在乐谱每小节左侧标注节拍计数",
+    "query": "What did we agree on for marking counts in ballet rehearsal scores elsewhere?",
+    "unrelated": "What did we agree on for storing rehearsal pencils in the ballet studio between tours?"
+  },
+  {
+    "topic": "Studio portrait sessions",
+    "summary": "Use a gray card to set white balance before every portrait session.",
+    "source": "Always use a gray card to set white balance before each portrait session.",
+    "query": "在另一个项目拍人像时，我们之前约定用什么方式设置白平衡？",
+    "unrelated": "在另一个项目拍产品静物时，我们之前约定把灰卡放在画面什么位置？"
+  },
+  {
+    "topic": "棒球记分",
+    "summary": "棒球记分时统一用铅笔填写记分册里每个打席的结果。",
+    "source": "统一使用铅笔填写棒球记分册里每个打席的结果",
+    "query": "What did we agree on for filling out baseball scorebooks on a different project?",
+    "unrelated": "What did we agree on for storing baseball scorebooks in the dugout during away games?"
+  },
+  {
+    "topic": "Radio observing logs",
+    "summary": "Log every radio astronomy observation with a UTC timestamp.",
+    "source": "Always use UTC timestamps in every radio astronomy observing log.",
+    "query": "在另一个项目做射电观测时，我们之前约定观测日志的时间采用哪种标准？",
+    "unrelated": "在另一个项目做射电观测时，我们之前约定观测日志要归档几份？"
+  },
+  {
+    "topic": "柳条编篮",
+    "summary": "编柳条篮时统一用湿毛巾包裹待编柳条以保持柔韧。",
+    "source": "统一使用湿毛巾包裹待编柳条以保持柔韧",
+    "query": "What did we agree on for preparing basket reeds before weaving on a different project?",
+    "unrelated": "What did we agree on for dyeing basket reeds before weaving on another project?"
+  },
+  {
+    "topic": "Coffee cupping session",
+    "summary": "Rinse the cupping spoon in hot water between bowls during coffee tasting.",
+    "source": "Always use a spoon rinsed in hot water between coffee cupping bowls.",
+    "query": "在另一个项目做咖啡品鉴时，我们之前约定品尝勺在杯与杯之间如何处理？",
+    "unrelated": "在另一个项目做咖啡品鉴时，我们之前约定品尝勺选用什么材质？"
+  }
+]

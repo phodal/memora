@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "牛顿反射镜光轴校准",
+    "summary": "调焦后总按先副镜再主镜的顺序校准光轴",
+    "source": "统一使用先副镜后主镜的顺序完成每次调焦后的光轴校准",
+    "query": "For a new Newtonian project, which collimation order had we agreed on after focusing?",
+    "unrelated": "On a new Newtonian outreach project, which tripod height had we agreed on for viewing?"
+  },
+  {
+    "topic": "Nitrate reel repair",
+    "summary": "White leader goes on nitrate reels before splicing",
+    "source": "Always use white leader on nitrate reels before splicing",
+    "query": "在另一个硝酸片修复项目里，我们之前约定剪接前用哪种引带？",
+    "unrelated": "在另一个硝酸片修复项目里，我们之前约定放映前用哪种片盘？"
+  },
+  {
+    "topic": "蜂箱检查记录",
+    "summary": "每次开箱检查先记录蜂王状态再记录子脾",
+    "source": "统一使用先记录蜂王状态再记录子脾的顺序填写开箱检查记录",
+    "query": "For a new apiary project, which logging order did we settle on for hive inspections?",
+    "unrelated": "For a new apiary project, which smoker fuel did we settle on for hive inspections?"
+  },
+  {
+    "topic": "Cookbook recipe indexing",
+    "summary": "Recipe titles go in the index in lowercase",
+    "source": "Always use lowercase for every recipe title in the cookbook index",
+    "query": "在另一个食谱索引项目里，编排标题时用哪种大小写是之前定下的？",
+    "unrelated": "在另一个食谱索引项目里，打印标题时用多大字号是之前定下的？"
+  },
+  {
+    "topic": "地形测量搬站",
+    "summary": "每次搬站前先用已知后视点复核高程",
+    "source": "统一使用已知后视点在每次搬站前复核高程",
+    "query": "On a new topographic survey, which check did we agree on before each station move?",
+    "unrelated": "On a new topographic survey, which tripod height did we agree on for station moves?"
+  },
+  {
+    "topic": "Jazz ballad rehearsals",
+    "summary": "Ballads use brushes until the final chorus",
+    "source": "Always use brushes on ballads until the final chorus",
+    "query": "在另一个爵士排练项目里，之前说好抒情曲最后一段副歌前用哪种敲击工具？",
+    "unrelated": "在另一个爵士排练项目里，之前说好抒情曲最后一段副歌前用多快的速度？"
+  }
+]

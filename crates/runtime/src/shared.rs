@@ -5,6 +5,7 @@ mod actions;
 mod cache;
 mod coverage;
 mod english;
+mod facets;
 pub(crate) use cache::ScoreCache;
 mod matching;
 #[cfg(feature = "workbench")]
@@ -30,6 +31,13 @@ CREATE TABLE IF NOT EXISTS shared_grant(
  id INTEGER PRIMARY KEY, review INTEGER NOT NULL REFERENCES pattern_review(id),
  target TEXT NOT NULL, channel TEXT NOT NULL, trigger_text TEXT NOT NULL, summary TEXT NOT NULL,
  reference TEXT NOT NULL UNIQUE, member INTEGER, created INTEGER NOT NULL, revoked INTEGER);
+CREATE TABLE IF NOT EXISTS shared_facets(
+ grant_id INTEGER PRIMARY KEY REFERENCES shared_grant(id) ON DELETE CASCADE,
+ identity BLOB NOT NULL, probe BLOB NOT NULL, data BLOB NOT NULL);
+CREATE TRIGGER IF NOT EXISTS shared_facets_revoke AFTER UPDATE OF revoked ON shared_grant
+ WHEN new.revoked IS NOT NULL BEGIN
+ DELETE FROM shared_facets WHERE grant_id=new.id;
+ END;
 CREATE TABLE IF NOT EXISTS shared_policy(
  grant_id INTEGER PRIMARY KEY REFERENCES shared_grant, semantic INTEGER NOT NULL DEFAULT 0,
  topic TEXT NOT NULL DEFAULT '');
@@ -105,7 +113,8 @@ fn eligible(db: &Connection, target: &str, channel: Channel, now: i64) -> Result
         "(SELECT NULL AS grant_id,0 AS semantic,'' AS topic)"
     };
     let mut q=db.prepare_cached(&format!("SELECT g.id,g.reference,g.trigger_text,g.summary,
-            g.member IS NOT NULL,coalesce(opt.semantic,0),coalesce(opt.topic,'')
+            g.member IS NOT NULL,coalesce(opt.semantic,0),coalesce(opt.topic,''),
+            CASE WHEN instr(p.fingerprint,':')=0 THEN p.id END
         FROM shared_grant g JOIN pattern_review p ON p.id=g.review
         LEFT JOIN {policy} opt ON opt.grant_id=g.id
         WHERE g.target=?1 AND g.channel=?2 AND g.revoked IS NULL AND p.state='active'
@@ -131,6 +140,18 @@ fn eligible(db: &Connection, target: &str, channel: Channel, now: i64) -> Result
     let mut rows = q.query(params![target, channel.name(), now])?;
     let mut rules = vec![];
     while let Some(row) = rows.next()? {
+        if let Some(review) = row.get::<_, Option<i64>>(7)? {
+            #[cfg(feature = "workbench")]
+            if !crate::library::patterns::legacy_available(db, now, review).unwrap_or(false) {
+                continue;
+            }
+            #[cfg(not(feature = "workbench"))]
+            {
+                // This build cannot reconstruct V1 approval fingerprints.
+                let _ = review;
+                continue;
+            }
+        }
         let mut pinned = db.prepare_cached(
             "SELECT r.project,s.repository FROM shared_support s
              JOIN source_record r ON r.occurrence=s.occurrence WHERE s.grant_id=?",

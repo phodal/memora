@@ -141,7 +141,10 @@ impl Mode {
 }
 
 #[derive(Default)]
-struct Groups(BTreeMap<(String, String), BTreeMap<PathBuf, Evidence>>);
+struct Groups(
+    BTreeMap<(String, String), BTreeMap<PathBuf, Evidence>>,
+    BTreeMap<i64, Vec<String>>,
+);
 impl Groups {
     fn add(
         &mut self,
@@ -163,7 +166,24 @@ impl Groups {
         if session.is_empty() {
             return Ok(());
         }
-        let claims = extract::claims(&text, mode);
+        let claims = if matches!(mode, Mode::Legacy) {
+            let quotes = extract::quotes(&text);
+            let Some(&first) = quotes.first() else {
+                return Ok(());
+            };
+            let id: i64 = row.get(4)?;
+            self.1
+                .insert(id, quotes.into_iter().map(str::to_owned).collect());
+            legacy::approved(db, row)?
+                .into_iter()
+                .map(|(kind, content)| (kind, content, first))
+                .collect::<Vec<_>>()
+        } else {
+            extract::claims(&text, mode)
+                .into_iter()
+                .map(|(k, c, q)| (k.to_owned(), c, q))
+                .collect()
+        };
         for (kind, content, quote) in claims {
             let occurrence: i64 = row.get(4)?;
             let approval = if row.get::<_, bool>(9)? {
@@ -191,7 +211,7 @@ impl Groups {
                 None
             };
             // Keep one stable supporting turn per repository, even with many worktrees.
-            let entry = self.0.entry((kind.into(), content)).or_default();
+            let entry = self.0.entry((kind.clone(), content)).or_default();
 
             if entry.get(repo).is_some_and(|old| {
                 (old.memory.is_none(), old.occurrence) <= (approval.is_none(), occurrence)
@@ -209,7 +229,7 @@ impl Groups {
                     position: row.get(3)?,
                     occurrence,
                     quote: quote.into(),
-                    kind: kind.into(),
+                    kind,
                     document: row.get(6)?,
                     memory: approval.map(|a| a.0),
                     version: approval.and_then(|a| a.1),
@@ -219,7 +239,11 @@ impl Groups {
         }
         Ok(())
     }
-    fn finish(self, mode: Mode, mut singles: Option<&mut Vec<Evidence>>) -> Result<Vec<Pattern>> {
+    fn finish(
+        self,
+        legacy_key: Option<&str>,
+        mut singles: Option<&mut Vec<Evidence>>,
+    ) -> Result<Vec<Pattern>> {
         let mut items = vec![];
         for ((kind, content), by_repo) in self.0 {
             if by_repo.len() < 2 {
@@ -241,13 +265,17 @@ impl Groups {
             if ready {
                 evidence.retain(|e| e.memory.is_some());
             }
-            let digest = blake3::hash(&serde_json::to_vec(&(&kind, &content, &evidence))?);
+            let key = if let Some(key) = legacy_key {
+                if !ready || !legacy::matches(&self.1, &mut evidence, &kind, &content, key)? {
+                    continue;
+                }
+                key.to_owned()
+            } else {
+                let digest = blake3::hash(&serde_json::to_vec(&(&kind, &content, &evidence))?);
+                format!("exact:{digest}")
+            };
             items.push(Pattern {
-                key: if matches!(mode, Mode::Legacy) {
-                    digest.to_hex().to_string()
-                } else {
-                    format!("exact:{digest}")
-                },
+                key,
                 semantic: false,
                 group: None,
                 kind,
@@ -312,7 +340,7 @@ fn candidates(
         "请至少选择两个不同项目，同一仓库的工作目录只算一个项目"
     );
     let mut pool = Vec::new();
-    let mut items = groups.finish(mode, (!matches!(mode, Mode::Exact)).then_some(&mut pool))?;
+    let mut items = groups.finish(None, (!matches!(mode, Mode::Exact)).then_some(&mut pool))?;
     let info = match mode {
         Mode::Verified => discovery.verification.review(db, pool, scan, &mut items)?,
         Mode::Semantic => {
@@ -327,15 +355,25 @@ fn candidates(
 // Replay only the pinned occurrences. A replacement, missing repository or
 // loss of a single cited turn invalidates that exact approval.
 fn saved(db: &Connection, now: i64) -> Result<Vec<Pattern>> {
+    replay(db, now, None)
+}
+
+// Restrict service-side verification to the exact legacy approval being
+// delivered. Do not replay unrelated projects or invoke a model.
+pub(crate) fn legacy_available(db: &Connection, now: i64, review: i64) -> Result<bool> {
+    Ok(!replay(db, now, Some(review))?.is_empty())
+}
+
+fn replay(db: &Connection, now: i64, review: Option<i64>) -> Result<Vec<Pattern>> {
     let mut reviews = db.prepare(
         "SELECT fingerprint,occurrences,id FROM pattern_review
          WHERE id IN (SELECT max(id) FROM pattern_review GROUP BY fingerprint)
-         AND state='active' ORDER BY id DESC",
+         AND (?1 IS NULL OR id=?1) AND state='active' ORDER BY id DESC",
     )?;
     let mut query = db.prepare(&format!(
         "{ELIGIBLE} AND r.occurrence IN (SELECT value FROM json_each(?2))"
     ))?;
-    let mut rows = reviews.query([])?;
+    let mut rows = reviews.query([review])?;
     let mut items = vec![];
     while let Some(review) = rows.next()? {
         let key: String = review.get(0)?;
@@ -381,7 +419,7 @@ fn saved(db: &Connection, now: i64) -> Result<Vec<Pattern>> {
                 .transpose()?
         } else {
             groups
-                .finish(mode, None)?
+                .finish(matches!(mode, Mode::Legacy).then_some(key.as_str()), None)?
                 .into_iter()
                 .find(|p| p.key == key)
         };
@@ -513,6 +551,10 @@ impl Workbench {
             TransactionBehavior::Deferred
         })?;
         let mut items = saved(&tx, now)?;
+        tx.execute_batch(crate::shared::SCHEMA)?;
+        // Management only. Never put these placeholders in saved(), which
+        // also authorizes new grants and membership changes.
+        legacy::include_suspended(&tx, &mut items)?;
         if let Some(key) = revoke {
             let index = items
                 .iter()
@@ -520,7 +562,6 @@ impl Workbench {
                 .ok_or_else(|| anyhow::anyhow!("记忆已失效，请刷新"))?;
             items.remove(index).record(&tx, "revoked", now)?;
         }
-        tx.execute_batch(crate::shared::SCHEMA)?;
         let grants = grant::list(&tx, &items)?;
         let projects = scope::projects(&tx)?;
         tx.commit()?;

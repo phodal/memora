@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "五弦班卓琴调音",
+    "summary": "五弦班卓琴调音时以开放G调为标准。",
+    "source": "统一使用开放G调给五弦班卓琴调音。",
+    "query": "Which tuning did we agree on for the five-string banjo on our last recording?",
+    "unrelated": "What string gauges did we settle on for the five-string banjo on our last recording?"
+  },
+  {
+    "topic": "Apple orchard pruning",
+    "summary": "Heading cuts are made 5 mm above an outward-facing bud.",
+    "source": "Always use a point 5 mm above an outward-facing bud for apple tree heading cuts.",
+    "query": "上次修剪另一片苹果园时，我们约定短截的切口选在哪里？",
+    "unrelated": "上次修剪另一片苹果园时，我们约定用什么方法给剪刀消毒？"
+  },
+  {
+    "topic": "木刻套色定位",
+    "summary": "多色木刻套印时采用三点定位法。",
+    "source": "统一使用三点定位法对齐多色木刻的各版。",
+    "query": "How did we agree to register the color blocks for the previous woodcut series?",
+    "unrelated": "What printing order did we agree on for the color blocks in the previous series?"
+  },
+  {
+    "topic": "Antique clock restoration",
+    "summary": "Removed clock wheels are stored in numbered compartments in removal order.",
+    "source": "Always use numbered compartments to store clock wheels in removal order.",
+    "query": "上次修复另一座古董钟时，我们约定怎样收纳拆下来的齿轮？",
+    "unrelated": "上次修复另一座古董钟时，我们约定怎样检查齿轮的磨损程度？"
+  },
+  {
+    "topic": "公路计时赛配速",
+    "summary": "公路个人计时赛以三秒平均功率作为配速依据。",
+    "source": "统一使用三秒平均功率控制公路个人计时赛的配速。",
+    "query": "Which power metric did we agree to pace by in the previous road time trial?",
+    "unrelated": "How did we agree to calibrate the power meter before the previous road time trial?"
+  },
+  {
+    "topic": "Animation storyboard numbering",
+    "summary": "Storyboard shots are numbered in increments of ten.",
+    "source": "Always use increments of ten when numbering storyboard shots.",
+    "query": "上一部动画制作分镜时，我们约定镜头编号怎么递增？",
+    "unrelated": "上一部动画制作分镜时，我们约定镜头编号写在画框的哪个位置？"
+  }
+]
