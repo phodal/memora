@@ -79,7 +79,7 @@ impl Folder {
 
 // Group only for presentation. Never use the Git common directory to grant
 // access to another working tree or to route a message to a different cwd.
-fn repository(dir: &Path) -> PathBuf {
+pub fn repository(dir: &Path) -> PathBuf {
     for root in dir.ancestors() {
         let git = root.join(".git");
         if git.is_dir() {
@@ -169,7 +169,7 @@ fn header(file: &Path, agent: &str) -> Result<Option<(String, String)>> {
     Ok(None)
 }
 
-pub(crate) fn managed(agent: &str, file: &Path) -> bool {
+pub fn managed(agent: &str, file: &Path) -> bool {
     (agent == "opencode" && file.extension().is_some_and(|x| x == "db"))
         || (file.extension().is_some_and(|x| x == "jsonl")
             && !file
@@ -264,12 +264,17 @@ impl Builder {
     }
 }
 
-pub fn discover(db: &Connection, home: &Path, registered: &[String]) -> Result<Catalog> {
+pub fn ensure_schema(db: &Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS session_catalog(
         agent TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,cwd TEXT NOT NULL,
         native_id TEXT NOT NULL,PRIMARY KEY(agent,path));",
     )?;
+    Ok(())
+}
+
+pub fn discover(db: &Connection, home: &Path, registered: &[String]) -> Result<Catalog> {
+    ensure_schema(db)?;
     let canonical_home = home.canonicalize().unwrap_or_else(|_| home.into());
     let home = canonical_home.as_path();
     let mut b = Builder::default();

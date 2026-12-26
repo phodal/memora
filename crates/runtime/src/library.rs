@@ -1,4 +1,5 @@
 //! Human-only navigation and explicit session discovery.
+pub(crate) mod patterns;
 mod sessions;
 use anyhow::{Context, Result, ensure};
 use memora_memory::{query, store::LIBRARY_GLOBAL};

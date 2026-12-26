@@ -47,7 +47,7 @@ async function showCatalog(notice = '') {
     const names = Object.keys(totals).sort((a,b) => Object.keys(agents).indexOf(a) - Object.keys(agents).indexOf(b));
     feed.innerHTML = `<section class="sessionPicker">
       <div class="pickerHeading line"><h1>本机会话</h1>
-        <div class="pickerActions"><button id="rescanSessions">${icon('refresh')}重新扫描</button>
+        <div class="pickerActions"><button id="savedPatterns">跨项目记忆</button><button id="rescanSessions">${icon('refresh')}重新扫描</button>
           <button id="leaveCatalog" aria-label="关闭会话目录">${icon('x')}</button></div>
       </div>
       <p class="catalogSummary"><b>${groups.size}</b> 个项目 · <b>${fmt(total)}</b> 个会话 · ${multi} 个多工具目录</p>
@@ -57,11 +57,21 @@ async function showCatalog(notice = '') {
       <div class="catalogList scroll" id="catalogList"></div>
       <div class="pickerFoot line">
         <div><strong id="selectionCount"></strong><small id="catalogNote" role="status"></small></div>
+        <button class="secondary" id="findPatterns" hidden>提炼共同经验</button>
         <button class="primary" id="importSelected">${icon('down')}导入所选会话</button>
       </div></section>`;
     const note = $('catalogNote'), submit = $('importSelected'), list = $('catalogList');
     note.textContent = notice || (errors ? `${errors} 个来源读取失败。` : '') +
       (skipped ? `${fmt(skipped)} 条来源未定位到可用目录。 ` : '') + '仅导入本机，不自动采纳。';
+    const picker = feed.querySelector('.sessionPicker');
+    const extract = $('findPatterns');
+    const selectedFolders = () => [...selected].map(i => folders[i]);
+    function allowExtraction() {
+      const chosen = selectedFolders();
+      extract.hidden = !chosen.every(f => f.imported) || new Set(chosen.map(f => f.repository)).size < 2;
+    }
+    $('savedPatterns').onclick = () => showPatterns(picker, seq, []);
+    extract.onclick = () => showPatterns(picker, seq, selectedFolders().map(f => f.path));
     $('leaveCatalog').onclick = () => back().catch(showError);
     $('rescanSessions').onclick = () => showCatalog();
     $('pickManually').onclick = pickFolder;
@@ -69,6 +79,7 @@ async function showCatalog(notice = '') {
       const count = [...selected].reduce((n,i) => n + folders[i].sessions, 0);
       $('selectionCount').textContent = selected.size ? `已选 ${selected.size} 个目录 · ${fmt(count)} 个会话` : '选择要导入或更新的工作目录';
       submit.disabled = !selected.size;
+      allowExtraction();
     }
     function render() {
       const term = $('findSessionFolder').value.trim().toLowerCase();
@@ -117,6 +128,7 @@ async function showCatalog(notice = '') {
     };
     function busy(value) {
       list.inert = value;
+      extract.disabled = $('savedPatterns').disabled = value;
       $('rescanSessions').disabled = $('pickManually').disabled = value;
       submit.disabled = value || !selected.size;
     }
@@ -136,6 +148,11 @@ async function showCatalog(notice = '') {
       const warning = failed.length ? ` · ${failed.length} 个目录有错误` : '';
       $('selectionCount').textContent = `写入 ${fmt(sum('messages'))} 条消息 · ${fmt(sum('unchanged'))} 个来源无变化${warning}`;
       note.textContent = failed.length ? failed.map(r => r.error || `${r.errors} 个来源读取失败`).join('，') : '可在全局记忆中搜索，或进入项目查看会话原文。';
+      for (const f of folders) {
+        if (rows.some(r => r.path === f.path && !r.error && !r.errors)) f.imported = true;
+      }
+      extract.disabled = $('savedPatterns').disabled = false;
+      allowExtraction();
       submit.disabled = false;
       submit.textContent = '查看全部记录';
       submit.onclick = () => {
@@ -168,4 +185,93 @@ async function showCatalog(notice = '') {
     feed.innerHTML = `<section class="startCard"><p role="alert">${esc(e.message)}</p><button id="retryCatalog">返回</button></section>`;
     $('retryCatalog').onclick = () => back().catch(showError);
   }
+}
+
+async function showPatterns(picker, seq, paths) {
+  const saved = !paths.length;
+  const panel = document.createElement('section');
+  panel.className = 'sessionPicker patterns';
+  panel.innerHTML = `<div class="pickerHeading line">
+    <h1>${saved ? '跨项目记忆' : '共同经验'}</h1><button id="backToPicker">返回会话目录</button>
+    </div><p class="catalogSummary">${saved ? '仅展示来源仍然有效的已采纳记忆。' :
+      `已选 ${paths.length} 个目录。仅在本机比对不同项目中的用户发言。`} 跨项目记忆仅在本机查看，不自动提供给 Agent。</p>
+    <div class="catalogList scroll" id="patternList"></div>
+    <div class="pickerFoot" id="patternNote" role="status"></div>`;
+  picker.replaceWith(panel);
+  const list = $('patternList'), note = $('patternNote');
+  $('backToPicker').onclick = () => panel.replaceWith(picker);
+  const kinds = {preference:'偏好',decision:'决策',constraint:'约束',procedural:'工作方法'};
+  const filename = path => path.split(/[\\/]/).pop();
+  async function refresh(op, args) {
+    list.inert = true;
+    note.textContent = '正在核对来源…';
+    try {
+      const {items, projects = []} = await api(op, args);
+      function scope(item, i) {
+        if (!saved) return '';
+        if (!item.group) return '<small>适用范围 · 个人</small>';
+        const members = item.group.members;
+        const options = [...new Set([...members,...projects])];
+        return `<details class="patternGroup"><summary>适用范围 · 项目组（${members.length}）</summary>
+          <small>调整范围不会授予 Agent 访问权限。</small>
+          ${options.map((path,j) => `<button data-pattern="${i}" data-member="${j}" title="${esc(path)}">
+            ${members.includes(path) ? '移出' : '加入'} · ${esc(filename(path))}</button>`).join('')}</details>`;
+      }
+      if (seq !== feedSeq || !panel.isConnected) return;
+      list.innerHTML = items.map((item, i) => `<article class="patternCard">
+        <div class="line"><small>${kinds[item.kind]} · ${item.evidence.length} 个项目</small>
+          <small>${item.state === 'active' ? '已采纳' : item.state === 'lead' ? '待项目确认' : '待审核'}</small></div>
+        <h2>${esc(item.content)}</h2>
+        ${item.evidence.map((e,j) => `<div class="patternSource">
+          ${agentIcon(e.agent)}<span><b title="${esc(e.project)}">${esc(filename(e.project))}</b> · ${actor(e.agent)}
+          <button class="link" data-pattern="${i}" data-context="${j}" title="${esc(e.path)} · ${esc(e.position)}">查看上下文</button>
+          <q>${esc(e.quote)}</q>
+          ${e.memory ? `<small>已采纳为项目记忆 #${e.memory}</small>` : `<button class="link" data-pattern="${i}" data-local="${j}">采纳为项目记忆</button>`}</span></div>`).join('')}
+        ${scope(item,i)}<div class="patternActions">${saved ? `<button data-revoke="${i}">撤销采纳</button>` :
+          item.state === 'active' ? '' : `<button data-decline="${i}">忽略</button>${item.state === 'lead' ? '' : `<button data-accept="${i}" data-group>采纳到来源项目组</button><button class="primary" data-accept="${i}">采纳为个人记忆</button>`}`}</div>
+      </article>`).join('') || empty('inbox',saved ? '暂无已采纳的跨项目记忆' : '没有可审核的共同经验',
+        saved ? '选择两个已导入的项目，提炼共同经验。' : '只保留至少两个项目中重复出现的明确要求。');
+      note.textContent = saved ? `共 ${items.length} 条跨项目记忆` :
+        `${items.filter(i => i.state === 'lead').length} 条线索 · 至少两个项目采纳后才能跨项目审核`;
+      list.onclick = e => {
+        const b = e.target.closest('button');
+        if (!b || list.inert) return;
+        const {revoke, accept, decline, pattern, context, local, member} = b.dataset;
+        if (member != null) {
+          const {key, group:{members,revision}} = items[pattern];
+          const project = [...new Set([...members,...projects])][member];
+          return refresh('pattern_member', {key, project, revision, member:!members.includes(project)});
+        }
+        if (local != null) {
+          const item = items[pattern], source = item.evidence[local];
+          if (confirm(`在 ${source.project} 采纳「${item.content}」？该项目的 Agent 将可以召回这条摘要。`))
+            refresh('confirm_pattern_source', {paths,key:item.key,occurrence:source.occurrence});
+          return;
+        }
+        if (context != null) {
+          const e = items[pattern].evidence[context];
+          const dialog = $('dialog');
+          if (dialog.open) return;
+          dialog.innerHTML = '<h2>会话上下文</h2><div class="patternWindow">正在核对来源…</div><div class="buttons"><button id="closeContext">返回审核</button></div>';
+          $('closeContext').onclick = () => dialog.close();
+          const target = dialog.querySelector('.patternWindow');
+          dialog.showModal();
+          api('detail', {id:e.document, occurrence:e.occurrence}, e.workspace).then(({session}) => {
+            target.innerHTML = session.messages.map((m,k) =>
+              `<div class="sessionMessage ${k === session.matched ? 'current' : ''}"><b>${esc(roles[m.role])} · 第 ${m.number} 条</b><div class="bodyText">${esc(m.content)}</div></div>`).join('') +
+              `<small>${esc(filename(e.path))} · ${esc(e.position)}</small>`;
+            target.querySelector('.current')?.scrollIntoView({block:'center'});
+          }).catch(err => { target.textContent = err.message; });
+          return;
+        }
+        if (revoke != null) return refresh('revoke_pattern', {key:items[revoke].key});
+        refresh('review_pattern', {paths, key:items[accept ?? decline].key, approve:accept != null, grouped:b.hasAttribute('data-group')});
+      };
+      list.inert = false;
+    } catch (e) {
+      list.replaceChildren();
+      note.textContent = e.message;
+    }
+  }
+  await refresh(saved ? 'saved_patterns' : 'session_patterns', saved ? {} : {paths});
 }

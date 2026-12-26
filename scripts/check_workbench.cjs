@@ -264,7 +264,7 @@ async function check() {
     fs.mkdirSync(sessions, { recursive: true });
     fs.writeFileSync(join(sessions, 'review.jsonl'), [
       {type: 'session_meta', payload: {cwd: fs.realpathSync(third)}},
-      ...['自动生效的建议', '初步讨论', '第三条', '第四条', '第五条', '第六条', '最终保留人工审核'].map(
+      ...['自动生效的建议', '初步讨论', '请使用真实环境验证改动', '第四条', '第五条', '第六条', '最终保留人工审核'].map(
         (content, index) => ({type: 'response_item', payload: {type: 'message', role: index % 2 ? 'assistant' : 'user', content}})),
     ].map(row => JSON.stringify(row)).join('\n') + '\n');
     await page.locator('#home').click();
@@ -291,7 +291,7 @@ async function check() {
     fs.mkdirSync(fourth);
     fs.mkdirSync(claude, { recursive: true });
     fs.writeFileSync(join(claude, '1.jsonl'), [
-      {type:'queue-operation'}, {type:'user',cwd:fourth,sessionId:'s1',message:{role:'user',content:'delta proof'}},
+      {type:'queue-operation'}, {type:'user',cwd:fourth,sessionId:'s1',message:{role:'user',content:'delta proof。请用真实数据测试新版本'}},
     ].map(row => JSON.stringify(row)).join('\n') + '\n');
     await click('发现会话');
     await page.locator('#catalogList [data-dir]').first().waitFor();
@@ -305,6 +305,29 @@ async function check() {
     await click('导入所选会话');
     await button('查看全部记录').waitFor();
     assert.match(await page.locator('#selectionCount').textContent(), /写入 1 条消息 · 1 个来源无变化/);
+    await click('提炼共同经验');
+    await page.locator('.patternCard').waitFor();
+    assert.equal(await page.locator('.patternSource').count(), 2);
+    assert(await page.locator('.sessionPicker').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await page.locator('[data-context]').first().click();
+    await page.locator('.patternWindow .current').filter({hasText:'真实'}).waitFor();
+    await click('返回审核');
+    assert.equal(await page.locator('[data-accept]').count(), 0);
+    for (let n = 2; n > 0; n--) {
+      page.once('dialog', d => d.accept());
+      await page.locator('[data-local]').first().click();
+      await page.waitForFunction(n => document.querySelectorAll('[data-local]').length === n - 1, n);
+    }
+    await click('采纳到来源项目组');
+    await page.locator('.patternCard').getByText('已采纳',{exact:true}).waitFor();
+    await click('返回会话目录');
+    await click('跨项目记忆');
+    await page.locator('.patternGroup summary').click();
+    await page.locator('[data-member]').filter({hasText:'移出'}).first().click();
+    await page.locator('.patternGroup summary').filter({hasText:'（1）'}).waitFor();
+    await click('撤销采纳');
+    await page.getByText('暂无已采纳的跨项目记忆').waitFor();
+    await click('返回会话目录');
     await click('查看全部记录');
     await page.locator('.entryText').filter({hasText:'delta proof'}).waitFor();
     await click('发现会话');

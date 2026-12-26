@@ -124,14 +124,14 @@ if (key) {
   sessionStorage.setItem('session', key);
   history.replaceState(null, '', '/');
 }
-async function api(op, data = {}) {
+async function api(op, data = {}, scope = projectId) {
   const send = async (timeoutMs) => {
     const r = await fetch('/api', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Memora': key || '',
-        ...(Number.isInteger(projectId) ? { 'X-Memora-Project': String(projectId) } : {}),
+        ...(Number.isInteger(scope) ? { 'X-Memora-Project': String(scope) } : {}),
       },
       body: JSON.stringify({ op, ...data }),
       ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),

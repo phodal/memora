@@ -22,7 +22,7 @@ impl SessionBatch {
     pub fn status(&self) -> Value {
         json!(*self.0.lock().unwrap())
     }
-    fn idle(&self) -> Result<()> {
+    pub(super) fn idle(&self) -> Result<()> {
         ensure!(!self.0.lock().unwrap().running, "正在导入会话，请稍候");
         Ok(())
     }

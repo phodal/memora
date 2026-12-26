@@ -1,3 +1,4 @@
+mod patterns;
 use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -7,6 +8,9 @@ pub(in crate::studio) struct Discovery {
     pub(super) open: bool,
     serial: u64,
     catalog: Value,
+    patterns: Option<Value>,
+    context: Option<(i64, Value)>,
+    saved: bool,
     selected: BTreeSet<String>,
     confirm: Option<String>,
     busy: bool,
@@ -128,7 +132,10 @@ impl Studio {
                             }
                         }
                     }
-                    d.selected.clear();
+                    d.selected.retain(|path| {
+                        rows.iter()
+                            .any(|r| r["path"] == *path && r["error"].is_null() && r["errors"] == 0)
+                    });
                     self.view = "records";
                     self.page_offset = 0;
                     self.load_projects(false, cx);
@@ -171,6 +178,9 @@ impl Studio {
 
     pub(super) fn session_picker(&self, p: Palette, cx: &mut Context<Self>) -> gpui_kit::Div {
         let d = &self.discovery;
+        if let Some(data) = &d.patterns {
+            return self.pattern_cards(data, p, cx);
+        }
         let mut marks = theme::h(10.);
         if let Some(agents) = d.catalog["agents"].as_object() {
             for (agent, n) in agents {
@@ -191,6 +201,17 @@ impl Studio {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
+        let chosen = folders
+            .iter()
+            .filter(|f| d.selected.contains(f["path"].as_str().unwrap_or_default()))
+            .collect::<Vec<_>>();
+        let can_extract = chosen.iter().all(|f| f["imported"] == true)
+            && chosen
+                .iter()
+                .filter_map(|f| f["repository"].as_str())
+                .collect::<BTreeSet<_>>()
+                .len()
+                >= 2;
         let home = d.catalog["home"].as_str().unwrap_or_default();
         let local_label = |path: &str| {
             path.strip_prefix(home)
@@ -303,6 +324,8 @@ impl Studio {
                         )
                         .flex_1(),
                     )
+                    .child(theme::button("saved-patterns","跨项目记忆",Btn::Secondary,p)
+                        .on_click(cx.listener(|this,_,_,cx|this.request_patterns(json!({"op":"saved_patterns"}),true,cx))))
                     .child(
                         theme::icon_button(
                             "rescan-sessions",
@@ -330,6 +353,8 @@ impl Studio {
             .child(
                 theme::h(10.)
                     .child(theme::muted(d.note.clone(), p).flex_1())
+                    .when(can_extract, |row|row.child(theme::button("find-patterns","提炼共同经验",Btn::Secondary,p)
+                        .on_click(cx.listener(|this,_,_,cx|this.request_patterns(json!({"op":"session_patterns","paths":this.discovery.selected}),false,cx)))))
                     .child(
                         theme::button(
                             "import-sessions",
