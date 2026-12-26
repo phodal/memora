@@ -20,7 +20,7 @@ CREATE TRIGGER IF NOT EXISTS shared_vectors_revoke AFTER UPDATE OF revoked ON sh
 
 pub(super) struct Vectors {
     pub original: [Unit; 3],
-    pub contextual: Option<Unit>,
+    pub contextual: Option<[Unit; 2]>,
 }
 
 impl Vectors {
@@ -28,7 +28,7 @@ impl Vectors {
         // Both callers check the exact vector count before decoding.
         Self {
             original: std::array::from_fn(|_| rows.next().unwrap()),
-            contextual: contextual.then(|| rows.next().unwrap()),
+            contextual: contextual.then(|| std::array::from_fn(|_| rows.next().unwrap())),
         }
     }
 }
@@ -41,7 +41,7 @@ struct Entry {
 fn identity(port: u16, rule: &Rule) -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
     if rule.english() {
-        hash.update(b"shared-v2-zh-context");
+        hash.update(b"shared-v3-purpose");
     } else {
         hash.update(b"shared-v1");
     }
@@ -68,7 +68,7 @@ fn read(db: &Connection, port: u16, rule: &Rule) -> Option<Entry> {
         })
         .ok()?;
     let contextual = rule.english();
-    let count = if contextual { 4 } else { 3 };
+    let count = if contextual { 5 } else { 3 };
     if raw.len() != count * DIM * 4 || probe.len() != DIM * 4 {
         return None;
     }
@@ -103,7 +103,7 @@ fn publish(db: &Connection, port: u16, probe: &Unit, updates: &[(&Rule, &Vectors
         let bytes = vectors
             .original
             .iter()
-            .chain(&vectors.contextual)
+            .chain(vectors.contextual.iter().flatten())
             .flat_map(Unit::bytes)
             .collect::<Vec<_>>();
         tx.execute(
@@ -138,6 +138,51 @@ pub(super) fn encode(
     })
 }
 
+// A user may ask about the qualifying event or the desired outcome, not
+// the name of the rule. Only derive this view from the approved wording.
+#[derive(Clone, Copy)]
+pub(super) enum Focus<'a> {
+    Event(&'a str),
+    Goal(&'a str),
+    Action(&'a str),
+}
+
+impl Focus<'_> {
+    fn text(self) -> String {
+        match self {
+            Self::Event(text) => text.to_owned(),
+            Self::Goal(text) => format!("目标：{text}"),
+            Self::Action(text) => format!("开发任务：{text}"),
+        }
+    }
+}
+
+pub(super) fn focus(summary: &str) -> Focus<'_> {
+    let lower = summary.to_ascii_lowercase();
+    for sep in [
+        " whenever ",
+        " when ",
+        " before ",
+        " after ",
+        " during ",
+        " to ",
+        " for ",
+    ] {
+        if let Some((prefix, suffix)) = lower.rsplit_once(sep)
+            && !prefix.ends_with(" not")
+            && suffix.split_whitespace().count() >= 3
+        {
+            let text = &summary[summary.len() - suffix.len()..];
+            return if sep == " to " {
+                Focus::Goal(text)
+            } else {
+                Focus::Event(text)
+            };
+        }
+    }
+    Focus::Action(summary)
+}
+
 fn batch(
     db: &Connection,
     port: u16,
@@ -148,16 +193,19 @@ fn batch(
     let start = Instant::now();
     let mut cached = rules.iter().map(|r| read(db, port, r)).collect::<Vec<_>>();
     loop {
-        // Allocate the two formatted strings only on misses, including retries.
+        // Allocate the formatted strings only on misses, including retries.
         let statements = rules
             .iter()
             .zip(&cached)
             .filter(|(_, hit)| hit.is_none())
             .map(|(r, _)| {
                 let statement = format!("{} — {}", r.condition, r.content);
-                let contextual = r
-                    .english()
-                    .then(|| format!("适用条件：{}。工作约定：{}", r.condition, r.content));
+                let contextual = r.english().then(|| {
+                    [
+                        format!("适用条件：{}。工作约定：{}", r.condition, r.content),
+                        focus(&r.content).text(),
+                    ]
+                });
                 (r, statement, contextual)
             })
             .collect::<Vec<_>>();
@@ -169,7 +217,7 @@ fn batch(
                 text.as_str(),
                 rule.content.as_str(),
             ]);
-            inputs.extend(contextual.as_deref());
+            inputs.extend(contextual.iter().flatten().map(String::as_str));
         }
         let remaining = BUDGET.saturating_sub(start.elapsed());
         ensure!(!remaining.is_zero(), "shared embedding deadline");
@@ -242,6 +290,22 @@ mod tests {
     }
 
     #[test]
+    fn purpose_keeps_the_approved_text_and_ignores_short_suffixes() {
+        assert_eq!(
+            focus("Review BEFORE changing the API").text(),
+            "changing the API"
+        );
+        assert_eq!(
+            focus("Check inputs to prevent bad imports").text(),
+            "目标：prevent bad imports"
+        );
+        assert_eq!(
+            focus("Review before release").text(),
+            "开发任务：Review before release"
+        );
+    }
+
+    #[test]
     fn only_current_grant_vectors_are_reused_and_a_model_change_rebuilds_once() -> Result<()> {
         let (db, rule) = fixture()?;
         batch(&db, 123, &["first"], &[&rule], |texts, _| {
@@ -253,7 +317,8 @@ mod tests {
                     "before merge",
                     "before merge — Run the checks",
                     "Run the checks",
-                    "适用条件：before merge。工作约定：Run the checks"
+                    "适用条件：before merge。工作约定：Run the checks",
+                    "开发任务：Run the checks"
                 ]
             );
             encoded(texts, 0)
@@ -290,13 +355,19 @@ mod tests {
             counts.push(texts.len());
             encoded(texts, 1)
         })?;
-        assert_eq!(counts, [2, 6]);
+        assert_eq!(counts, [2, 7]);
         assert_eq!(vectors[0].original[2].values()[1], 1.);
         assert_eq!(
             read(&db, 123, &rule).unwrap().vectors.original[0].values()[1],
             1.
         );
-        db.execute("UPDATE shared_vectors SET vectors=zeroblob(16384)", [])?;
+        // An old four-vector entry is a miss even if its identity is supplied.
+        db.execute(
+            "UPDATE shared_vectors SET vectors=substr(vectors,1,16384)",
+            [],
+        )?;
+        assert!(read(&db, 123, &rule).is_none());
+        db.execute("UPDATE shared_vectors SET vectors=zeroblob(20480)", [])?;
         assert!(read(&db, 123, &rule).is_none());
         Ok(())
     }
@@ -328,7 +399,8 @@ mod tests {
                     "deploy",
                     "deploy — Take a backup",
                     "Take a backup",
-                    "适用条件：deploy。工作约定：Take a backup"
+                    "适用条件：deploy。工作约定：Take a backup",
+                    "开发任务：Take a backup"
                 ]
             );
             let mut out = encoded(&texts[..2], 0)?;
@@ -355,17 +427,17 @@ mod tests {
             content: "需要评审".into(),
             ..first.clone()
         };
-        for n in [9, 2] {
+        for n in [10, 2] {
             let (_, hits) = batch(&db, 123, &["query"], &[&first, &second], |texts, _| {
                 assert_eq!(texts.len(), n);
                 let mut rows = encoded(&texts[..2], 0)?;
-                if n == 9 {
-                    rows.extend(encoded(&texts[2..6], 1)?);
-                    rows.extend(encoded(&texts[6..], 2)?);
+                if n == 10 {
+                    rows.extend(encoded(&texts[2..7], 1)?);
+                    rows.extend(encoded(&texts[7..], 2)?);
                 }
                 Ok(rows)
             })?;
-            assert_eq!(hits[0].contextual.as_ref().unwrap().values()[1], 1.);
+            assert_eq!(hits[0].contextual.as_ref().unwrap()[1].values()[1], 1.);
             assert_eq!(hits[1].original[0].values()[2], 1.);
             assert!(hits[1].contextual.is_none());
         }

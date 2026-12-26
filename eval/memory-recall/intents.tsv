@@ -1,105 +1,105 @@
-suite	group	query	expected	before	after
-dev	GH	系统交给客户之前需要怎么验证？	G	G	G
-dev	GH	交付的时候，验收该选什么环境？	G	G	G
-dev	GH	快发版了，验证功能时对数据有何要求？	G	-	-
-dev	GH	修好线上问题后如何确保这个错误不再发生？	H	-	-
-dev	GH	给缺陷打补丁要增加什么测试？	H	H	H
-dev	GH	修复一个 bug 后该怎么做回归验证？	H	H	H
-dev	GH	交付的验收标准和修复缺陷后的测试要求分别是什么？	GH	G	G
-dev	GH	怎样验证交付结果，同时避免修过的错误再次出现？	GH	G	G
-dev	GH	一是上线前选什么环境验收，二是修 bug 要加什么用例？	GH	-	H
-dev	GH	修复后的回归检查、交付前的验证各有什么约定？	GH	G	GH
-dev	GH	代码修复后如何防止问题复发？另外，交付前如何验收？	GH	G	G
-dev	GH	发版验收以及缺陷修复时的自动化测试有何规定	GH	H	GH
-dev	GH	怎么在开发环境启用详细日志？	-	-	-
-dev	GH	测试集的线性回归误差怎么计算？	-	-	-
-dev	GH	快递交付失败的短信应该怎么写？	-	-	-
-dev	GH	如何规划下周的排期和团队例会？	-	-	-
-dev	EF	刚刚把框架依赖升了一版，还要一起提交什么？	E	-	E
-dev	EF	变动了包的版本号，团队对锁文件怎么规定？	E	E	E
-dev	EF	用新版第三方库替换旧库时有哪些约定？	E	-	-
-dev	EF	重命名数据库里的列之前需要提前做什么？	F	F	F
-dev	EF	执行数据库迁移前怎么做好恢复准备？	F	F	F
-dev	EF	改表结构有哪些发布要求？	F	-	-
-dev	EF	升级第三方依赖和修改数据库结构时分别要做什么？	EF	F	EF
-dev	EF	这次既要调整数据库表，又要更新软件包版本，有哪些规范？	EF	-	E
-dev	EF	依赖版本调整、数据库迁移各有什么注意事项	EF	F	EF
-dev	EF	更新依赖时要提交哪些文件？执行表结构变更之前要准备什么？	EF	EF	EF
-dev	EF	准备更新依赖并且变更数据表，该先确认哪些事情？	EF	F	EF
-dev	EF	请列出数据库迁移以及升级依赖库的工作约定	EF	F	EF
-dev	EF	怎么查看哪些库没被引用？	-	-	-
-dev	EF	应用缓存命中率和查询吞吐率要怎么统计？	-	-	-
-dev	EF	升级操作系统需要多少磁盘空间？	-	-	-
-dev	EF	如何给已有数据库账户配置只读权限？	-	-	-
-dev	JKL	合并代码前要找人审查吗？	J	J	J
-dev	JKL	拉取请求合入主干之前有什么审批要求？	J	J	J
-dev	JKL	命令行参数变化后要同步维护什么文档？	K	K	K
-dev	JKL	给 CLI 增加一个开关需要更新说明书吗？	K	-	K
-dev	JKL	页面布局调整后应该提供哪些截图？	L	-	L
-dev	JKL	怎么展示移动端和桌面端的视觉改动？	L	L	L
-dev	JKL	合并前的代码审查和命令行帮助文档各有什么要求？	JK	J	JK
-dev	JKL	页面布局改动怎么截图，以及合并请求怎么审核？	JL	J	JL
-dev	JKL	更新命令行参数文档、检查界面布局分别有什么要求？	KL	K	KL
-dev	JKL	合并代码要谁审批？修改命令行选项要改什么文档？界面变动要附哪些截图？	JKL	JK	JKL
-dev	JKL	请说明代码评审、CLI 参数文档和页面布局截图三项要求	JKL	J	J
-dev	JKL	变更界面后要提供什么截图？另外如何估算工期？	L	-	L
-dev	JKL	如何为合并排序写一个基准测试？	-	-	-
-dev	JKL	如何在终端查看当前环境变量？	-	-	-
-dev	JKL	用什么软件压缩图片不会损失清晰度？	-	-	-
-dev	JKL	帮我设计新功能的定价方案和宣传计划。	-	-	-
-blind	GH	交付前验证的时候可以只用模拟数据吗？	G	G	G
-blind	GH	客户验收时运行在哪种环境里？	G	G	G
-blind	GH	发现缺陷并修正以后要增加哪类用例？	H	H	H
-blind	GH	怎么用测试确保同一个错误不会再犯？	H	H	H
-blind	GH	功能交付时的演示数据该怎么选？	G	-	-
-blind	GH	修一个 bug 之后怎么验证它不会反复出现？	H	H	H
-blind	GH	修完 bug 要补什么测试，以及交付的时候用什么环境？	GH	H	GH
-blind	GH	交付环节需要如何验证？这次还修了缺陷，要如何避免同样的问题再出现？	GH	G	G
-blind	GH	测试环境账号如何申请？	-	-	-
-blind	GH	交付人和验收人分别在哪里签字？	-	-	-
-blind	EF	更换库的版本以后，锁定依赖的文件也要更新吗？	E	E	E
-blind	EF	如何应对数据库新增字段的上线风险？	F	-	-
-blind	EF	给服务端装新版本的依赖需要提交什么？	E	E	E
-blind	EF	数据库的 schema 调整失败时怎样恢复？	F	F	F
-blind	EF	改动第三方包的版本后，要不要带上 lockfile？	E	E	E
-blind	EF	变更表和索引的结构之前怎么做准备？	F	F	F
-blind	EF	要升级数据库结构，还要升级项目依赖，需要提前准备和一并提交什么？	EF	F	EF
-blind	EF	更新软件依赖的版本、执行数据库结构变更的注意事项有哪些？	EF	F	EF
-blind	EF	什么工具能比较两个版本的源代码？	-	-	-
-blind	EF	数据库里如何快速统计订单量？	-	-	-
-blind	JKL	功能分支合到主线的代码检查流程是什么？	J	-	-
-blind	JKL	改了命令行的 flag，用户手册需要跟着变吗？	K	K	K
-blind	JKL	调整了导航栏布局，怎样提供图片给人检查？	L	L	L
-blind	JKL	手机页面和桌面页面改版后要提供什么截图？	L	-	-
-blind	JKL	提交的 PR 要谁先审核才可以合入？	J	J	J
-blind	JKL	命令行选项新增和删除，在文档上有什么要求？	K	K	K
-blind	JKL	调整网页布局怎么展示效果？准备合并 PR 前谁来审代码？	JL	J	J
-blind	JKL	改命令行工具的参数如何更新文档？布局变更要给哪些截图？	KL	K	KL
-blind	JKL	准备合并前需要谁审查代码？增加 CLI 参数对用户手册有何影响？要提供什么页面布局的截图？	JKL	J	JKL
-blind	JKL	如何在手机上关掉自动旋转？	-	-	-
-blind	JKL	帮我比较两种文档存储格式。	-	-	-
-blind	JKL	怎么从终端列出磁盘上的全部目录？	-	-	-
-noise	GH	怎么给销售曲线做线性回归分析？	-	-	-
-noise	GH	写一份验收会议纪要和下一步计划	-	-	-
-noise	GH	交付时间延期要怎么通知客户？	-	-	-
-noise	GH	估算快递交付时间和运费	-	-	-
-noise	GH	如何测试网络连通性和端口是否可用	-	-	-
-noise	GH	自动化测试和手工测试的区别	-	-	-
-noise	GH	客户如何收货	-	-	-
-noise	GH	怎么计算缺陷修复率和测试覆盖率？	-	-	-
-noise	GH	如何查看当前应用运行在哪个环境？	-	-	-
-noise	GH	修复一个错别字	-	-	-
-noise	GH	验收完成后如何付款	-	-	-
-noise	GH	怎样测试麦克风是否正常工作？	-	-	-
-noise	EF	如何备份数据库？	-	-	-
-noise	EF	怎样查看系统安装的包和版本？	-	-	-
-noise	EF	如何在本地安装依赖？	-	-	-
-noise	EF	如何备份和恢复数据库？	-	-	-
-noise	EF	怎么升级操作系统和清理磁盘？	-	-	-
-noise	EF	迁移账号和管理权限有哪些规则？	-	-	-
-noise	EF	数据库连接数如何设置？	-	-	-
-noise	EF	如何回滚 Git 提交？	-	-	-
-noise	EF	如何解决依赖下载和网络错误？	-	-	-
-noise	EF	第三方包的许可证怎么查询？	-	-	-
-noise	EF	查找软件包的版本和作者	-	-	-
-noise	EF	数据库备份和定时清理的策略是什么？	-	-	-
+suite	group	query	expected	before	after	focus
+dev	GH	系统交给客户之前需要怎么验证？	G	G	G	G
+dev	GH	交付的时候，验收该选什么环境？	G	G	G	G
+dev	GH	快发版了，验证功能时对数据有何要求？	G	-	-	G
+dev	GH	修好线上问题后如何确保这个错误不再发生？	H	-	-	H
+dev	GH	给缺陷打补丁要增加什么测试？	H	H	H	H
+dev	GH	修复一个 bug 后该怎么做回归验证？	H	H	H	H
+dev	GH	交付的验收标准和修复缺陷后的测试要求分别是什么？	GH	G	G	G
+dev	GH	怎样验证交付结果，同时避免修过的错误再次出现？	GH	G	G	GH
+dev	GH	一是上线前选什么环境验收，二是修 bug 要加什么用例？	GH	-	H	H
+dev	GH	修复后的回归检查、交付前的验证各有什么约定？	GH	G	GH	GH
+dev	GH	代码修复后如何防止问题复发？另外，交付前如何验收？	GH	G	G	GH
+dev	GH	发版验收以及缺陷修复时的自动化测试有何规定	GH	H	GH	GH
+dev	GH	怎么在开发环境启用详细日志？	-	-	-	-
+dev	GH	测试集的线性回归误差怎么计算？	-	-	-	-
+dev	GH	快递交付失败的短信应该怎么写？	-	-	-	-
+dev	GH	如何规划下周的排期和团队例会？	-	-	-	-
+dev	EF	刚刚把框架依赖升了一版，还要一起提交什么？	E	-	E	E
+dev	EF	变动了包的版本号，团队对锁文件怎么规定？	E	E	E	E
+dev	EF	用新版第三方库替换旧库时有哪些约定？	E	-	-	-
+dev	EF	重命名数据库里的列之前需要提前做什么？	F	F	F	F
+dev	EF	执行数据库迁移前怎么做好恢复准备？	F	F	F	F
+dev	EF	改表结构有哪些发布要求？	F	-	-	F
+dev	EF	升级第三方依赖和修改数据库结构时分别要做什么？	EF	F	EF	EF
+dev	EF	这次既要调整数据库表，又要更新软件包版本，有哪些规范？	EF	-	E	EF
+dev	EF	依赖版本调整、数据库迁移各有什么注意事项	EF	F	EF	EF
+dev	EF	更新依赖时要提交哪些文件？执行表结构变更之前要准备什么？	EF	EF	EF	EF
+dev	EF	准备更新依赖并且变更数据表，该先确认哪些事情？	EF	F	EF	EF
+dev	EF	请列出数据库迁移以及升级依赖库的工作约定	EF	F	EF	EF
+dev	EF	怎么查看哪些库没被引用？	-	-	-	-
+dev	EF	应用缓存命中率和查询吞吐率要怎么统计？	-	-	-	-
+dev	EF	升级操作系统需要多少磁盘空间？	-	-	-	-
+dev	EF	如何给已有数据库账户配置只读权限？	-	-	-	-
+dev	JKL	合并代码前要找人审查吗？	J	J	J	J
+dev	JKL	拉取请求合入主干之前有什么审批要求？	J	J	J	J
+dev	JKL	命令行参数变化后要同步维护什么文档？	K	K	K	K
+dev	JKL	给 CLI 增加一个开关需要更新说明书吗？	K	-	K	K
+dev	JKL	页面布局调整后应该提供哪些截图？	L	-	L	L
+dev	JKL	怎么展示移动端和桌面端的视觉改动？	L	L	L	L
+dev	JKL	合并前的代码审查和命令行帮助文档各有什么要求？	JK	J	JK	JK
+dev	JKL	页面布局改动怎么截图，以及合并请求怎么审核？	JL	J	JL	JL
+dev	JKL	更新命令行参数文档、检查界面布局分别有什么要求？	KL	K	KL	KL
+dev	JKL	合并代码要谁审批？修改命令行选项要改什么文档？界面变动要附哪些截图？	JKL	JK	JKL	JKL
+dev	JKL	请说明代码评审、CLI 参数文档和页面布局截图三项要求	JKL	J	J	JKL
+dev	JKL	变更界面后要提供什么截图？另外如何估算工期？	L	-	L	L
+dev	JKL	如何为合并排序写一个基准测试？	-	-	-	-
+dev	JKL	如何在终端查看当前环境变量？	-	-	-	-
+dev	JKL	用什么软件压缩图片不会损失清晰度？	-	-	-	-
+dev	JKL	帮我设计新功能的定价方案和宣传计划。	-	-	-	-
+blind	GH	交付前验证的时候可以只用模拟数据吗？	G	G	G	G
+blind	GH	客户验收时运行在哪种环境里？	G	G	G	G
+blind	GH	发现缺陷并修正以后要增加哪类用例？	H	H	H	H
+blind	GH	怎么用测试确保同一个错误不会再犯？	H	H	H	H
+blind	GH	功能交付时的演示数据该怎么选？	G	-	-	G
+blind	GH	修一个 bug 之后怎么验证它不会反复出现？	H	H	H	H
+blind	GH	修完 bug 要补什么测试，以及交付的时候用什么环境？	GH	H	GH	GH
+blind	GH	交付环节需要如何验证？这次还修了缺陷，要如何避免同样的问题再出现？	GH	G	G	GH
+blind	GH	测试环境账号如何申请？	-	-	-	-
+blind	GH	交付人和验收人分别在哪里签字？	-	-	-	-
+blind	EF	更换库的版本以后，锁定依赖的文件也要更新吗？	E	E	E	E
+blind	EF	如何应对数据库新增字段的上线风险？	F	-	-	-
+blind	EF	给服务端装新版本的依赖需要提交什么？	E	E	E	E
+blind	EF	数据库的 schema 调整失败时怎样恢复？	F	F	F	F
+blind	EF	改动第三方包的版本后，要不要带上 lockfile？	E	E	E	E
+blind	EF	变更表和索引的结构之前怎么做准备？	F	F	F	F
+blind	EF	要升级数据库结构，还要升级项目依赖，需要提前准备和一并提交什么？	EF	F	EF	EF
+blind	EF	更新软件依赖的版本、执行数据库结构变更的注意事项有哪些？	EF	F	EF	EF
+blind	EF	什么工具能比较两个版本的源代码？	-	-	-	-
+blind	EF	数据库里如何快速统计订单量？	-	-	-	-
+blind	JKL	功能分支合到主线的代码检查流程是什么？	J	-	-	-
+blind	JKL	改了命令行的 flag，用户手册需要跟着变吗？	K	K	K	K
+blind	JKL	调整了导航栏布局，怎样提供图片给人检查？	L	L	L	L
+blind	JKL	手机页面和桌面页面改版后要提供什么截图？	L	-	-	L
+blind	JKL	提交的 PR 要谁先审核才可以合入？	J	J	J	J
+blind	JKL	命令行选项新增和删除，在文档上有什么要求？	K	K	K	K
+blind	JKL	调整网页布局怎么展示效果？准备合并 PR 前谁来审代码？	JL	J	J	J
+blind	JKL	改命令行工具的参数如何更新文档？布局变更要给哪些截图？	KL	K	KL	KL
+blind	JKL	准备合并前需要谁审查代码？增加 CLI 参数对用户手册有何影响？要提供什么页面布局的截图？	JKL	J	JKL	JKL
+blind	JKL	如何在手机上关掉自动旋转？	-	-	-	-
+blind	JKL	帮我比较两种文档存储格式。	-	-	-	-
+blind	JKL	怎么从终端列出磁盘上的全部目录？	-	-	-	-
+noise	GH	怎么给销售曲线做线性回归分析？	-	-	-	-
+noise	GH	写一份验收会议纪要和下一步计划	-	-	-	-
+noise	GH	交付时间延期要怎么通知客户？	-	-	-	-
+noise	GH	估算快递交付时间和运费	-	-	-	-
+noise	GH	如何测试网络连通性和端口是否可用	-	-	-	-
+noise	GH	自动化测试和手工测试的区别	-	-	-	-
+noise	GH	客户如何收货	-	-	-	-
+noise	GH	怎么计算缺陷修复率和测试覆盖率？	-	-	-	-
+noise	GH	如何查看当前应用运行在哪个环境？	-	-	-	-
+noise	GH	修复一个错别字	-	-	-	-
+noise	GH	验收完成后如何付款	-	-	-	-
+noise	GH	怎样测试麦克风是否正常工作？	-	-	-	-
+noise	EF	如何备份数据库？	-	-	-	-
+noise	EF	怎样查看系统安装的包和版本？	-	-	-	-
+noise	EF	如何在本地安装依赖？	-	-	-	-
+noise	EF	如何备份和恢复数据库？	-	-	-	-
+noise	EF	怎么升级操作系统和清理磁盘？	-	-	-	-
+noise	EF	迁移账号和管理权限有哪些规则？	-	-	-	-
+noise	EF	数据库连接数如何设置？	-	-	-	-
+noise	EF	如何回滚 Git 提交？	-	-	-	-
+noise	EF	如何解决依赖下载和网络错误？	-	-	-	-
+noise	EF	第三方包的许可证怎么查询？	-	-	-	-
+noise	EF	查找软件包的版本和作者	-	-	-	-
+noise	EF	数据库备份和定时清理的策略是什么？	-	-	-	-

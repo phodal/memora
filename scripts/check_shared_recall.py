@@ -126,7 +126,7 @@ def run(home, binary, port):
             hits = [recalled(c["query"]) for c in cases]
             exact = sum(hit == c["expected"] for c, hit in zip(cases, hits))
             changes = [(c["query"], c[mode], hit) for c, hit in zip(cases, hits) if hit != c[mode]]
-            print(group or suite or mode, exact, "/", len(cases), "changed results", changes)
+            print(filename, group or suite or mode, exact, "/", len(cases), "changed results", changes)
             assert not changes
 
         def revoke_all():
@@ -158,9 +158,10 @@ def run(home, binary, port):
                         check("shared.tsv", "bilingual")
                         assert recalled("How should we check for regressions? List recorded conventions.") == "B"
                     for suite in suites:
-                        check("bilingual.tsv", "multi", suite)
+                        check("bilingual.tsv", "focus", suite)
                     if labels != "AB":
-                        check("intents.tsv", "after", group=labels)
+                        check("intents.tsv", "focus", group=labels)
+                    check("single.tsv", "after", group=labels)
                     assert cache_size() == len(labels)
                     revoke_all()
                     assert cache_size() == 0
