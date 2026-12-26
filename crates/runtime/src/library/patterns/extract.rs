@@ -2,7 +2,7 @@
 //! from a product name, tool, or task keyword.
 use super::Mode;
 
-pub(super) fn claims(text: &str, mode: Mode) -> Vec<(&'static str, String, &str)> {
+pub(super) fn quotes(text: &str) -> Vec<&str> {
     let mut out = vec![];
     let lower = text.to_lowercase();
     if memora_storage::sensitive(text)
@@ -33,6 +33,14 @@ pub(super) fn claims(text: &str, mode: Mode) -> Vec<(&'static str, String, &str)
         {
             continue;
         }
+        out.push(quote);
+    }
+    out
+}
+
+pub(super) fn claims(text: &str, mode: Mode) -> Vec<(&'static str, String, &str)> {
+    let mut out = vec![];
+    for quote in quotes(text) {
         let sentence = quote.to_lowercase();
         let has = |terms: &[&str]| terms.iter().any(|term| sentence.contains(term));
         let starts = |terms: &[&str]| terms.iter().any(|term| sentence.starts_with(term));
@@ -91,15 +99,6 @@ pub(super) fn claims(text: &str, mode: Mode) -> Vec<(&'static str, String, &str)
         if let Some(kind) = explicit {
             // Keep case and punctuation for identifiers and configuration values.
             out.push((kind, quote.to_string(), quote));
-            continue;
-        }
-        // Don't infer a positive convention from a negation or hypothetical.
-        if matches!(mode, Mode::Legacy) {
-            if !negative(&sentence) {
-                super::legacy::canonicalize(&sentence, |kind, content| {
-                    out.push((kind, content.to_owned(), quote))
-                });
-            }
             continue;
         }
         // A conditional or negated rule can be evidence of a conflict.
@@ -194,7 +193,7 @@ fn negative(sentence: &str) -> bool {
 fn discovery_preserves_each_source_and_never_uses_old_labels() {
     let s = "请补充回归测试";
     assert_eq!(claims(s, Mode::Exact)[0].1, s);
-    assert_eq!(claims(s, Mode::Legacy)[0].1, "用回归测试检查改动");
+    assert_eq!(quotes(s), [s]);
     let instruction = "Sort correspondence by the sender's family name.";
     assert!(claims(instruction, Mode::Exact).is_empty());
     assert_eq!(claims(instruction, Mode::Semantic)[0].1, instruction);

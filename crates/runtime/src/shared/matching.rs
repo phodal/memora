@@ -120,12 +120,16 @@ pub(super) fn choose(
         } else {
             0
         };
-        let mut h = blake3::Hasher::new();
-        h.update(key.as_bytes());
-        h.update(&mask.to_le_bytes());
-        h.update(&settings.chat.to_le_bytes());
-        h.update(settings.model.as_bytes());
-        let key = h.finalize();
+        let key = if mask == 0 {
+            key
+        } else {
+            let mut h = blake3::Hasher::new();
+            h.update(key.as_bytes());
+            h.update(&mask.to_le_bytes());
+            h.update(&settings.chat.to_le_bytes());
+            h.update(settings.model.as_bytes());
+            h.finalize()
+        };
         if let Some((scores, pair)) = service.shared_scores.get(key) {
             checked_pair = pair;
             completed = true;
@@ -348,20 +352,22 @@ fn score(
         // A runner-up in this clause is not an independent missing topic.
         pools[inputs.sentence_count + clause].covered = true;
     }
-    // Never drop a second action, or use a single-object decision to
-    // replace an independently supported match for a different action.
+    // Preserve multi-topic recovery. A single matching clause is often
+    // the background of a question about another property.
     if mask != 0
         && scores.iter().filter(|&&s| s >= MIN_COSINE).count() <= 1
-        && let Some(indexed) =
+        && !pools
+            .iter()
+            .skip(inputs.sentence_count)
+            .any(|pool| pool.needs_recovery(&scores))
+        && let Some(choice) =
             facets::decide(db, settings, task, pending, &raw[0], &probe, &conditions)
-        && (!indexed.iter().any(|&s| s >= MIN_COSINE)
-            || scores
-                .iter()
-                .zip(&indexed)
-                .all(|(&old, &new)| old < MIN_COSINE || new >= MIN_COSINE))
-        && !pools.iter().skip(inputs.sentence_count).any(|p| p.covered)
+        && choice.compatible(&scores)
     {
-        return Ok((indexed, true, false));
+        return match choice.confirm(settings, task, pending, start) {
+            Ok(result) => Ok((result, true, false)),
+            Err(_) => Ok((scores, false, false)),
+        };
     }
     if allow_second
         && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED

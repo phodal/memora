@@ -12,7 +12,7 @@ use review::Review;
 use std::time::{Duration, Instant};
 
 const MAX_CANDIDATES: usize = 3;
-const MAX_WAIT: Duration = Duration::from_millis(150);
+pub(super) const MAX_WAIT: Duration = Duration::from_millis(150);
 
 struct Candidate {
     index: usize,
@@ -102,6 +102,15 @@ fn pick<'a>(
 }
 
 impl Pool {
+    pub(super) fn needs_recovery(&self, scores: &[f32]) -> bool {
+        !self.covered
+            && scores.iter().any(|s| *s >= MIN_COSINE)
+            && self
+                .candidates
+                .iter()
+                .any(|c| scores[c.index] < MIN_COSINE && !c.weak && c.strength >= 0.55)
+    }
+
     pub(super) fn consider(
         &mut self,
         index: usize,

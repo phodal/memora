@@ -1,71 +1,54 @@
-//! Read-only v1 compatibility. Only reproduce fingerprints of pinned
-//! approvals made before verbatim discovery. Never used to find new leads.
-pub(super) fn canonicalize(sentence: &str, mut add: impl FnMut(&'static str, &'static str)) {
-    let has = |terms: &[&str]| terms.iter().any(|term| sentence.contains(term));
-    if has(&["worktree", "工作树"])
-        && has(&[
-            "新建",
-            "创建",
-            "单独",
-            "独立",
-            "开一个",
-            "create a ",
-            "new worktree",
-            "separate worktree",
-        ])
-    {
-        add("procedural", "为任务创建独立的 Git worktree");
+//! V1 stored a digest of the approved summary and its exact evidence.
+//! Replay pinned approvals from their original bindings. No text rewrite
+//! or classifier may manufacture a new historical decision.
+use super::*;
+
+pub(super) fn approved(db: &Connection, row: &rusqlite::Row<'_>) -> Result<Vec<(String, String)>> {
+    let mut q = db.prepare_cached(
+        "SELECT DISTINCT m.kind,m.content FROM memory_source_ref ref
+        JOIN memory m ON ref.memory_id=m.id
+        WHERE ref.occurrence=? AND ref.document_id=? AND m.project=? AND m.state='active'",
+    )?;
+    let rows = q.query_map(
+        params![
+            row.get::<_, i64>(4)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, String>(0)?
+        ],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+// Old reviews pinned turns, not sentence offsets. Check only the eligible
+// sentences in those turns. Refuse ambiguous large replays rather than
+// blocking the workbench or trusting a summary without an exact match.
+pub(super) fn matches(
+    quotes: &BTreeMap<i64, Vec<String>>,
+    evidence: &mut [Evidence],
+    kind: &str,
+    content: &str,
+    key: &str,
+) -> Result<bool> {
+    let mut indices = vec![0; evidence.len()];
+    for _ in 0..256 {
+        let digest = blake3::hash(&serde_json::to_vec(&(kind, content, &*evidence))?);
+        if digest.to_hex().as_str() == key {
+            return Ok(true);
+        }
+        let mut advanced = false;
+        for (e, i) in evidence.iter_mut().zip(&mut indices) {
+            let options = &quotes[&e.occurrence];
+            *i = (*i + 1) % options.len();
+            e.quote.clone_from(&options[*i]);
+            if *i != 0 {
+                advanced = true;
+                break;
+            }
+        }
+        if !advanced {
+            break;
+        }
     }
-    if has(&[
-        "真实",
-        "实际",
-        "real environment",
-        "real data",
-        "real device",
-    ]) && has(&["验证", "测试", "验收", "test ", "verify ", "validate "])
-    {
-        add("procedural", "使用真实数据或实际环境验证结果");
-    }
-    if has(&["复用", "reuse "]) && has(&["组件", "渲染器", "控件", "component", "renderer"])
-    {
-        add("decision", "复用已有组件或渲染器");
-    }
-    if has(&[
-        "补充回归测试",
-        "补回归测试",
-        "补对应回归测试",
-        "添加回归测试",
-        "增加回归测试",
-        "执行回归测试",
-        "做回归",
-        "跑回归",
-        "run regression",
-        "add regression",
-        "add a regression test",
-        "run the regression test",
-    ]) {
-        add("procedural", "用回归测试检查改动");
-    }
-    if has(&["截图", "screenshot"])
-        && has(&[
-            "提供", "给我", "展示", "附上", "发我", "show ", "attach ", "send ", "provide ",
-        ])
-    {
-        add("preference", "提供截图供检查");
-    }
-    if has(&["用中文", "使用中文", "in chinese"])
-        && has(&["回复", "回答", "说明", "reply ", "respond ", "answer "])
-    {
-        add("preference", "用中文回复");
-    }
-    if has(&[
-        "先 review",
-        "先review",
-        "先审查",
-        "review first",
-        "review before",
-    ]) && has(&["合并", "merge"])
-    {
-        add("procedural", "先审查变更，再合并");
-    }
+    Ok(false)
 }

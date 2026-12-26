@@ -7,7 +7,7 @@ use super::{
     queries::{Script, asks_separately, excluded, script},
     vectors::Vectors,
 };
-use memora_model::{DIM, Settings, Unit};
+use memora_model::{DIM, LlamaRerank, Rerank, Settings, Unit};
 use rusqlite::{Connection, params};
 
 const WIDTH: usize = 4;
@@ -113,7 +113,7 @@ pub(super) fn decide(
     query: &Unit,
     probe: &Unit,
     original: &[Vectors],
-) -> Option<Vec<f32>> {
+) -> Option<Choice> {
     let mut q = db
         .prepare_cached("SELECT probe,data FROM shared_facets WHERE grant_id=? AND identity=?")
         .ok()?;
@@ -148,10 +148,9 @@ pub(super) fn decide(
     decide_scores(&evidence, complete)
 }
 
-fn decide_scores(evidence: &[Evidence], complete: bool) -> Option<Vec<f32>> {
-    let mut scores = vec![0.; evidence.len()];
+fn decide_scores(evidence: &[Evidence], complete: bool) -> Option<Choice> {
     if complete && evidence.iter().all(Evidence::weak) {
-        return Some(scores);
+        return Some(Choice::Miss);
     }
     let (i, best) = evidence
         .iter()
@@ -166,6 +165,69 @@ fn decide_scores(evidence: &[Evidence], complete: bool) -> Option<Vec<f32>> {
     {
         return None;
     }
-    scores[i] = best.question;
-    Some(scores)
+    Some(Choice::Candidate {
+        index: i,
+        score: best.question,
+        verify: best.question < 0.72 || best.constraint < MIN_COSINE,
+    })
+}
+
+pub(super) enum Choice {
+    Miss,
+    Candidate {
+        index: usize,
+        score: f32,
+        verify: bool,
+    },
+}
+
+impl Choice {
+    pub(super) fn compatible(&self, scores: &[f32]) -> bool {
+        match self {
+            Self::Miss => scores.iter().all(|&s| s < 0.7),
+            Self::Candidate { index, .. } => scores
+                .iter()
+                .enumerate()
+                .all(|(i, &s)| i == *index || s < MIN_COSINE),
+        }
+    }
+
+    pub(super) fn confirm(
+        self,
+        settings: &Settings,
+        task: &str,
+        rules: &[&Rule],
+        start: std::time::Instant,
+    ) -> anyhow::Result<Vec<f32>> {
+        let mut scores = vec![0.; rules.len()];
+        if let Self::Candidate {
+            index,
+            score,
+            verify,
+        } = self
+        {
+            if verify {
+                // Validate the question against original evidence only. An
+                // object match without the requested property is insufficient.
+                let r = rules[index];
+                let docs = [
+                    r.content.clone(),
+                    format!("{} — {}", r.condition, r.content),
+                ];
+                let budget = super::second::MAX_WAIT
+                    .min(super::vectors::BUDGET.saturating_sub(start.elapsed()));
+                anyhow::ensure!(!budget.is_zero(), "review deadline");
+                let sent = std::time::Instant::now();
+                let logits =
+                    LlamaRerank::new(memora_model::client_with_timeout(budget), settings.rerank)
+                        .rerank(task, &docs)?;
+                anyhow::ensure!(sent.elapsed() <= budget, "late review");
+                if logits.iter().all(|&x| x < -4.5) {
+                    return Ok(scores);
+                }
+            }
+            scores[index] = score;
+        }
+        Ok(scores)
+    }
 }
