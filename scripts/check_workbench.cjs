@@ -106,7 +106,16 @@ async function check() {
         if (!body.stream) {
           const data = JSON.parse(body.messages[1].content);
           const props = body.response_format.json_schema.schema.properties;
-          const result = props.labels
+          if (props.zh && props.en) {
+            assert.deepEqual(data, { condition: '交付验收', summary: '交付前使用真实环境验收' });
+          }
+          const result = props.zh && props.en
+            ? {
+                zh: ['交付验收', '验收交付物', '交付前使用真实环境', '交付验收有哪些环境要求？'],
+                en: ['Delivery', 'Verify deliverables', 'Use a real environment before delivery',
+                  'Which environment should we use to verify deliverables?']
+              }
+            : props.labels
             ? { labels: incompleteVerification ? [] : data.map(([a,b]) =>
                 a.includes('真实') && b.includes('真实') ? 'same' :
                 a.includes('索引页') && b.includes('索引页') ? 'conflict' : 'other') }
@@ -228,6 +237,7 @@ async function check() {
     assert.equal(await page.locator('#provider').inputValue(), 'local');
     await click('发送');
     await page.locator(`[data-source="${adoptedId}"]`).waitFor();
+    await page.getByText('fixture reply', { exact: true }).waitFor();
     assert.match(prompts[0], /Run cargo test before release/);
     await click('清空对话');
     await click('收起对话');
@@ -459,6 +469,7 @@ async function check() {
     assert.equal(await page.locator('#provider').inputValue(), 'local');
     await click('发送');
     await page.locator(`[data-source="${await tryApproved.getAttribute('data-ask')}"]`).waitFor();
+    await page.getByText('fixture reply', { exact: true }).last().waitFor();
     assert(prompts.at(-1).includes(approved));
     assert(!prompts.at(-1).includes('delta proof'));
     await click('收起对话');
