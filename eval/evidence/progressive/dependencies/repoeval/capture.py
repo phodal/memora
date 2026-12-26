@@ -17,7 +17,7 @@ class Memora:
     def __init__(self, binary, project, work, mode, position):
         env = {k: v for k, v in os.environ.items() if not k.startswith("MEMORA_")}
         env["MEMORA_CODE_DICTIONARY"] = "1"
-        flag = "MEMORA_EVAL_CALLSITE" if position else "MEMORA_EVAL_DIRECT_DEPENDENCY"
+        flag = "MEMORA_CALLSITE_PAIRING" if position else "MEMORA_EVAL_DIRECT_DEPENDENCY"
         env[flag] = mode
         self.proc = subprocess.Popen(
             [binary, "--project", project, "--db", work / f"{project.name}-{mode}.sqlite",

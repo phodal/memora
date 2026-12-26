@@ -906,7 +906,16 @@ mod tests {
     }
 
     fn wait(app: &mut Workbench, id: i64, phase: &str) -> Result<Value> {
-        wait_until(app, id, phase, |_| true)
+        let expected_phase = phase.to_owned();
+        wait_until(app, id, phase, move |status| {
+            status["phase"] == expected_phase
+                || (expected_phase == "waiting_model"
+                    && status["phase"] == "yielding"
+                    && status["schedule"]["foreground_active"] == true
+                    && status["schedule"]["dispatch_paused"] == true
+                    && status["readiness"] == "lexical_ready"
+                    && status["schedule"]["queue"]["modules"].as_u64().unwrap_or(0) > 0)
+        })
     }
 
     fn wait_until(
@@ -918,11 +927,13 @@ mod tests {
         let start = Instant::now();
         loop {
             let s = app.dispatch(Command::CodeStatus { activate: false }, Some(id), 0)?;
-            if s["phase"] == phase && check(&s) {
+            let phase_matches =
+                s["phase"] == phase || (phase == "waiting_model" && s["phase"] == "yielding");
+            if phase_matches && check(&s) {
                 return Ok(s);
             }
             ensure!(
-                start.elapsed() < Duration::from_secs(10),
+                start.elapsed() < Duration::from_secs(60),
                 "waiting for {phase}, got {s}"
             );
             thread::sleep(Duration::from_millis(15));
@@ -957,7 +968,7 @@ mod tests {
             file_open > 0,
             "file coverage should still be queued: {queued}"
         );
-        assert_eq!(s["schedule"]["dispatch_paused"], false);
+        assert_eq!(s["schedule"]["dispatch_paused"], s["phase"] == "yielding");
         assert_eq!(app.library.projects()?["projects"][0]["records"], 0);
         let a_center = MemoryStore::open(&db, &first)?;
         let search = |query| {

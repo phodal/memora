@@ -1712,8 +1712,12 @@ fn task_pairs_a_verified_call_position_with_its_complete_dependency() -> Result<
     git(&root, &["commit", "-qm", "Fixture"]);
     let db_path = temp.path().join("index.sqlite");
     let run = |query: &str, enabled: bool| -> Result<Vec<serde_json::Value>> {
-        let output = Command::new(env!("CARGO_BIN_EXE_memora"))
-            .env("MEMORA_EVAL_CALLSITE", if enabled { "1" } else { "0" })
+        let mut command = Command::new(env!("CARGO_BIN_EXE_memora"));
+        command.env_remove("MEMORA_CALLSITE_PAIRING");
+        if !enabled {
+            command.env("MEMORA_CALLSITE_PAIRING", "0");
+        }
+        let output = command
             .args([
                 "--project",
                 root.to_str().unwrap(),
@@ -1813,8 +1817,12 @@ fn task_pairs_a_go_package_call_but_does_not_expand_a_shadowed_call() -> Result<
         let query = format!(
             "Show the call in {owner} in `dispatch.go` at `dispatch.go:{site}` and its implementation."
         );
-        let output = Command::new(env!("CARGO_BIN_EXE_memora"))
-            .env("MEMORA_EVAL_CALLSITE", if enabled { "1" } else { "0" })
+        let mut command = Command::new(env!("CARGO_BIN_EXE_memora"));
+        command.env_remove("MEMORA_CALLSITE_PAIRING");
+        if !enabled {
+            command.env("MEMORA_CALLSITE_PAIRING", "0");
+        }
+        let output = command
             .arg("--project")
             .arg(&root)
             .arg("--db")

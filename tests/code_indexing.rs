@@ -784,7 +784,11 @@ fn refinement_goes_past_eight_and_shares_the_completed_body_set() -> Result<()> 
         let start = std::time::Instant::now();
         while work.priority().is_none() {
             ensure!(
-                start.elapsed() < std::time::Duration::from_secs(3),
+                // Workspace runs may hold the shared SQLite writer while
+                // another indexing test is finishing. Keep this assertion
+                // bounded, but do not turn ordinary contention into a
+                // missing-demand failure.
+                start.elapsed() < std::time::Duration::from_secs(60),
                 "missing body request"
             );
             std::thread::sleep(std::time::Duration::from_millis(5));

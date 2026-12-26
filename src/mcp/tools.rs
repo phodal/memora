@@ -127,6 +127,9 @@ pub struct ToolOptions {
     /// Expose only code.search, code.def and compact code.context with inline evidence.
     #[cfg_attr(feature = "mcp-cli", arg(long))]
     pub code_only: bool,
+    /// Expose a focused retrieval catalog for delegated context agents.
+    #[cfg_attr(feature = "mcp-cli", arg(long))]
+    pub context_only: bool,
     #[cfg(feature = "maxscore")]
     #[cfg_attr(feature = "mcp-cli", arg(skip))]
     pub maxscore: bool,
@@ -243,6 +246,13 @@ impl ToolGroup {
     }
 }
 
+const CONTEXT_ONLY_TOOLS: [&str; 4] = [
+    "code.task",
+    "code.read",
+    "memory.recall",
+    "knowledge.recall",
+];
+
 /// Serve the configured catalog using the same route and grant checks as the default CLI.
 #[tokio::main]
 pub async fn serve_with_catalog(
@@ -264,6 +274,7 @@ pub(super) async fn serve_async(
         #[cfg(feature = "maxscore")]
         maxscore,
         code_only,
+        context_only,
         workspaces: bindings,
         tool_window,
         grants: allowed,
@@ -308,7 +319,11 @@ pub(super) async fn serve_async(
         "--code-only conflicts with --code"
     );
     ensure!(
-        bindings.is_empty() || enable_code,
+        !(code_only && context_only),
+        "--code-only conflicts with --context-only"
+    );
+    ensure!(
+        bindings.is_empty() || enable_code || context_only,
         "--workspace requires --code"
     );
     let mut workspaces = std::collections::BTreeMap::new();
@@ -335,8 +350,30 @@ pub(super) async fn serve_async(
         let other = MemoraService::open(database, path)?;
         workspaces.insert(name.to_owned(), Mutex::new(other));
     }
-    let enable_code = enable_code || code_only;
-    if code_only {
+    let enable_code = enable_code || code_only || context_only;
+    if context_only {
+        ensure!(
+            allowed.is_empty()
+                && groups.is_empty()
+                && pins.is_empty()
+                && task.is_none()
+                && tool_embedding_port.is_none()
+                && tool_rerank_port.is_none()
+                && tool_rerank_model.is_none()
+                && tool_expansion_port.is_none()
+                && tool_expansion_model.is_none()
+                && tool_expansion_cache.is_none()
+                && !tool_expansion_only
+                && tool_history.is_none()
+                && tool_window.is_none()
+                && !tool_feedback,
+            "--context-only uses a fixed catalog without discovery options"
+        );
+        tool_router += Server::graph_router();
+        tool_router
+            .map
+            .retain(|name, _| CONTEXT_ONLY_TOOLS.contains(&name.as_ref()));
+    } else if code_only {
         ensure!(
             allowed.is_empty()
                 && groups.is_empty()
@@ -390,7 +427,9 @@ pub(super) async fn serve_async(
             .into(),
         );
     }
-    let initial: &[&str] = if code_only {
+    let initial: &[&str] = if context_only {
+        &CONTEXT_ONLY_TOOLS
+    } else if code_only {
         &["code.search", "code.context", "code.def"]
     } else if enable_code {
         &["code.search", "code.context", "code.read", "tool.search"]
@@ -559,6 +598,30 @@ pub(super) async fn serve_async(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_only_catalog_keeps_only_context_tools() {
+        let mut router = Server::tool_router() + Server::graph_router();
+        router
+            .map
+            .retain(|name, _| CONTEXT_ONLY_TOOLS.contains(&name.as_ref()));
+
+        let mut names = router
+            .map
+            .keys()
+            .map(|name| name.as_ref())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "code.read",
+                "code.task",
+                "knowledge.recall",
+                "memory.recall"
+            ]
+        );
+    }
 
     #[test]
     fn discovery_refreshes_recency_without_changing_the_list() {

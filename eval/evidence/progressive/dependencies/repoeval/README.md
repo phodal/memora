@@ -21,7 +21,7 @@ At 4 KB, the first file matches the caller in 54 English and 55 Chinese Memora q
 
 ## Live call-site packing
 
-With `MEMORA_EVAL_CALLSITE=1`, a single affirmative inline `path:line` reference in a source task can identify a call. Memora checks the AST line and column, the unique extracted edge, checkout digests and file visibility. It prices the whole call and the complete cross-file definition together against the workspace-local JSON budget. It then tries to keep complete baseline functions in retrieval order and refills from baseline ranges. Federated `code.task` merges individual records under a separate budget and can trim either part of the pair. The comparison uses the same binary with the flag off and on. The 128 fresh Auggie queries include the identical inline reference. Auggie common caps truncate one retrieved stream per query. Memora packs separately at each cap. The Auggie columns have only a byte cap.
+For an affirmative inline `path:line` reference in a source task, Memora can identify that exact call site. It checks the AST line and column, a unique extracted edge, checkout digests and file visibility. It prices the whole call and complete cross-file definition together against the workspace-local JSON budget. It then tries to keep complete baseline functions in retrieval order and refills from baseline ranges. Set `MEMORA_CALLSITE_PAIRING=0` to disable the behavior for controlled comparisons. Federated `code.task` merges individual records under a separate budget and can trim either part of the pair. The 128 fresh Auggie queries include the identical inline reference. Auggie common caps truncate one retrieved stream per query. Memora packs separately at each cap. The Auggie columns have only a byte cap.
 
 | Language | Byte and optional token cap | Memora off | Memora on | Auggie byte prefix | Auggie full |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -124,7 +124,7 @@ Clone the three commits into `/tmp/go-transfer/{cobra,gin,hugo}` and use the sam
 
 ## Go lexical binding and package identity
 
-The Go index now checks lexical shadowing and resolves within the named package. It keeps production and test declarations separate. Call-site packing accepts the resulting same-package and explicit-import edges when the caller and callee match the checkout and the complete pair fits. The packer still requires `MEMORA_EVAL_CALLSITE=1`. Go resolution works from tracked source and does not select build tags or resolve dynamic dispatch.
+The Go index checks lexical shadowing and resolves within the named package. It keeps production and test declarations separate. Call-site packing accepts the resulting same-package and explicit-import edges when the caller and callee match the checkout and the complete pair fits. Go resolution works from tracked source and does not select build tags or resolve dynamic dispatch.
 
 At 4 KB, the table counts queries with the full call expression and complete target declaration. The previous binary is the merge revision `5c9f7eb`. The updated binary uses source revision `df8f65b`. The old packer flag produced the same pages either way. Auggie 1.3.1 was queried after index completion with the same prompts. Its byte prefix truncates the retrieved stream to 4,096 bytes. The untruncated column uses the full retrieved stream.
 
