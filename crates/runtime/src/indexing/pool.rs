@@ -371,7 +371,9 @@ impl Pool {
         let Some(primary) = self.endpoint else {
             return Ok(());
         };
-        let allowed = || job.active() && FOREGROUND.load(Ordering::Acquire) == 0;
+        let router = self.router.clone();
+        let allowed =
+            || job.active() && FOREGROUND.load(Ordering::Acquire) == 0 && !router.interactive();
         if self.primary.active.is_none()
             && !self.router.primary.busy()
             && let Some((batch, plan)) = self.primary.take(

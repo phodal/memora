@@ -8,7 +8,7 @@ publish = false
 [features]
 maxscore = ["code", "memora-code/maxscore"]
 default = []
-code = ["dep:memora-code"]
+code = ["dep:memora-code", "maxscore"]
 local-model = ["memora-code?/local-model", "memora-memory/local-model", "dep:memora-model", "dep:memora-decision"]
 
 [dependencies]

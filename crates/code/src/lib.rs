@@ -27,6 +27,7 @@ pub use lineage::{ChangeSummary, Lineage};
 mod modules;
 mod navigation;
 mod scip;
+mod sidecar;
 pub use navigation::{
     Budget, Compact, Navigation, NavigationOptions, NavigationSession, SourceSlice, TaskPlan,
     fingerprint, token_count,
@@ -146,6 +147,8 @@ pub fn benchmark_expression(text: &str) -> String {
 
 #[cfg(feature = "maxscore")]
 pub use memora_maxscore::Cache as MaxScoreCache;
+#[cfg(feature = "maxscore")]
+static MAXSCORE_DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub struct CodeIndex<'a> {
     #[cfg(feature = "maxscore")]
@@ -359,6 +362,30 @@ impl<'a> CodeIndex<'a> {
     pub fn with_maxscore(mut self, cache: Option<&'a MaxScoreCache>) -> Self {
         self.maxscore = cache;
         self
+    }
+
+    /// Default lexical accelerator. Hosts may attach a process-local cache;
+    /// otherwise a shared cache is used unless `MEMORA_MAXSCORE=0`.
+    #[cfg(feature = "maxscore")]
+    pub fn disable_maxscore() {
+        MAXSCORE_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "maxscore")]
+    pub(crate) fn lexical_accelerator(&self) -> Option<&MaxScoreCache> {
+        if MAXSCORE_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
+            || matches!(
+                std::env::var("MEMORA_MAXSCORE").ok().as_deref(),
+                Some("0" | "off" | "false" | "no")
+            )
+        {
+            return None;
+        }
+        if let Some(cache) = self.maxscore {
+            return Some(cache);
+        }
+        static CACHE: std::sync::OnceLock<MaxScoreCache> = std::sync::OnceLock::new();
+        Some(CACHE.get_or_init(MaxScoreCache::default))
     }
 
     pub fn with_revision_path_rules(mut self, rules: RevisionPathRules) -> Self {
@@ -780,8 +807,15 @@ impl<'a> CodeIndex<'a> {
             timer.lap("refresh.fts_optimize", report.chunks);
             progress(total, total)?;
         }
+        if changed {
+            let sidecar = sidecar::enrich(&tx, self.project, root);
+            timer.lap("refresh.sidecar", sidecar.linked);
+            let _ = sidecar.source;
+        }
         #[cfg(feature = "maxscore")]
-        if self.maxscore.is_some() && self.document_lookup()? == postings::Lookup::Single {
+        if self.lexical_accelerator().is_some()
+            && self.document_lookup()? == postings::Lookup::Single
+        {
             // Ranked IDs scatter across large rows with snippets and bodies.
             // Keep their ownership checks on small pages even on a cold DB.
             tx.execute_batch(

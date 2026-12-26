@@ -132,6 +132,7 @@ pub struct ToolOptions {
     pub context_only: bool,
     #[cfg(feature = "maxscore")]
     #[cfg_attr(feature = "mcp-cli", arg(skip))]
+    #[cfg_attr(not(feature = "mcp-cli"), allow(dead_code))]
     pub maxscore: bool,
     /// Limit recent discoveries beyond core and pinned tools (minimum 8).
     #[cfg_attr(feature = "mcp-cli", arg(long))]
@@ -578,7 +579,12 @@ pub(super) async fn serve_async(
         service: Mutex::new(service),
         code,
         #[cfg(feature = "maxscore")]
-        maxscore: (enable_code && maxscore).then(Default::default),
+        maxscore: {
+            if enable_code && !maxscore {
+                crate::code::CodeIndex::disable_maxscore();
+            }
+            (enable_code && maxscore).then(Default::default)
+        },
         navigation: Mutex::new(navigation),
         evidence: Mutex::default(),
         actor,

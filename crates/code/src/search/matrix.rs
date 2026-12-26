@@ -70,11 +70,23 @@ impl VectorCache {
         let loaded = Snapshot::sync(index, &mut guard).ok()??;
         timer.lap("matrix.sync", loaded);
         let matrix = guard.as_ref()?;
-        let dots = multiply(&matrix.vectors, q.values());
-        timer.lap("matrix.dot", dots.len());
-        for (&(id, chunk), sim) in matrix.rows.iter().zip(dots) {
-            if !index.refine || chunk.is_none() {
-                dense.push(id, chunk, sim);
+        if super::ann::enabled(matrix.vectors.len()) {
+            let index_ann = super::ann::AnnIndex::build(&matrix.vectors);
+            let hits = index_ann.search(q.values(), Some(&matrix.vectors));
+            timer.lap("matrix.ann", hits.len());
+            for (row, sim) in hits {
+                let (id, chunk) = matrix.rows[row];
+                if !index.refine || chunk.is_none() {
+                    dense.push(id, chunk, sim);
+                }
+            }
+        } else {
+            let dots = multiply(&matrix.vectors, q.values());
+            timer.lap("matrix.dot", dots.len());
+            for (&(id, chunk), sim) in matrix.rows.iter().zip(dots) {
+                if !index.refine || chunk.is_none() {
+                    dense.push(id, chunk, sim);
+                }
             }
         }
         Some(matrix.briefs)

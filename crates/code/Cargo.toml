@@ -7,7 +7,7 @@ publish = false
 
 [features]
 maxscore = ["dep:memora-maxscore"]
-default = []
+default = ["maxscore"]
 # Opt-in hook for eval/indexing/tantivy only. No engine dependency in the host.
 lexical-bench = []
 # Frozen retrieval experiments only. The host never enables these controls.

@@ -2,8 +2,8 @@
 //! `QueryPlan` -> `Recall` -> `GraphExpand` -> `VerifyAndRank` -> `Materialize`.
 use super::{
     CodeIndex, Dispatch, Goal, Hint, Hit, Intent, Location, Query, Reference, Results, Scores,
-    Verified, expand::Neighbor, file_rank, first, fusion, han, literal, location, offline,
-    qualified_method, query as lexical_query, recall, routing, verify, visible_sources,
+    Verified, aggregate, expand::Neighbor, file_rank, first, fusion, han, literal, location,
+    offline, qualified_method, query as lexical_query, recall, routing, verify, visible_sources,
 };
 #[cfg(feature = "local-model")]
 use super::{Pending, digest, read, visible};
@@ -102,14 +102,15 @@ impl CodeIndex<'_> {
         // Pin the revision, both posting lookups and hydrated graph to one
         // snapshot. Keep automatic embedding scheduling on its original path.
         #[cfg(feature = "maxscore")]
-        let lexical_snapshot = if self.maxscore.is_some() && !automatic && self.db.is_autocommit() {
-            Some(rusqlite::Transaction::new_unchecked(
-                self.db,
-                rusqlite::TransactionBehavior::Deferred,
-            )?)
-        } else {
-            None
-        };
+        let lexical_snapshot =
+            if self.lexical_accelerator().is_some() && !automatic && self.db.is_autocommit() {
+                Some(rusqlite::Transaction::new_unchecked(
+                    self.db,
+                    rusqlite::TransactionBehavior::Deferred,
+                )?)
+            } else {
+                None
+            };
 
         let mut recalled = self.stage_recall(
             query,
@@ -415,6 +416,10 @@ impl CodeIndex<'_> {
             )?;
         }
         timer.lap("search.expand", state.scores.len());
+        if self.expand {
+            self.rank_graph(&mut state.scores, &mut state.verified, state.plan.intent)?;
+        }
+        timer.lap("search.graph_rank", state.scores.len());
         let dispatches = if self.expand {
             self.dispatches(&task, &mut state.scores, &mut state.verified)?
         } else {
@@ -444,6 +449,7 @@ impl CodeIndex<'_> {
             .map(|(&id, c)| (c.score + c.link_score.max(c.route_score), id))
             .collect::<Vec<_>>();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        aggregate::promote_before_cut(&mut ranked, &state.scores, limit);
         let scored_symbols = if self.trace_ranks {
             ranked.iter().map(|&(_, id)| id).collect()
         } else {
@@ -585,6 +591,7 @@ impl CodeIndex<'_> {
         {
             file_rank::shortlist(&mut ranked, &state.scores, &state.ranks, limit);
         }
+        aggregate::promote_before_cut(&mut ranked, &state.scores, limit);
         timer.lap("search.shortlist", ranked.len());
         Ok(RankedState {
             ranked,
