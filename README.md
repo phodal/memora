@@ -1,111 +1,130 @@
-<p align="center">
-  <img src="web/memora.svg" width="72" alt="Memora">
-</p>
+# <img src="web/memora.svg" width="40" alt="" align="absmiddle"> Memora
 
-<h1 align="center">Memora</h1>
+**A local context engine for coding agents.** Give Memora a task and a token budget. It searches your repository for relevant code, tests, commits and approved project rules, with a source reference for each result.
 
-<p align="center"><b>A local-first context engine for coding agents.</b></p>
+[Try it](#quick-start) · [Agents](#connect-your-agent) · [Architecture](#architecture) · [Guide](docs/guide.md) · [简体中文](README.zh-CN.md)
 
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#from-a-question-to-a-project-rule">Walkthrough</a> ·
-  <a href="#context-engine">Context Engine</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#connect-your-agent">Integrations</a> ·
-  <a href="docs/guide.md">Guide</a> ·
-  <a href="https://github.com/phodal/memora/releases">Releases</a> ·
-  <a href="README.zh-CN.md">简体中文</a>
-</p>
+## What your agent gets
 
-[![Memora selects evidence from a Git checkout and reviewed project memory for a coding agent.](docs/assets/memora-overview.svg)](docs/assets/memora-overview.svg)
+> Can previewing a new rule change what my agent sees?
+
+**No.** Here’s the evidence Memora found in its own code for `ContextEngine::simulate preview tests`.
+
+- **[crates/context/src/lib.rs](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/crates/context/src/lib.rs#L170-L178)** — The engine computes the agent’s result first, then builds a [preview](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/crates/context/src/lib.rs#L204-L216) with the pending rule.
+- **[tests/context.rs](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/tests/context.rs#L37-L42)** — The rule appears in the preview. The agent’s result stays the same.
 
 ## Quick start
 
-Git · stable Rust (edition 2024) · C compiler
+With Node.js 18 or later, start the local workbench from your project directory.
+
+```sh
+npx @phodal/memora web
+```
+
+Open the URL printed in your terminal. Keep it private while the server runs. The link grants access to the whole database. The [workbench](docs/guide.md#workbench) is in Simplified Chinese.
+
+[Download the offline demo](https://github.com/phodal/memora/raw/refs/heads/main/docs/demo.html) to explore a sample project in your browser without installing anything.
+
+<details>
+<summary><strong>Reproduce the code search above</strong> with the Rust CLI</summary>
+
+Build from source for `task-context`. You’ll need Git, stable Rust with edition 2024 support and a C compiler. The example uses a macOS or Linux shell and a temporary database. It runs locally without a model, API key or session import.
 
 ```sh
 git clone https://github.com/phodal/memora.git
 cd memora
 cargo install --path . --locked
-```
-
-[Installation](docs/guide.md#installation) · [Workbench tour](https://github.com/phodal/memora/raw/refs/heads/main/docs/demo.html)
-
-## From a question to a project rule
-
-### Can my agent see a memory I’m only previewing?
-
-```sh
-db=$(mktemp)
+demo=$(mktemp -d)
+db="$demo/memora.sqlite3"
 memora --db "$db" task-context "ContextEngine::simulate preview tests" \
-  --lexical --budget-tokens 4096
+  --lexical --budget-tokens 8192 > "$demo/context.json"
+echo "$demo/context.json"
 ```
 
-[![Two excerpts from the query show where Memora computes the actual result and which test checks that pending memory stays in the preview.](docs/assets/memora-evidence.svg)](docs/assets/memora-evidence.svg)
+Open the JSON file and look in `evidence` for `crates/context/src/lib.rs` and `tests/context.rs`. Each excerpt includes its path and line range. The links above point to the [indexed revision](https://github.com/phodal/memora/tree/e24ccf4bc817a44210b3965c79319b5628614a31). Results can change as the repository evolves.
 
-[Implementation](crates/context/src/lib.rs) · [Regression test](tests/context.rs)
+This earlier [4,096-token example](https://github.com/phodal/memora/tree/34d04e9) shows how to compare the two excerpts. Line numbers and coverage depend on the revision and budget.
 
-### Preview locally → approve → recall
+[![Code and test excerpts from an earlier revision.](docs/assets/memora-evidence.svg)](docs/assets/memora-evidence.svg)
 
-[![The workbench can preview a pending rule locally. Agent recall returns no records before approval and the test command after approval.](docs/assets/memora-review.svg)](docs/assets/memora-review.svg)
+</details>
 
 <details>
-<summary>Run the walkthrough in the same shell (macOS or Linux)</summary>
+<summary>Check what changes when you approve a rule</summary>
+
+Continue in the same shell with the temporary database above.
+
+[![Agent recall is empty before approval and returns the rule after approval.](docs/assets/memora-review.svg)](docs/assets/memora-review.svg)
 
 ```sh
 cargo test --locked --test context
 memora --db "$db" store "When changing recall, run cargo test --test context." --kind procedural
-memora --db "$db" recall "changing recall"  # selected = []
+memora --db "$db" recall "changing recall"
 memora --db "$db" inbox
 ```
 
-Optional [workbench](docs/guide.md#workbench) preview with `memora --db "$db" --project "$PWD" web` → **上下文** → `changing recall` → **模拟召回** → **试算**. Stop with Ctrl+C.
-
-Confirm that #1 is your proposal before approving it.
+The first lookup returns `"selected": []`. Check that inbox item **1** is the rule you just added before approving it.
 
 ```sh
 memora --db "$db" review 1 approve
-memora --db "$db" recall "changing recall"  # selected = [1]
+memora --db "$db" recall "changing recall"
 ```
+
+Now `selected` contains `1` and `text` includes the test command. [Review rules in your project](docs/guide.md#project-memory).
 
 </details>
 
+## Connect your agent
+
+For the CLI integrations below, [build Memora from source](docs/guide.md#build-from-source) and run `memora code-index` in the repository you want to search.
+
+- **Codex or Cursor** — [Install the read-only code graph plugin](docs/guide.md#code-graph-plugin-for-codex-and-cursor) to trace callers and find tests.
+- **Other MCP clients** — [Configure a project server](docs/guide.md#project-mcp-server). Use `memora mcp --code-only` for code search or `memora mcp --code --pin-tool code.task` to include Git history and approved rules.
+- **TypeScript** — [Query a local workspace and a GitHub pull request together](sdk/context/README.md).
+
+Your agent may send retrieved content to its model provider. [Privacy and data storage](docs/guide.md#privacy).
+
 ## Context Engine
 
-### BM25 → call graph → file fusion → token budget
+[![Memora searches code, Git history and approved rules, then selects excerpts that fit the task budget.](docs/assets/memora-overview.svg)](docs/assets/memora-overview.svg)
+
+Memora infers the intent of English and Chinese queries. Use `--intent what` for implementations and tests, `why` for recent changes or `should` for approved rules.
+
+<details>
+<summary>How does Memora choose what fits in 4,096 tokens?</summary>
 
 [![Memora ranks 489 symbol candidates, combines two file rankings and packs 282 source lines into a 4,090-token response.](docs/assets/memora-algorithm.svg)](docs/assets/memora-algorithm.svg)
 
-[Interactive replay](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-engine.html) · [Calculations](docs/guide.md#context-engine) · [Budgets](docs/guide.md#compare-intent-and-budget)
+[Interactive replay](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-engine.html) · [Calculations](docs/guide.md#context-engine) · [Compare budgets](docs/guide.md#compare-intent-and-budget)
 
-### Vector recall and reranking
+</details>
 
-[![65 lexical and 352 vector matches yield 355 distinct symbols. Context::trial ranks fourth by score, third on the shortlist and first after reranking.](docs/assets/memora-fusion.svg)](docs/assets/memora-fusion.svg)
+<details>
+<summary>How do optional local models change the ranking?</summary>
 
-[Interactive replay](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-fusion.html) · [Fusion formulas](docs/guide.md#vector-recall-and-reranking) · [Bilingual RRF](docs/guide.md#bilingual-file-fusion)
+[![Lexical and vector search yield 355 distinct symbols. Reranking moves Context::trial to first place.](docs/assets/memora-fusion.svg)](docs/assets/memora-fusion.svg)
+
+[Interactive replay](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-fusion.html) · [Ranking formulas](docs/guide.md#vector-recall-and-reranking) · [Bilingual search](docs/guide.md#bilingual-file-fusion)
+
+</details>
 
 ## Architecture
 
-[![Four layers connect CLI, MCP, ACP, web and desktop to the project runtime, domain engines, SQLite and optional local models.](docs/assets/memora-architecture.svg)](docs/assets/memora-architecture.svg)
+[![The CLI, coding agents and workbench share a runtime, domain engines, SQLite storage and optional local models.](docs/assets/memora-architecture.svg)](docs/assets/memora-architecture.svg)
 
-[Hosts](src/lib.rs) → `MemoraService::open` → [Runtime](crates/runtime/src/task.rs) → [Code](crates/code) · [Memory](crates/memory)
+[Runtime](crates/runtime/src/task.rs) · [Code](crates/code) · [Memory](crates/memory) · [Crate map](docs/guide.md#architecture) · [Architecture notes (中文)](docs/architecture.md)
 
-### Domain model and shared context
+<details>
+<summary>Domain class diagram and proposed cross-project context</summary>
 
-A task can use source code, documentation and approved project memories. [ADR-0001](docs/adr/0001-cross-project-memory.md) proposes a `SharedContext` view of the items in `TaskContext` that the agent may use across projects.
+[ADR-0001](docs/adr/0001-cross-project-memory.md) proposes a `SharedContext` view of the items in a task that the agent may use across projects.
 
-[![Domain class diagram showing how agents, sessions, project sources and memories relate to task context and proposed cross-project access.](docs/assets/shared-context-classes.en.svg)](docs/assets/shared-context-classes.en.svg)
+[![Domain classes for sessions, project sources, memories, task context and proposed sharing permissions.](docs/assets/shared-context-classes.en.svg)](docs/assets/shared-context-classes.en.svg)
 
-[Crate map](docs/guide.md#architecture) · [Design notes (中文)](docs/architecture.md) · [Evidence graph](docs/evidence-graph.md) · [Evaluations](eval/README.md)
+</details>
 
-## Connect your agent
+## Resources
 
-| Integration | Entry point |
-| --- | --- |
-| [Codex or Cursor](docs/guide.md#code-graph-plugin-for-codex-and-cursor) | Read-only code graph plugin |
-| [MCP](docs/guide.md#project-mcp-server) | `memora mcp --code --pin-tool code.task` |
-| [TypeScript](sdk/context/README.md) | Local workspace + GitHub PR |
+[Installation](docs/guide.md#installation) · [Releases](https://github.com/phodal/memora/releases) · [CLI reference](docs/guide.md#cli-reference) · [Evidence graph](docs/evidence-graph.md) · [Evaluations](eval/README.md) · [Development](docs/guide.md#development) · [CI](https://github.com/phodal/memora/actions/workflows/ci.yml)
 
-Keep the workbench URL private. Agents may send retrieved code and conversations to model providers. [Privacy](docs/guide.md#privacy)
-
-[CLI reference](docs/guide.md#cli-reference) · [Development](docs/guide.md#development) · [CI](https://github.com/phodal/memora/actions/workflows/ci.yml) · [MIT + No Capture License (MITNC-1.1, source-available)](LICENSE) · [Query data (CC BY-SA 4.0)](crates/code/data/QUERY-GRAMMAR.md)
+[MIT + No Capture License (MITNC-1.1, source-available)](LICENSE) · [Query data (CC BY-SA 4.0)](crates/code/data/QUERY-GRAMMAR.md)
