@@ -123,3 +123,10 @@
 #patternNote:empty, #catalogNote:empty { display: none; }
 .patternGrant aside { padding: 10px 12px; border-radius: 8px; line-height: 1.6; color: var(--warn); background: var(--warn-bg); }
 .patternGrant [data-ungrant] { color: var(--danger); padding-inline: 0; }
+
+.sessionReview p, .sessionReview summary, .pickerFoot small { overflow-wrap: anywhere; }
+.sessionReview textarea { display: block; width: 100%; min-height: 96px; margin: 12px 0; }
+.sessionReview .patternCard { display: block; }
+.sessionReview summary { cursor: pointer; }
+.sessionReview .catalogList { padding-block: 12px; }
+.sessionPicker .pickerFoot { flex-wrap: wrap; }

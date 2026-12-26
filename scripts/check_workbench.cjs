@@ -291,7 +291,9 @@ async function check() {
     fs.mkdirSync(fourth);
     fs.mkdirSync(claude, { recursive: true });
     fs.writeFileSync(join(claude, '1.jsonl'), [
-      {type:'queue-operation'}, {type:'user',cwd:fourth,sessionId:'s1',message:{role:'user',content:'delta proof。请用真实数据测试新版本'}},
+      {type:'queue-operation'},
+      ...Array.from({length:20},(_,i)=>({type:'user',cwd:fourth,sessionId:'s1',message:{role:'user',content:'pagination fixture '+i}})),
+      {type:'user',cwd:fourth,sessionId:'s1',message:{role:'user',content:'delta proof。请用真实数据测试新版本'}},
     ].map(row => JSON.stringify(row)).join('\n') + '\n');
     await click('发现会话');
     await page.locator('#catalogList [data-dir]').first().waitFor();
@@ -304,7 +306,18 @@ async function check() {
     await page.locator('[data-dir]').check();
     await click('导入所选会话');
     await button('查看全部记录').waitFor();
-    assert.match(await page.locator('#selectionCount').textContent(), /写入 1 条消息 · 1 个来源无变化/);
+    assert.match(await page.locator('#selectionCount').textContent(), /写入 21 条消息 · 1 个来源无变化/);
+    await page.locator('.catalogRow').filter({hasText:'Delta'}).getByRole('button',{name:'查看原话并提炼'}).click();
+    await page.locator('summary').filter({hasText:'delta proof'}).click();
+    const draft=page.locator('.sessionReview details[open]');
+    await draft.locator('textarea').fill('交付前先用真实数据测试');
+    await draft.locator('select').selectOption('constraint');
+    await page.locator('.sessionReview').getByRole('button',{name:'下一页'}).click();
+    await page.locator('.sessionReview').getByRole('button',{name:'上一页'}).click();
+    await page.locator('summary').filter({hasText:'delta proof'}).click();
+    assert.equal(await draft.locator('textarea').inputValue(),'交付前先用真实数据测试');
+    assert.equal(await draft.locator('select').inputValue(),'constraint');
+    await click('返回导入结果');
     await click('提炼共同经验');
     await page.locator('.patternCard').waitFor();
     assert.equal(await page.locator('.patternSource').count(), 2);

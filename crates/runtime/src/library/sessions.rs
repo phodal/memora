@@ -4,7 +4,7 @@ use memora_memory::{MemoryStore, source::catalog};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -13,6 +13,7 @@ use std::{
 struct Progress {
     running: bool,
     total: usize,
+    current: String,
     results: Vec<Value>,
     files: usize,
     processed: usize,
@@ -42,6 +43,13 @@ impl SessionBatch {
         let mut result = json!(Self::discover(db, home)?);
         result["batch"] = self.status();
         result["home"] = json!(home);
+        result["scheduled"] = json!(
+            db.prepare(
+                "SELECT w.path FROM workspace w JOIN project_sync s ON s.workspace_id=w.id"
+            )?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        );
         Ok(result)
     }
 }
@@ -78,7 +86,12 @@ impl Workbench {
         Ok(json!({"withdrawn":n}))
     }
 
-    pub(crate) fn import_sessions(&mut self, paths: Vec<String>, now: i64) -> Result<Value> {
+    pub(crate) fn import_sessions(
+        &mut self,
+        paths: Vec<String>,
+        snapshot: Option<BTreeMap<String, String>>,
+        now: i64,
+    ) -> Result<Value> {
         self.session_batch.idle()?;
         let paths = paths.into_iter().collect::<BTreeSet<_>>();
         ensure!(!paths.is_empty(), "请选择工作目录");
@@ -90,6 +103,13 @@ impl Workbench {
             .collect::<Vec<_>>();
         ensure!(folders.len() == paths.len(), "目录已变化，请重新扫描");
         for folder in &folders {
+            if let Some(ref preview) = snapshot {
+                ensure!(
+                    preview.get(&folder.path) == Some(&folder.snapshot),
+                    "{} 的会话范围已变化，请重新扫描后确认",
+                    folder.path
+                );
+            }
             self.ensure_session_idle(&folder.path)?;
         }
         let database = self
@@ -135,7 +155,14 @@ impl Workbench {
         };
         std::thread::spawn(move || {
             for (folder, slot) in folders.into_iter().zip(slots) {
-                let result = (|| -> Result<Value> {
+                let before = {
+                    let mut batch = state.lock().unwrap();
+                    batch.current = folder.path.clone();
+                    batch.processed = 0;
+                    batch.files = 0;
+                    batch.messages
+                };
+                let mut result = (|| -> Result<Value> {
                     ensure!(
                         MemoryStore::directory(Path::new(&folder.path))? == folder.path,
                         "工作目录已变化"
@@ -146,7 +173,7 @@ impl Workbench {
                             let mut current = state.lock().unwrap();
                             current.files = report.discovered;
                             current.processed = processed;
-                            current.messages = report.observations;
+                            current.messages = before + report.observations;
                         })?;
                     let changed =
                         report.snapshots + report.appended + report.withdrawn + report.observations
@@ -160,8 +187,17 @@ impl Workbench {
                             folder.path
                         ],
                     )?;
+                    let bound = store
+                        .connection()
+                        .prepare("SELECT agent,path FROM source_cursor WHERE project=?")?
+                        .query_map([&folder.path], |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                        })?
+                        .collect::<rusqlite::Result<Vec<_>>>()?
+                        .iter()
+                        .any(|(a, p)| catalog::managed(a, Path::new(p)));
                     Ok(json!({
-                        "path": folder.path, "messages": report.observations,
+                        "bound":bound,"path": folder.path, "messages": report.observations,
                         "unchanged": report.unchanged, "appended": report.appended,
                         "snapshots": report.snapshots, "withdrawn": report.withdrawn,
                         "skipped": report.skipped, "unfinished": report.unfinished,
@@ -169,16 +205,91 @@ impl Workbench {
                     }))
                 })()
                 .unwrap_or_else(|e| json!({"path":folder.path,"error":e.to_string()}));
+                result["snapshot"] = json!(folder.snapshot);
                 let mut job = slot.lock().unwrap();
                 job.scanned = result["messages"].as_u64().map(|x| x as usize);
                 job.error = result["error"].as_str().map(String::from).or_else(|| {
                     (result["errors"].as_u64().unwrap_or(0) > 0).then(|| "部分来源导入失败".into())
                 });
                 job.running = false;
-                state.lock().unwrap().results.push(result);
+                let mut batch = state.lock().unwrap();
+                if let Some(messages) = result["messages"].as_u64() {
+                    batch.messages = before + messages as usize;
+                }
+                batch.results.push(result);
             }
             state.lock().unwrap().running = false;
         });
         Ok(self.session_batch.status())
     }
+}
+
+// Keep display and approval under the same live, directory-bound predicate.
+// A session can be withdrawn or rewritten while the reviewer edits the draft.
+const REVIEWABLE: &str = "
+ FROM source_record r JOIN source_document d ON d.id=r.document_id AND d.project=r.project
+ JOIN workspace w ON w.path=r.project
+ JOIN source_cursor c ON c.project=r.project AND c.path=r.path AND c.agent=r.agent
+ LEFT JOIN memory m ON m.id=d.id
+ WHERE r.live AND r.role='user' AND (m.state IS NULL OR m.state IN ('pending','active'))
+ AND (m.valid_until IS NULL OR m.valid_until>?1)
+ AND ((r.agent='opencode' AND r.path GLOB '*.db') OR
+ (r.path GLOB '*.jsonl' AND instr(replace(r.path,char(92),'/'),'/archived_sessions/')=0))";
+
+impl Workbench {
+    pub(crate) fn session_records(
+        &self,
+        paths: Vec<String>,
+        search: String,
+        offset: u32,
+        now: i64,
+    ) -> Result<Value> {
+        let mut stmt=self.library.db.prepare(&format!(
+            "SELECT w.id,r.project,r.document_id,r.occurrence,r.agent,substr(d.content,1,4096),length(d.content)>4096
+             {REVIEWABLE} AND r.project IN(SELECT value FROM json_each(?2))
+             AND (?3='' OR instr(lower(d.content),lower(?3))>0 OR instr(lower(r.project),lower(?3))>0)
+             ORDER BY r.occurrence DESC LIMIT 21 OFFSET ?4"))?;
+        let mut items=stmt.query_map(rusqlite::params![now,json!(paths).to_string(),search.trim(),offset],|r|{
+            Ok(json!({"workspace":r.get::<_,i64>(0)?,"path":r.get::<_,String>(1)?,
+                "document":r.get::<_,i64>(2)?,"occurrence":r.get::<_,i64>(3)?,"agent":r.get::<_,String>(4)?,
+                "quote":r.get::<_,String>(5)?,"truncated":r.get::<_,bool>(6)?}))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let more = items.len() > 20;
+        items.truncate(20);
+        Ok(json!({"items":items,"more":more}))
+    }
+}
+
+pub(crate) fn confirm_record(
+    store: &MemoryStore,
+    document: i64,
+    occurrence: i64,
+    content: String,
+    kind: memora_memory::Kind,
+    now: i64,
+) -> Result<i64> {
+    let tx = store.connection().unchecked_transaction()?;
+    ensure!(
+        tx.prepare(&format!(
+            "SELECT 1 {REVIEWABLE} AND r.project=?2 AND r.document_id=?3 AND r.occurrence=?4"
+        ))?
+        .exists(rusqlite::params![
+            now,
+            store.project(),
+            document,
+            occurrence
+        ])?,
+        "原话已失效，请重新选择"
+    );
+    let id = memora_memory::store::confirm_project_summary(
+        &tx,
+        store.project(),
+        document,
+        occurrence,
+        content,
+        kind,
+        now,
+    )?;
+    tx.commit()?;
+    Ok(id)
 }

@@ -31,6 +31,9 @@ pub struct Folder {
     pub sessions: usize,
     pub modified: u64,
     pub imported: bool,
+    /// Identity of the displayed set of provider sessions and bindings.
+    /// New messages within a selected session are intentionally allowed.
+    pub snapshot: String,
     #[serde(skip)]
     files: BTreeSet<(String, PathBuf)>,
     #[serde(skip)]
@@ -52,6 +55,7 @@ impl Folder {
             sessions: 0,
             modified: 0,
             imported: false,
+            snapshot: String::new(),
             files: BTreeSet::new(),
             reassigned: BTreeSet::new(),
         }
@@ -263,7 +267,14 @@ impl Builder {
         // session, not every old conversation in the same working directory.
         const WEEK: f64 = 7. * 24. * 3600.;
         let mut directories = BTreeMap::<String, Activity>::new();
-        for ((path, _, _), at) in self.sessions {
+        let mut scopes = BTreeMap::<String, blake3::Hasher>::new();
+        for ((path, agent, id), at) in self.sessions {
+            let scope = scopes.entry(path.clone()).or_default();
+            scope
+                .update(agent.as_bytes())
+                .update(&[0])
+                .update(id.as_bytes())
+                .update(&[0]);
             let age = now.saturating_sub(at);
             let weight = if at == 0 {
                 0.
@@ -274,7 +285,16 @@ impl Builder {
         }
         let mut repositories = BTreeMap::<String, Activity>::new();
         self.report.folders = self.folders.into_values().collect();
-        for f in &self.report.folders {
+        for f in &mut self.report.folders {
+            let mut scope = scopes.remove(&f.path).unwrap_or_default();
+            for (agent, file) in &f.files {
+                scope
+                    .update(agent.as_bytes())
+                    .update(&[0])
+                    .update(file.as_os_str().as_encoded_bytes())
+                    .update(&[0]);
+            }
+            f.snapshot = scope.finalize().to_hex().to_string();
             let dir = directories.entry(f.path.clone()).or_default();
             dir.latest = f.modified.min(now);
             dir.count = f.sessions;

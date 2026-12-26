@@ -8,18 +8,18 @@ function welcome() {
       <img src="/memora.svg" width="78" height="78" alt="">
       ${['codex','claude','cursor','qoder','pi','opencode'].map(agentIcon).join('')}
     </div>
-    <h1>从编程会话开始</h1>
+    <h1>把编程对话变成项目记忆</h1>
     <div class="startActions">
       <button class="primary" id="recentFolders">${icon('search')}发现本机会话</button>
       <button class="secondary" id="chooseFirst">${icon('folder')}打开文件夹</button>
     </div>
-    <small>${icon('lock')} 仅导入所选会话</small>
+    <small>${icon('lock')} 发现在本机建立来源索引。按目录导入，编辑并采纳后才成为记忆。打开文件夹只启动项目代码索引。</small>
   </section>`;
   $('chooseFirst').onclick = pickFolder;
   $('recentFolders').onclick = () => showCatalog();
 }
 
-async function showCatalog(notice = '') {
+async function showCatalog(notice = '', previous = [], expanded = new Set(), term = '') {
   const seq = ++feedSeq;
   clearTimeout(searchTimer);
   $('library').classList.add('welcome');
@@ -33,7 +33,7 @@ async function showCatalog(notice = '') {
     await refreshLibrary();
   };
   try {
-    const {folders, agents: totals, skipped, errors, batch, home} = await api('session_catalog');
+    const {folders, agents: totals, skipped, errors, batch, home, scheduled} = await api('session_catalog');
     if (seq !== feedSeq) return;
     const groups = new Map();
     folders.forEach((f, i) => {
@@ -41,11 +41,12 @@ async function showCatalog(notice = '') {
       groups.get(f.repository).push(i);
     });
     const total = folders.reduce((n, f) => n + f.sessions, 0);
-    const selected = new Set(), expanded = new Set();
+    const selected = new Set(folders.flatMap((f,i) => previous.includes(f.path) ? [i] : []));
+    if (selected.size < previous.length) notice += ` ${previous.length-selected.size} 个目录已不可用，已取消选择。`;
     const names = Object.keys(totals).sort((a,b) => Object.keys(agents).indexOf(a) - Object.keys(agents).indexOf(b));
     feed.innerHTML = `<section class="sessionPicker">
       <div class="pickerHeading line"><h1>本机会话</h1>
-        <div class="pickerActions"><button id="savedPatterns">跨项目记忆</button><button id="rescanSessions">${icon('refresh')}重新扫描</button>
+        <div class="pickerActions"><button id="recentBatch" hidden>最近结果</button><button id="savedPatterns">跨项目记忆</button><button id="rescanSessions">${icon('refresh')}重新扫描</button>
           <button id="leaveCatalog" aria-label="关闭会话目录">${icon('x')}</button></div>
       </div>
       <p class="catalogSummary"><b>${groups.size}</b> 个项目 · <b>${fmt(total)}</b> 个会话 · <span title="每个会话按最后更新时间计分，权重每 7 天减半">按活跃度排序</span></p>
@@ -55,7 +56,7 @@ async function showCatalog(notice = '') {
       <div class="catalogList scroll" id="catalogList"></div>
       <div class="pickerFoot line">
         <div><strong id="selectionCount"></strong><small id="catalogNote" role="status"></small></div>
-        <button class="secondary" id="findPatterns" hidden>提炼共同经验</button>
+        <button class="secondary" id="findPatterns">提炼共同经验</button>
         <button class="primary" id="importSelected">${icon('down')}导入所选会话</button>
       </div></section>`;
     const note = $('catalogNote'), submit = $('importSelected'), list = $('catalogList');
@@ -66,12 +67,15 @@ async function showCatalog(notice = '') {
     const selectedFolders = () => [...selected].map(i => folders[i]);
     function allowExtraction() {
       const chosen = selectedFolders();
-      extract.hidden = !chosen.every(f => f.imported) || new Set(chosen.map(f => f.repository)).size < 2;
+      extract.disabled = !chosen.every(f => f.imported) || new Set(chosen.map(f => f.repository)).size < 2;
     }
     $('savedPatterns').onclick = () => showPatterns(picker, seq, []);
     extract.onclick = () => showPatterns(picker, seq, selectedFolders().map(f => f.path));
     $('leaveCatalog').onclick = () => back().catch(showError);
-    $('rescanSessions').onclick = () => showCatalog();
+    $('findSessionFolder').value = term;
+    const rescan = (msg='', omit=null) => showCatalog(msg, selectedFolders().map(f=>f.path).filter(p=>p!==omit), expanded, $('findSessionFolder').value);
+    $('rescanSessions').onclick = () => rescan();
+    extract.title = '只勾选已导入的目录，至少来自两个不同仓库';
     $('pickManually').onclick = pickFolder;
     function updateCount() {
       const count = [...selected].reduce((n,i) => n + folders[i].sessions, 0);
@@ -92,10 +96,11 @@ async function showCatalog(notice = '') {
         const open = term || expanded.has(repo);
         const count = indices.reduce((n,i) => n + folders[i].sessions, 0);
         const heading = indices.length > 1 ? `<div class="repoGroup">
+          ${term ? '' : `<input type="checkbox" aria-label="选择整个仓库 ${esc(repo)}" data-repo="${indices[0]}">`}
           ${icon('folder')} <span>${esc(repo.split(/[\\/]/).pop())} · ${fmt(count)} 个会话</span>
           ${term ? '' : `<button data-group-index="${indices[0]}" aria-expanded="${!!open}">${open ? '收起' : '展开'} ${indices.length} 个目录 ${icon(open ? 'up' : 'down')}</button>`}
         </div>` : '';
-        const visible = rows.filter((i,k) => open || !k || selected.has(i));
+        const visible = indices.length===1 || open ? rows : [];
         return heading + visible.map(i => {
           const f = folders[i];
           const shortPath = f.path.startsWith(home + '/') ? '~' + f.path.slice(home.length) : f.path;
@@ -106,18 +111,35 @@ async function showCatalog(notice = '') {
               <span class="catalogMarks" title="${esc(aliases)}" aria-label="${esc(aliases)}">${Object.keys(f.agents).map(agentIcon).join('')}</span>
               <span class="catalogTotal">${fmt(f.sessions)} 个会话<small>${f.modified ? time(f.modified,true) : '来源离线'}</small></span>
             </label>
-            ${f.imported ? `<button class="detach" data-detach="${i}" title="撤回本目录的会话证据">撤回</button>` : ''}
+            ${f.imported ? '<small>已导入</small>' : ''}
+            ${f.imported && scheduled.includes(f.path) ? '<small>需先关闭定时同步才能撤回</small>' : f.imported ? `<button class="detach" data-detach="${i}" title="撤回本目录的会话证据">撤回</button>` : ''}
           </div>`;
         }).join('');
-      }).join('') || empty('search',term ? '没有匹配的目录' : '未找到可导入的会话', '可以手动打开项目文件夹。');
+      }).join('') || empty('search',term ? '没有匹配的目录' : errors ? '部分来源读取失败，请检查权限' : '未找到可导入的会话', '仅使用 Cursor 时，请先打开项目文件夹，再重新扫描。');
+      markGroups();
       $('matchCount').textContent = `${found} 个目录`;
     }
     $('findSessionFolder').oninput = render;
+    function markGroups() {
+      for (const box of list.querySelectorAll('[data-repo]')) {
+        const rows = groups.get(folders[+box.dataset.repo].repository);
+        box.checked = rows.every(i => selected.has(i));
+        box.indeterminate = !box.checked && rows.some(i => selected.has(i));
+      }
+    }
     list.onchange = e => {
+      if (e.target.matches('[data-repo]')) {
+        const rows = groups.get(folders[+e.target.dataset.repo].repository);
+        for (const i of rows) e.target.checked ? selected.add(i) : selected.delete(i);
+        render();
+        updateCount();
+        return;
+      }
       if (!e.target.matches('[data-dir]')) return;
       const i = +e.target.dataset.dir;
       if (e.target.checked) selected.add(i);
       else selected.delete(i);
+      markGroups();
       updateCount();
     };
     list.onclick = async e => {
@@ -131,38 +153,61 @@ async function showCatalog(notice = '') {
       const button = e.target.closest('[data-detach]');
       if (!button) return;
       const folder = folders[+button.dataset.detach];
-      if (!confirm(`撤回「${folder.name}」的非归档会话证据？历史搜索将不再展示这些消息。保留本地原文件和审核记录，下次导入可恢复。`)) return;
+      if (!confirm(`撤回「${folder.name}」所有批次的非归档会话证据？依赖这些来源的记忆可能失去依据。历史搜索将不再展示这些消息。保留本地原文件和审核记录，下次导入可恢复。`)) return;
       try {
         const result = await api('detach_sessions',{path:folder.path});
-        if (seq === feedSeq) showCatalog(`已撤回 ${result.withdrawn} 个会话来源。`);
+        if (seq === feedSeq) rescan(`已撤回 ${result.withdrawn} 个会话来源。`,folder.path);
       } catch (e) { note.textContent = e.message; }
     };
     function busy(value) {
       list.inert = value;
+      $('leaveCatalog').disabled = $('recentBatch').disabled = value;
       extract.disabled = $('savedPatterns').disabled = value;
       $('rescanSessions').disabled = $('pickManually').disabled = value;
       submit.disabled = value || !selected.size;
     }
+    const results = new Map();
     async function track(progress) {
       busy(true);
       while (progress.running) {
         $('selectionCount').textContent = `正在导入 · ${progress.results.length} / ${progress.total} 个目录`;
         note.textContent = progress.files
-          ? `当前目录 · ${fmt(progress.processed)} / ${fmt(progress.files)} 个来源 · 新增 ${fmt(progress.messages)} 条消息`
+          ? `${progress.current} · ${fmt(progress.processed)} / ${fmt(progress.files)} 个来源 · 累计新增 ${fmt(progress.messages)} 条消息`
           : '';
         await new Promise(resolve => setTimeout(resolve, progress.processed ? 250 : 100));
         if (seq !== feedSeq) return;
         progress = await api('session_progress');
       }
       if (seq !== feedSeq) return;
-      const rows = progress.results;
+      for (const r of progress.results) results.set(r.path,r);
+      const rows = [...results.values()];
+      $('leaveCatalog').disabled = false;
+      $('recentBatch').hidden = true;
+      $('findSessionFolder').value='';
+      $('matchCount').textContent='本次导入结果';
+      $('pickManually').hidden=true;
+      selected.clear();
+      folders.forEach((f,i)=>{ if(results.has(f.path)) selected.add(i); });
+      list.inert = false;
+      list.innerHTML = rows.map((r,i) => `<div class="catalogRow"><div class="catalogName">
+        <b>${esc(r.path)}</b><small>${esc(r.error || [
+          `新增 ${fmt(r.messages)} 条消息`, r.unchanged && `${r.unchanged} 个来源未变`,
+          r.skipped && `跳过 ${r.skipped} 条消息`, r.unfinished && `${r.unfinished} 个来源未完成`,
+          r.withdrawn && `撤回 ${r.withdrawn} 个来源`, r.errors && `${r.errors} 个来源读取失败`
+        ].filter(Boolean).join(' · '))}</small></div>
+        ${r.bound ? `<button data-review="${i}">查看原话并提炼</button>` : ''}</div>`).join('');
+      list.onclick = e => {
+        const b=e.target.closest('[data-review]');
+        if (b) reviewSession(picker,rows[+b.dataset.review].path);
+      };
       const sum = field => rows.reduce((n,r) => n + (r[field] || 0), 0);
       const failed = rows.filter(r => r.error || r.errors);
       const warning = failed.length ? ` · ${failed.length} 个目录有错误` : '';
       $('selectionCount').textContent = `写入 ${fmt(sum('messages'))} 条消息 · ${fmt(sum('unchanged'))} 个来源无变化${warning}`;
-      note.textContent = failed.length ? failed.map(r => r.error || `${r.errors} 个来源读取失败`).join('，') : '';
+      note.textContent = failed.length ? failed.map(r => r.path + ' 读取失败').join('，') : '';
       for (const f of folders) {
-        if (rows.some(r => r.path === f.path && !r.error && !r.errors)) f.imported = true;
+        const result=results.get(f.path);
+        if (result) f.imported = !!result.bound;
       }
       extract.disabled = $('savedPatterns').disabled = false;
       allowExtraction();
@@ -176,6 +221,24 @@ async function showCatalog(notice = '') {
         back().catch(showError);
       };
       $('rescanSessions').disabled = false;
+      $('rescanSessions').textContent='继续导入';
+      $('rescanSessions').onclick=()=>showCatalog();
+      $('retryFailed')?.remove();
+      if (failed.length) {
+        const retry=document.createElement('button');
+        retry.id='retryFailed';
+        retry.textContent='只重试失败目录';
+        retry.onclick=async()=>{
+          retry.disabled=true;
+          try {
+            const chosen=folders.filter(f=>failed.some(r=>r.path===f.path && r.snapshot===f.snapshot));
+            if (chosen.length!==failed.length) throw new Error('会话范围已变化，请继续导入并重新确认');
+            await start(chosen);
+          }
+          catch (e) { note.textContent=e.message; retry.disabled=false; $('leaveCatalog').disabled=$('rescanSessions').disabled=false; list.inert=false; submit.disabled=false; }
+        };
+        submit.before(retry);
+      }
       $('findSessionFolder').disabled = true;
     }
     function fail(err) {
@@ -184,20 +247,71 @@ async function showCatalog(notice = '') {
       updateCount();
       note.textContent = err.message;
     }
+    async function start(chosen) {
+      if (!chosen.length) throw new Error('目录已变化，请继续导入并重新确认');
+      busy(true);
+      const paths=chosen.map(f=>f.path), snapshot=Object.fromEntries(chosen.map(f=>[f.path,f.snapshot]));
+      await track(await api('import_sessions',{paths,snapshot}));
+    }
     submit.onclick = async () => {
       busy(true);
       try {
-        await track(await api('import_sessions',{paths:[...selected].map(i => folders[i].path)}));
+        await start(selectedFolders());
       } catch (e) { fail(e); }
     };
     render();
     updateCount();
     if (batch.running) track(batch).catch(fail);
+    else if (batch.results.length) {
+      $('recentBatch').hidden=false;
+      $('recentBatch').onclick=()=>track(batch).catch(fail);
+    }
   } catch (e) {
     if (seq !== feedSeq) return;
     feed.innerHTML = `<section class="startCard"><p role="alert">${esc(e.message)}</p><button id="retryCatalog">返回</button></section>`;
     $('retryCatalog').onclick = () => back().catch(showError);
   }
+}
+
+async function reviewSession(picker,path) {
+  const panel=document.createElement('section');
+  panel.className='sessionPicker sessionReview';
+  panel.innerHTML=`<div class="pickerHeading line"><h1>从原话提炼项目记忆</h1><button>返回导入结果</button></div>
+    <p>仅此目录 · ${esc(path)}</p><div class="catalogList scroll"></div><div role="status"></div>`;
+  picker.replaceWith(panel);
+  panel.querySelector('button').onclick=()=>panel.replaceWith(picker);
+  const list=panel.querySelector('.catalogList'), status=panel.lastElementChild;
+  const drafts=new Map();
+  async function load(offset) {
+    try {
+      const {items,more}=await api('session_records',{paths:[path],search:'',offset});
+      list.innerHTML=items.map((r,i)=>`<details class="patternCard"><summary>${esc(r.agent)} · ${esc(r.quote.slice(0,80))}</summary>
+        <p>${esc(r.quote)}${r.truncated?'…':''}</p>
+        <select aria-label="记忆类型"><option value="decision">技术决策</option><option value="constraint">项目约束</option><option value="preference">用户偏好</option><option value="procedural">操作方法</option></select>
+        <textarea aria-label="项目记忆" placeholder="写下下次要记得的事">${esc(drafts.get(r.occurrence)?.text||'')}</textarea>
+        <button class="primary" data-save="${i}">采纳为项目记忆</button></details>`).join('') || '没有可用的用户原话。';
+      for(const b of list.querySelectorAll('[data-save]')) {
+        const r=items[+b.dataset.save], input=b.previousElementSibling;
+        const kind=input.previousElementSibling;
+        kind.value=drafts.get(r.occurrence)?.kind || 'decision';
+        kind.onchange=input.oninput=()=>drafts.set(r.occurrence,{text:input.value,kind:kind.value});
+        b.onclick=async()=>{
+          if (!input.value.trim()) { input.focus(); return; }
+          b.disabled=true;
+          try {
+            const {id}=await api('save_project_memory',{source:[r.document,r.occurrence],content:input.value,kind:kind.value},r.workspace);
+            goToProject(r.workspace,{id,state:'active',summary:true});
+          } catch(e) { status.textContent=e.message; b.disabled=false; }
+        };
+      }
+      for (const [text,show,next] of [['上一页',offset>0,offset-20],['下一页',more,offset+20]]) {
+        if (!show) continue;
+        const b=document.createElement('button');
+        b.textContent=text; b.onclick=()=>load(next); list.append(b);
+      }
+    } catch(e) { status.textContent=e.message; }
+  }
+  await load(0);
 }
 
 async function showPatterns(picker, seq, paths) {

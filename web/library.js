@@ -56,7 +56,7 @@ async function refreshLibrary(known) {
   $('folders').innerHTML = projects
     .map(
       (p) =>
-        `<button data-project="${p.id}" title="${esc(p.path)}">${icon('folder')}<span><b>${esc(projectLabel(p))}</b><small>${p.available ? fmt(p.records) + ' 条记录' : '目录离线'}${p.sync_minutes ? ' · 每 ' + p.sync_minutes + ' 分钟同步' : ''}</small></span>${icon('right')}</button>`,
+        `<button data-project="${p.id}" title="${esc(p.path)}">${icon('folder')}<span><b>${esc(projectLabel(p))}</b><small>${p.available ? fmt(p.records) + ' 条原始资料 · ' + fmt(p.active) + ' 条已采纳' : '目录离线'}${p.sync_minutes ? ' · 每 ' + p.sync_minutes + ' 分钟同步' : ''}</small></span>${icon('right')}</button>`,
     )
     .join('');
   return browse();

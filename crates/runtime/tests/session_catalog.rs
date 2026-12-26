@@ -576,3 +576,112 @@ fn import_large_tool_blocks_and_same_size_rewrite() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn first_memory_checks_preview_live_occurrence_and_project() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let a = home.join("alpha");
+    let b = home.join("beta");
+    let host = WorkbenchHandle::open(home.join("test.db"), home.clone(), None)?;
+    let session = |id: &str, cwd: &Path| -> Result<()> {
+        fs::create_dir_all(cwd)?;
+        write(
+            &home.join(format!(".codex/sessions/{id}.jsonl")),
+            &[
+                json!({"type":"session_meta","payload":{"cwd":cwd,"id":id}}),
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":format!("use pnpm for {id}")}}),
+            ],
+        )
+    };
+    session("first", &a)?;
+    let first = catalog(&host)?["folders"][0].clone();
+    session("extra", &a)?;
+    session("other", &b)?;
+    let snapshot = json!({(a.to_str().unwrap()):first["snapshot"]});
+    let err = host
+        .dispatch_json(
+            &json!({"op":"import_sessions","paths":[a],"snapshot":snapshot}),
+            None,
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("重新扫描"));
+    import(&host, &[&a, &b])?;
+    let records = |dir: &Path| {
+        host.dispatch_json(
+            &json!({"op":"session_records","paths":[dir],"search":"pnpm","offset":0}),
+            None,
+        )
+    };
+    let rows = records(&a)?;
+    assert_eq!(rows["items"].as_array().unwrap().len(), 2);
+    let row = &rows["items"][0];
+    let pa = row["workspace"].as_i64();
+    let pb = records(&b)?["items"][0]["workspace"].as_i64();
+    let mut save = json!({"op":"save_project_memory","source":[row["document"],row["occurrence"]],"content":"Use pnpm for dependencies","kind":"decision"});
+    assert!(host.dispatch_json(&save, pb).is_err());
+    let id = host.dispatch_json(&save, pa)?["id"].clone();
+    assert_eq!(
+        host.dispatch_json(&json!({"op":"detail","id":id}), pa)?["memory"]["state"],
+        "active"
+    );
+    host.dispatch_json(&json!({"op":"detach_sessions","path":a}), None)?;
+    assert_eq!(records(&a)?["items"], json!([]));
+    save["content"] = json!("Another decision");
+    assert!(host.dispatch_json(&save, pa).is_err());
+    save["source"] = Value::Null;
+    assert!(host.dispatch_json(&save, pb)?["id"].is_number());
+    let projects = host.dispatch_json(&json!({"op":"projects"}), None)?;
+    let project = projects["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == json!(b))
+        .unwrap();
+    assert_eq!(project["active"], 1);
+    assert_eq!(project["records"], 1);
+    Ok(())
+}
+
+#[test]
+fn failed_only_directory_is_retryable_without_a_phantom_project() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let a = home.join("healthy");
+    let b = home.join("broken");
+    let host = WorkbenchHandle::open(home.join("test.db"), home.clone(), None)?;
+    for path in [&a, &b] {
+        fs::create_dir_all(path)?;
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let file = home.join(format!(".codex/sessions/{name}.jsonl"));
+        write(
+            &file,
+            &[
+                json!({"type":"session_meta","payload":{"cwd":path,"id":name}}),
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":"run tests first"}}),
+            ],
+        )?;
+        if path == &b {
+            use std::io::Write;
+            writeln!(fs::OpenOptions::new().append(true).open(file)?, "{{broken")?;
+        }
+    }
+    let rows = import(&host, &[&a, &b])?;
+    let bad = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == json!(b))
+        .unwrap();
+    assert_eq!(bad["errors"], 1);
+    assert_eq!(bad["bound"], false);
+    let status = host.dispatch_json(&json!({"op":"session_progress"}), None)?;
+    assert_eq!(status["messages"], 1);
+    let projects = host.dispatch_json(&json!({"op":"projects"}), None)?;
+    assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(projects["projects"][0]["path"], json!(a));
+    let good = import(&host, &[&a])?;
+    assert_eq!(good[0]["unchanged"], 1);
+    assert_eq!(good[0]["messages"], 0);
+    Ok(())
+}

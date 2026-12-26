@@ -204,7 +204,7 @@ impl Studio {
         let running = progress["running"].as_bool().unwrap_or(false);
         let project = self.project;
         let seq = self.progress_seq;
-        if !running && progress.get("scanned").is_some() && !follow && op == "progress" {
+        if !running && progress["scanned"].as_u64() == Some(0) && !follow && op == "progress" {
             let records = self
                 .current()
                 .and_then(|item| item["records"].as_i64())
@@ -264,8 +264,7 @@ impl Studio {
             if progress["unchanged"].as_bool().unwrap_or(false) {
                 self.toast("原始资料没有变化，已沿用上次的整理与审核结果", cx);
             }
-            if progress["scanning"].as_bool().unwrap_or(false) || progress.get("scanned").is_some()
-            {
+            if progress["scanning"].as_bool().unwrap_or(false) || progress["scanned"].is_number() {
                 self.call(json!({"op": "projects"}), cx, |this, result, cx| {
                     if let Ok(data) = result {
                         this.projects = data["projects"].as_array().cloned().unwrap_or_default();

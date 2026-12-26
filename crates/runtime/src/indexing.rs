@@ -969,7 +969,7 @@ mod tests {
             "file coverage should still be queued: {queued}"
         );
         assert_eq!(s["schedule"]["dispatch_paused"], s["phase"] == "yielding");
-        assert_eq!(app.library.projects()?["projects"][0]["records"], 0);
+        assert_eq!(app.library.projects(1)?["projects"][0]["records"], 0);
         let a_center = MemoryStore::open(&db, &first)?;
         let search = |query| {
             memora_context::ContextEngine::for_store(&a_center)

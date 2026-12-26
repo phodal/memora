@@ -30,7 +30,7 @@ impl Studio {
                 .child(
                     theme::h(6.)
                         .px(px(10.))
-                        .child(theme::heading("全部项目", 21., p).flex_1().pl(px(28.)))
+                        .child(theme::heading("项目目录", 21., p).flex_1().pl(px(28.)))
                         .child(
                             div()
                                 .text_size(px(15.))
@@ -39,6 +39,10 @@ impl Studio {
                         ),
                 )
                 .child(theme::search_box(&self.folder_filter, "search", p))
+                .child(
+                    theme::button("write-note", "手动写一条", Btn::Secondary, p)
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_directory(true, cx))),
+                )
                 .child(
                     theme::icon_button("discover-sessions", "clock", "发现会话", Btn::Secondary, p)
                         .on_click(cx.listener(|this, _, _, cx| this.discover_sessions(cx))),
@@ -55,7 +59,12 @@ impl Studio {
                 let minutes = project["sync_minutes"].as_i64().unwrap_or(0);
                 let label = format::project_label(&self.projects, id);
                 let meta = if available {
-                    format!("{} 条记录", format::comma(records))
+                    let active = project["active"].as_i64().unwrap_or_default();
+                    format!(
+                        "{} 条原始资料 · {} 条已采纳",
+                        format::comma(records),
+                        format::comma(active)
+                    )
                 } else {
                     "目录离线".into()
                 };
@@ -142,33 +151,32 @@ impl Studio {
     fn welcome(
         &mut self,
         p: Palette,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         if self.discovery.open {
-            return self.session_picker(p, cx);
+            return self.session_picker(p, window, cx);
         }
-        theme::pane(false, p)
-            .size_full()
-            .items_center()
-            .justify_center()
-            .p(px(36.))
+        let mut marks = theme::h(12.).child(img(self.logo.clone()).size(px(46.)));
+        for agent in ["claude", "codex", "cursor", "opencode", "pi", "qoder"] {
+            marks = marks.child(theme::agent_mark(agent, 23.));
+        }
+        let intro = theme::v(19.)
+            .flex_1()
+            .min_w(px(0.))
+            .child(marks)
             .child(
-                theme::h(14.)
-                    .child(theme::agent_mark("cursor", 24.))
-                    .child(theme::agent_mark("codex", 32.))
-                    .child(img(self.logo.clone()).size(px(72.)))
-                    .child(theme::agent_mark("claude", 32.))
-                    .child(theme::agent_mark("qoder", 24.)),
+                theme::v(2.)
+                    .child(theme::heading("把编程对话", 34., p))
+                    .child(theme::heading("变成项目记忆", 34., p).text_color(p.accent())),
             )
+            .child(theme::muted(
+                "选一个项目，找到值得留下的原话。由你编辑并采纳，下次做任务时就能检索。",
+                p,
+            ))
             .child(
-                div()
-                    .mt(px(16.))
-                    .child(theme::heading("从编程会话开始", 28., p)),
-            )
-            .child(
-                theme::h(12.)
-                    .mt(px(20.))
+                theme::h(10.)
+                    .flex_wrap()
                     .child(
                         theme::icon_button(
                             "welcome-recent",
@@ -180,22 +188,72 @@ impl Studio {
                         .on_click(cx.listener(|this, _, _, cx| this.discover_sessions(cx))),
                     )
                     .child(
-                        theme::icon_button(
-                            "welcome-open",
-                            "folder",
-                            "打开文件夹",
-                            Btn::Secondary,
-                            p,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.pick_folder(window, cx))),
+                        theme::button("write-first", "手动写一条", Btn::Secondary, p).on_click(
+                            cx.listener(|this, _, _, cx| this.choose_directory(true, cx)),
+                        ),
                     ),
             )
             .child(
-                theme::h(6.)
-                    .mt(px(16.))
-                    .child(theme::icon("lock", p.soft_hex(), 14.))
-                    .child(theme::muted("仅导入所选会话", p)),
+                theme::v(5.)
+                    .child(theme::muted(
+                        "发现时在本机建立来源索引，确认后才按目录导入。",
+                        p,
+                    ))
+                    .child(theme::muted(
+                        "手写或打开文件夹会打开项目并索引 Git 代码，不导入会话。",
+                        p,
+                    )),
+            );
+        let example = theme::v(18.)
+            .flex_1()
+            .min_w(px(0.))
+            .p(px(24.))
+            .rounded(px(22.))
+            .bg(p.surface())
+            .border_1()
+            .border_color(p.edge())
+            .child(
+                theme::h(8.)
+                    .child(theme::agent_mark("codex", 20.))
+                    .child(theme::muted("示例  ·  Codex 会话里的原话", p)),
             )
+            .child(theme::heading(
+                "“以后都用 pnpm 吧，别再生成 npm 的锁文件。”",
+                17.,
+                p,
+            ))
+            .child(theme::muted("↓   编辑并采纳", p))
+            .child(
+                theme::v(10.)
+                    .rounded(px(14.))
+                    .p(px(18.))
+                    .bg(p.success_bg())
+                    .child(theme::heading("项目记忆  /  技术决策", 14., p).text_color(p.accent()))
+                    .child(theme::heading(
+                        "统一使用 pnpm 管理依赖，只提交 pnpm-lock.yaml。",
+                        16.,
+                        p,
+                    )),
+            )
+            .child(theme::muted(
+                "下次检索关键词「pnpm」，可以追溯到这段对话。",
+                p,
+            ));
+        let wide = window.viewport_size().width > px(870.);
+        let content = theme::h(42.)
+            .when(!wide, |r| r.flex_col().items_start())
+            .w_full()
+            .max_w(px(940.))
+            .mx_auto()
+            .child(intro)
+            .child(example);
+        theme::pane(false, p).size_full().p(px(28.)).child(
+            div()
+                .id("first-scroll")
+                .size_full()
+                .overflow_y_scrollbar()
+                .child(theme::v(0.).min_h_full().justify_center().child(content)),
+        )
     }
 
     fn feed_view(&mut self, p: Palette, cx: &mut Context<Self>) -> gpui_kit::Div {

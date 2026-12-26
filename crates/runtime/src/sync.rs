@@ -190,7 +190,7 @@ mod tests {
         app.sync_settings(id, Some(1), 1)?;
         drop(app);
         let mut app = open()?;
-        assert_eq!(app.library.projects()?["projects"][0]["sync_minutes"], 1);
+        assert_eq!(app.library.projects(1)?["projects"][0]["sync_minutes"], 1);
         app.tick(1)?;
         finish(&app, id);
         assert_eq!(app.sync_settings(id, None, 2)?["observations"], 1);
@@ -216,7 +216,7 @@ mod tests {
         finish(&app, id);
         assert_eq!(app.sync_settings(id, None, 122)?["observations"], 0);
         app.sync_settings(id, Some(0), 122)?;
-        assert!(app.library.projects()?["projects"][0]["sync_minutes"].is_null());
+        assert!(app.library.projects(1)?["projects"][0]["sync_minutes"].is_null());
         fs::write(&rules, "New rule after disable")?;
         app.tick(500)?;
         assert!(db.inbox(10, 501)?.is_empty());

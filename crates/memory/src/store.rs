@@ -220,6 +220,30 @@ impl MemoryStore {
         tx.commit()?;
         Ok(id)
     }
+    /// Explicit local user action. A failed decision must not leave a new proposal.
+    pub fn confirm_local_note(&mut self, content: String, kind: Kind, now: i64) -> Result<i64> {
+        let p = Proposal {
+            content: content.trim().into(),
+            kind,
+            topic: None,
+            replaces: None,
+            valid_until: None,
+        };
+        p.validate(now)?;
+        let tx = self.db.transaction()?;
+        let id = insert(&tx, &self.project, &p, now, "local", "proposal")?;
+        tx.execute(
+            "INSERT OR IGNORE INTO evidence VALUES(?,'local','proposal',?,'author',NULL,?,1)",
+            params![
+                id,
+                id.to_string(),
+                blake3::hash(p.content.as_bytes()).to_hex().as_str()
+            ],
+        )?;
+        decide(&tx, &self.project, id, Review::Approve, "local", now)?;
+        tx.commit()?;
+        Ok(id)
+    }
     /// Link a reviewer-authored summary to original observations. Every input
     /// must retain at least one live source. Summaries never depend on summaries.
     pub fn distill(
