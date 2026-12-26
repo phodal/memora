@@ -173,20 +173,35 @@ pub(super) fn question(task: &str) -> &str {
 // In particular a subject after "only list" may narrow the actual task.
 fn output_format(s: &str) -> bool {
     const VERBS: &str = "回答 回复 列出 列 给出 给 输出 返回 作答";
-    const MODIFIERS: &str = "请 只 仅 直接 简短 简要 用 以 中文 英文 一句话 列表 分点 要点 重点 结论 答案 \
+    const MODIFIERS: &str = "请 只 仅 直接 简短 简要 用 以 一句话 列表 分点 要点 重点 结论 答案 \
         之前 已 有 记录 过 的 适用 相关 工作 约定 规则 内容";
-    const ENGLISH: &str = "only in with a the briefly short concise english chinese bullet points \
+    const ENGLISH: &str = "only in with a the briefly short concise bullet points \
         list recorded previously applicable relevant rules conventions answer it";
 
     if s.is_ascii() {
-        let mut words = s
-            .strip_prefix("please ")
-            .unwrap_or(s)
-            .split_ascii_whitespace();
+        let s = s.strip_prefix("please ").unwrap_or(s);
+        // A language may qualify the records, not the response. Only
+        // recognize it in an unambiguous reply directive.
+        if let Some(rest) = consume(s, "reply answer respond")
+            && matches!(
+                rest,
+                " in english" | " in chinese" | " briefly in english" | " briefly in chinese"
+            )
+        {
+            return true;
+        }
+        let mut words = s.split_ascii_whitespace();
         return matches!(
             words.next(),
             Some("answer" | "reply" | "respond" | "list" | "only" | "use" | "give" | "keep")
         ) && words.all(|w| ENGLISH.split_ascii_whitespace().any(|term| term == w));
+    }
+    if let Some(rest) = consume(
+        s.strip_prefix('请').unwrap_or(s),
+        "用中文 用英文 以中文 以英文",
+    ) {
+        let verb = consume(rest, "简短 简要 直接").unwrap_or(rest);
+        return matches!(verb, "回答" | "回复" | "作答");
     }
     let mut rest = s;
     let mut directive = false;
@@ -269,6 +284,8 @@ mod tests {
                 "只列出之前记录的适用工作约定，没有就回答没有记录。不要修改文件。",
             ),
             ("如何执行检查？", "仅列出已有约定，若无记录请说明。"),
+            ("应该如何交接？", "请用英文简要回答。"),
+            ("Which conventions apply?", " Answer briefly in Chinese."),
             ("需要检查哪些文件？", "\n请用列表回答。无需解释。"),
             (
                 "Which steps apply?",
@@ -285,6 +302,10 @@ mod tests {
             "列出约定。需要检查哪些文件？",
             "需要检查哪些文件？请用中文回答。不要检查文档。",
             "应该如何交接？只列出交接记录。",
+            "应该如何交接？只列出英文记录。",
+            "应该如何交接？请用中文记录回答。",
+            "Which conventions apply? List only English conventions.",
+            "Which conventions apply? Answer with Chinese rules.",
             "列出要点？还要准备什么？请简短回答。",
             "What should we do? Only list rules about deployments.",
             "How do I ship? Answer briefly. Also review the docs.",
