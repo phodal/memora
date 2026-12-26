@@ -51,3 +51,27 @@ macOS，开发构建，基于 `e941aa0` 的工作区。每个时点各一个合�
 上面的交付结果以已调用 memory.recall 为前提。额外在 `eval/toolsearch` 的 11 组、461 条真实 stdio 查询上对照两个二进制文件。363 个有目标的查询中，两版均有 91 个首位命中、98 个首页命中。唯一的列表变化是 `refresh immutable work item pack` 多了第二项 `handoff.prepare`，`handoff.refresh` 仍居首位。12 个自然语言协议质量样例两版均未通过，默认忽略的 16 个严格 Rust 检索断言两版也全部失败，错误逐项一致。协议调用本身通过不代表 Agent 能从完整工具列表中自动选对工具。
 
 在另一轮并发构建期间，基线与候选的中位延迟分别为 13.23 和 30.27 ms，P95 分别为 13.64 和 73.40 ms。两次均观察到返回规则的候选更慢。
+
+## #249 跨工作树冲突复测
+
+在 `245ee16` 上加入冲突拦截和建议审批后，用隔离的 Git 工作树、合成规则和同一个本地数据库复测。以下命令不需要模型服务，第二条用回环模拟服务测试审批。
+
+```sh
+python3 -B eval/continuous/conflicts.py target/debug/memora
+python3 -B scripts/check_reconcile.py target/debug/memora
+cargo test --locked --test memory_reconciliation --test skill_cli --test maintenance_cli
+```
+
+CLI、常驻 MCP、任务上下文和编辑前 Hook 都会拦截两条冲突正文，保留编号。独立仓库、私有规则、代码漂移和撤回复测通过。另一个回归用例在相反规则间插入 65 条同主题的中性记录。修复前预检找到冲突，召回仍选中两条。修复后即使只查其中一个动作，也会显示同一对冲突。
+
+### OpenCode 本机抽查
+
+用 OpenCode 1.18.30、回环 Ollama 上的 Llama 3.1 8B 和 lean MCP，分别开启三个干净会话，只允许调用 `memora_memory_recall`。询问支付重试必须使用的请求头，要求引用记录编号，无依据时回答 UNKNOWN。A 发布保留原请求头的规则，B 发布替换规则，另有 A 的私有对照。三次工具调用均未返回私有值。
+
+| B 的状态 | MCP 正文 | OpenCode 回答 | 输入 / 输出 token | MCP 中位 / P95（ms） |
+| --- | --- | --- | --- | --- |
+| 只有 A 发布 | #1 原规则 | X-Zircon-419 | 4257 / 46 | 30.00 / 31.84 |
+| 两条均生效 | 冲突 #1 和 #3，正文暂缓 | UNKNOWN | 4344 / 62 | 36.81 / 49.13 |
+| B 撤回替换规则 | #1 原规则 | X-Zircon-419 | 4257 / 38 | 30.83 / 35.80 |
+
+模型三次都未引用编号，冲突时也未解释原因。重新批准 B 的规则后，单独调用本机模型预览，因缺乏独立证据返回 `insufficient`，未应用更改。token 为每次 OpenCode 会话两轮生成的报告之和。延迟另用同一 stdio 进程每个状态查询 31 次，舍弃第一次，含协议传输和解析。测试时有并发构建。单个合成案例无法说明普遍误报率、漏报率或多工具选择表现。
