@@ -4,6 +4,7 @@ use crate::MemoraService;
 mod actions;
 mod cache;
 mod coverage;
+mod english;
 pub(crate) use cache::ScoreCache;
 mod matching;
 #[cfg(feature = "workbench")]

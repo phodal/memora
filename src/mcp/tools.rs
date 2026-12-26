@@ -417,7 +417,7 @@ pub(super) async fn serve_async(
         guidance::configure(&mut route.attr, compact_tools, !grants.is_empty());
         if recall_only {
             route.attr.description = Some(
-                "Use Memora prompt records directly. Look up each missing topic once, preserving constraints. Omit budget for the default 4096 bytes. A lookup checks individual clauses and authorized shared records. Avoid repeating a miss in other words.".into(),
+                "Search recorded conventions if no Memora prompt records were supplied or a distinct topic is missing. Prompt records are already a lookup result. Answer covered topics directly without this tool. Search each missing topic once, preserving constraints. Do not retry a miss. Default budget is 4096 bytes.".into(),
             );
         } else if code_only {
             guidance::configure_code_only(&mut route.attr);

@@ -1,0 +1,50 @@
+suite	group	query	expected	before	after
+delta	AB	Can I rely on mocks during final acceptance?	A	-	A
+delta	AB	How do we validate the delivery and stop the bug from coming back?	AB	-	AB
+delta	AB	How do we keep this bug from cropping up again?	B	-	B
+embedding	AB	How do we stop an old bug from returning?	B	-	B
+actions	GH	修完支付 bug 后，代码方面还欠什么？	H	-	H
+actions	AB	We fixed a billing defect and are delivering the result tomorrow. What checks are required?	AB	A	AB
+actions	AB	Will a mock run suffice before handoff?	A	-	A
+new	AB	We just fixed an invoice bug. What should go with the change?	B	-	B
+new	AB	A crash has been fixed. How do we prevent it from happening again?	B	-	B
+new	AB	What do we have to do each time we fix a defect?	B	B	B
+new	AB	How are we supposed to validate a delivery?	A	A	A
+new	AB	Is a simulation enough for final acceptance?	A	-	A
+new	AB	We're handing this over tomorrow. Where should we verify the result?	A	A	A
+new	AB	After fixing the defect, what tests and delivery checks are expected?	AB	B	B
+new	AB	We fixed the login bug and need to schedule a team lunch. Any rules for each?	B	-	-
+new	AB	What is the SLA for bug fixes?	-	-	-
+new	AB	Who owns the delivery calendar?	-	-	-
+new	AB	Can we reschedule the acceptance meeting?	-	-	-
+new	AB	Where do I file a crash report?	-	-	-
+new	GH	刚修好一个缓存缺陷，还得做交付验收，各有什么约定？	GH	G	GH
+new	GH	刚把超时 bug 修好了，还要安排值班，各有什么要求？	H	-	H
+new	GH	购物车缺陷已修复，之前说还要做什么？	H	-	H
+new	GH	刚修完一个缺陷，测试方面有哪些约定？	H	GH	GH
+new	GH	解决了支付页面的问题，需要补哪些测试？	H	-	-
+new	GH	修好线上故障以后，还欠什么？	H	-	H
+new	GH	缺陷已经处理完毕，测试与交付验收分别要注意什么？	GH	GH	GH
+new	GH	打印机的卡纸故障已修好，现在怎么排值班？	-	-	-
+new	GH	这个缺陷还没有修好，排班有什么规定？	-	-	-
+new	GH	刚写好缺陷报告，接下来找谁审批？	-	-	-
+new	EF	依赖版本刚升完，数据库结构也调整好了，分别有什么要求？	EF	EF	EF
+new	JKL	页面布局已改好，新命令行开关也加完了，分别要交付什么？	KL	-	-
+scope	AB	We fixed a bug. Who should book the meeting room?	-	-	-
+scope	AB	We fixed the crash. What time is lunch?	-	-	-
+scope	AB	We fixed a billing defect. What is the on-call schedule?	-	-	-
+scope	AB	We fixed a typo. What convention applies?	-	-	-
+scope	AB	We fixed an office printer. What checks apply?	-	-	-
+scope	AB	We haven't fixed the bug. Who picks the next shift?	-	-	-
+scope	AB	If we fixed a bug, who would set the meeting date?	-	-	-
+scope	AB	How can we prevent delivery delays?	-	-	-
+scope	AB	How do we prevent data leaks?	-	-	-
+scope	AB	Is there enough time before the demo?	-	-	-
+scope	GH	刚修完一个缺陷，另一个项目排班有什么要求？	-	H	H
+scope	GH	准备修完支付 bug 后再去值班，排班有什么要求？	-	-	-
+scope	GH	修完支付 bug 后，明天排班有什么要求？	-	-	-
+scope	GH	修复好了打印机，还要做什么？	-	-	-
+scope	GH	刚写完缺陷报告，还欠什么？	-	-	-
+scope	GH	任务已完成，还需要哪些约定？	-	-	-
+scope	GH	刚修好缓存缺陷，下次聚餐有什么要求？	-	-	-
+scope	GH	如果刚修好了登录问题，值班还有什么要求？	-	-	-

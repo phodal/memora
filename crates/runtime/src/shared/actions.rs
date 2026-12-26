@@ -3,10 +3,29 @@
 use super::Rule;
 
 pub(super) fn recurring_event(rule: &Rule) -> Option<&str> {
-    if !rule.english() {
+    if rule.english() {
+        event_in(&rule.content)
+    } else {
+        han_event(&rule.content)
+    }
+}
+
+// Only the leading action in "…时…" is reusable. Do not extract a
+// substring out of a conditional, exception, or coordinated action.
+fn han_event(text: &str) -> Option<&str> {
+    let (event, rest) = text.split_once('时')?;
+    if !(3..=12).contains(&event.chars().count())
+        || !event.chars().all(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
+        || rest.trim_start_matches(['，', ' ']).chars().count() < 3
+        || rest.starts_with(['间', '候', '限', '长', '效'])
+        || event.ends_with(['同', '临', '超', '定', '计', '耗'])
+        || event.contains(['及', '并', '和', '或', '与', '若', '如'])
+        || text.contains(['没', '未', '不', '仅', '勿', '禁', '除'])
+        || rest.contains('时')
+    {
         return None;
     }
-    event_in(&rule.content)
+    Some(event)
 }
 
 fn event_in(text: &str) -> Option<&str> {
@@ -53,16 +72,79 @@ fn event_in(text: &str) -> Option<&str> {
 pub(super) fn completed(clause: &str) -> bool {
     if clause.contains([
         '没', '未', '不', '否', '吗', '？', '?', '的', '，', ',', '。', '；', ';',
-    ]) || ["如果", "假如", "为了"].iter().any(|w| clause.contains(w))
+    ]) || [
+        "如果", "假如", "为了", "准备", "计划", "打算", "将要", "是否", "一旦", "尚待",
+    ]
+    .iter()
+    .any(|w| clause.contains(w))
     {
         return false;
     }
-    clause
-        .split_once('了')
-        .is_some_and(|(verb, object)| !verb.is_empty() && !object.is_empty())
+    resultative(clause)
+        || clause
+            .split_once('了')
+            .is_some_and(|(verb, object)| !verb.is_empty() && !object.is_empty())
         || clause
             .split_once('已')
-            .is_some_and(|(_, action)| action.chars().count() >= 3)
+            .is_some_and(|(_, action)| action.chars().count() >= 2)
+}
+
+// A result complement can precede the object or end the clause. Restrict
+// it to a completion marker or a temporal construction ("…完…后").
+fn resultative(text: &str) -> bool {
+    (text.starts_with('刚') || text.contains('已') || text.ends_with(['后', '了']))
+        && text.contains(['好', '完'])
+        && !text.starts_with(['好', '完'])
+}
+
+// A leading completed action can also be followed by a question about
+// its requirements. Don't promote a background event on an unrelated ask.
+pub(super) fn asks_about_action(task: &str) -> bool {
+    let Some((head, tail)) = task.split_once(['，', '。', ',']) else {
+        return false;
+    };
+    if head.contains(['？', '?', '；', ';']) || tail.contains(['，', '。', ',', '；', ';']) {
+        return false;
+    }
+    // Require a continuation ("what else ...") or an unqualified
+    // question. A new subject asking for its own rules is independent.
+    let tail = tail.trim();
+    let tail = ["之前说", "之前", "原来", "此前", "接下来"]
+        .iter()
+        .find_map(|prefix| tail.strip_prefix(prefix))
+        .unwrap_or(tail);
+    (tail.contains("什么") || tail.contains("哪些"))
+        && ([
+            "还要",
+            "还欠",
+            "还需",
+            "还得",
+            "有什么",
+            "有哪些",
+            "需要",
+            "要求",
+        ]
+        .iter()
+        .any(|prefix| tail.starts_with(prefix))
+            || tail
+                .split_once("方面")
+                .is_some_and(|(_, rest)| rest.starts_with('还')))
+}
+
+pub(super) fn supports_result(
+    text: &str,
+    [trigger, combined, summary]: [f32; 3],
+    focus: f32,
+    [bare, done]: [f32; 2],
+) -> bool {
+    (resultative(text) || text.contains('已'))
+        && trigger >= 0.35
+        && combined.min(summary) >= 0.40
+        && bare >= 0.55
+        && done >= 0.65
+        && done - combined.max(summary) >= 0.10
+        && ((focus >= 0.55 && (bare >= 0.65 || done - bare >= 0.08))
+            || (bare >= 0.60 && done - bare >= 0.10 && focus >= 0.45))
 }
 
 // The completion prefix can match unrelated finished work. Require the
@@ -130,5 +212,46 @@ mod tests {
         assert!(!supports([0.48; 3], 0.39, [0.58, 0.90]));
         assert!(!supports([0.48; 3], 0.53, [0.58, 0.52]));
         assert!(!supports([0.58; 3], 0.53, [0.58, 0.66]));
+    }
+
+    #[test]
+    fn reuse_only_a_single_unqualified_event() {
+        assert_eq!(han_event("更新依赖时提交锁文件"), Some("更新依赖"));
+        for text in [
+            "修改超时时间并重试",
+            "下载超时后重试",
+            "更新依赖时不要自动合并",
+            "若修改接口时更新文档",
+            "合并或发布时通知负责人",
+            "定时清理缓存",
+        ] {
+            assert_eq!(han_event(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn result_complements_need_completion_and_a_related_question() {
+        for text in [
+            "刚配好开发环境",
+            "刚跑完所有测试",
+            "文档已更新",
+            "设置完权限后",
+            "配置改好了",
+        ] {
+            assert!(completed(text), "{text}");
+        }
+        for text in [
+            "没有配置好环境",
+            "如果跑完了测试",
+            "计划更新完文档后",
+            "准备配好权限",
+            "测试完成了吗",
+            "只看完工时间",
+        ] {
+            assert!(!completed(text), "{text}");
+        }
+        assert!(asks_about_action("文档已更新，还要做什么？"));
+        assert!(!asks_about_action("文档已更新，明天的聚会有什么要求？"));
+        assert!(!asks_about_action("文档已更新，下周出差，还有哪些要求？"));
     }
 }
