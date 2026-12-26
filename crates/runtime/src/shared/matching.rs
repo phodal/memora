@@ -1,7 +1,7 @@
 //! Only opted-in conditions and their approved wording may be scored on
 //! loopback. The model never decides conflicts or permissions.
 use super::{
-    Channel, Rule, cache, coverage,
+    Channel, Rule, actions, cache, coverage,
     queries::{Inputs, Script, question, script},
     second,
     vectors::{self, Focus},
@@ -207,6 +207,15 @@ fn score(
     } else {
         Vec::new()
     };
+    // An isolated action from a client is eligible too. A background
+    // clause in a longer question must be requested independently.
+    let event_scope = if !allow_second || !conditions.iter().any(|terms| terms.event.is_some()) {
+        None
+    } else if raw.len() == 1 && !super::queries::excluded(task) {
+        Some(0)
+    } else {
+        super::queries::asks_separately(task).then_some(inputs.sentence_count)
+    };
     let mut scores: Vec<_> = pending
         .iter()
         .zip(conditions)
@@ -228,6 +237,19 @@ fn score(
                     context = Some(evidence);
                     if cross {
                         score = corroborated(signals, evidence[0], evidence[1], focus, fragment);
+                    }
+                    if cross
+                        && event_scope.is_some_and(|start| i >= start)
+                        && score < MIN_COSINE
+                        && let Some(event) = &terms.event
+                        && actions::completed(text)
+                        && actions::supports(
+                            signals,
+                            evidence[1],
+                            event.each_ref().map(|v| cosine(query, v)),
+                        )
+                    {
+                        score = MIN_COSINE;
                     }
                     if cross
                         && score < MIN_COSINE
