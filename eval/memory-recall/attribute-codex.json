@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "彩玻铜箔包边",
+    "summary": "彩玻拼装时统一用六毫米宽的铜箔包边。",
+    "source": "统一使用六毫米宽的铜箔包裹玻璃边缘。",
+    "query": "What foil width did we agree on for wrapping the glass in the other panel?",
+    "unrelated": "What foil backing color did we agree on for wrapping the glass in the other panel?"
+  },
+  {
+    "topic": "Volleyball passing drills",
+    "summary": "Passing drills use groups of three players per station.",
+    "source": "Always use three players at each passing station.",
+    "query": "上次给另一支球队安排垫球训练时，我们约定每个练习站安排几个人？",
+    "unrelated": "上次给另一支球队安排垫球训练时，我们约定每个练习站配几个球？"
+  },
+  {
+    "topic": "书帖打孔定位",
+    "summary": "装订书帖时首尾两孔均距对应端边十五毫米。",
+    "source": "统一使用十五毫米的端边留距定位书帖首尾两孔。",
+    "query": "How far from the ends did we agree to punch the outer holes in the other journal?",
+    "unrelated": "What diameter did we agree to punch the outer holes in the other journal?"
+  },
+  {
+    "topic": "Chamber music rehearsal marks",
+    "summary": "Rehearsal letters are enclosed in squares in every instrumental part.",
+    "source": "Always use square boxes around rehearsal letters in the parts.",
+    "query": "上次排练另一首室内乐作品时，我们约定分谱上的排练字母用什么形状的外框？",
+    "unrelated": "上次排练另一首室内乐作品时，我们约定分谱上的排练字母用什么颜色的笔写？"
+  },
+  {
+    "topic": "染色布样裁剪",
+    "summary": "每批染色留样均裁成十厘米见方的布片。",
+    "source": "统一使用边长十厘米的正方形布片作为染色留样。",
+    "query": "What dimensions did we settle on for the fabric swatches in the other dye batch?",
+    "unrelated": "What edge finish did we settle on for the fabric swatches in the other dye batch?"
+  },
+  {
+    "topic": "Sea kayak waypoint plotting",
+    "summary": "Waypoint coordinates are recorded in degrees and decimal minutes.",
+    "source": "Always use degrees and decimal minutes for sea kayak waypoint coordinates.",
+    "query": "上次规划另一条海上皮划艇航线时，我们约定用什么格式记录航点经纬度？",
+    "unrelated": "上次规划另一条海上皮划艇航线时，我们约定用什么规则给航点编号？"
+  }
+]
