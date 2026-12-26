@@ -76,7 +76,6 @@ pub fn evaluate(service: &MemoraService, id: i64, now: i64) -> Result<MemoryAppl
     })
 }
 
-#[cfg(feature = "workbench")]
 pub fn stale_ids_at(
     db: &rusqlite::Connection,
     project: &str,
@@ -95,7 +94,6 @@ pub fn stale_ids_at(
     Ok(stale)
 }
 
-#[cfg(feature = "workbench")]
 pub fn evaluate_at(
     db: &rusqlite::Connection,
     project: &str,
@@ -176,19 +174,6 @@ pub fn evaluate_at(
     })
 }
 
-pub fn stale_ids(service: &MemoraService, ids: &[i64], now: i64) -> Result<Vec<i64>> {
-    let mut stale = Vec::new();
-    for id in ids {
-        if evaluate(service, *id, now)?
-            .applicability
-            .withheld_from_default_recall()
-        {
-            stale.push(*id);
-        }
-    }
-    Ok(stale)
-}
-
 fn review_state_name(state: State) -> String {
     serde_json::to_value(state)
         .ok()
@@ -196,7 +181,6 @@ fn review_state_name(state: State) -> String {
         .unwrap_or_else(|| format!("{state:?}").to_ascii_lowercase())
 }
 
-#[cfg(feature = "workbench")]
 fn load_loci(db: &rusqlite::Connection, memory_id: i64) -> Result<Vec<memora_memory::CodeLocus>> {
     let exists: bool = db
         .prepare(

@@ -123,7 +123,13 @@ pub(crate) fn sweep_batch(
     } else {
         0
     };
-    crate::reconcile::compare_visible(store, now, None, Some(&ids.iter().copied().collect()))?;
+    crate::reconcile::compare_visible(
+        store.connection(),
+        store.project(),
+        now,
+        None,
+        Some(&ids.iter().copied().collect()),
+    )?;
     let mut snapshots = vec![];
     for &id in &ids {
         if let Some(snapshot) = refresh_one(store, id, now)? {

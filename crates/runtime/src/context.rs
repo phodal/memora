@@ -47,11 +47,13 @@ impl Library {
                 let mut query = memora_context::ContextRequest::new(question, 6000);
                 query.limit = Some(8);
                 let engine = memora_context::ContextEngine::new(&self.db, &path);
-                let context = engine
+                let mut conflicts = vec![];
+                let mut context = engine
                     .inspect_with_filter(&query, now, |ids| {
-                        crate::applicability::stale_ids_at(&self.db, &path, ids, now)
+                        crate::reconcile::guard(&self.db, &path, ids, now, &mut conflicts)
                     })?
                     .context;
+                crate::reconcile::attach_notices(&mut context, &conflicts, query.budget);
                 a.ids = context.selected;
                 a.text = context.text;
             }
@@ -90,7 +92,7 @@ impl Library {
                 }
             }
         }
-        if scope != Scope::Off && a.ids.is_empty() {
+        if scope != Scope::Off && a.ids.is_empty() && a.text.is_empty() {
             a.text = "此范围没有找到匹配的记忆，请明确告知用户，不得编造项目事实。".into()
         }
         Ok(a)
@@ -103,6 +105,73 @@ mod tests {
     use crate::workbench::{Command, handle};
     use memora_context::{ContextEngine, ContextRequest};
     use memora_memory::{Kind, MemoryStore, Review};
+    #[test]
+    fn automatic_recall_and_pack_withhold_conflicting_text() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut db = MemoryStore::open(":memory:", dir.path())?;
+        for content in ["Preserve payment retry keys", "Replace payment retry keys"] {
+            let id = db.propose(
+                "human",
+                memora_memory::Proposal {
+                    kind: Kind::Constraint,
+                    topic: None,
+                    content: content.into(),
+                    valid_until: None,
+                    replaces: None,
+                },
+                1,
+            )?;
+            db.review(id, Review::Approve, "human", 2)?;
+        }
+        let pack = handle(
+            &mut db,
+            Command::KnowledgePack {
+                query: "payment retry".into(),
+                mode: None,
+                budget: Some(4096),
+                include_candidates: false,
+            },
+            3,
+        )?;
+        assert_eq!(pack["memory_context"], serde_json::json!([]));
+        assert!(
+            pack["coverage"]["gaps"]
+                .to_string()
+                .contains("conflict #1 / #2")
+        );
+        let lab = handle(
+            &mut db,
+            Command::Lab {
+                task: "payment retry".into(),
+                budget: 4096,
+                trial: vec![],
+            },
+            3,
+        )?;
+        for key in ["actual", "preview"] {
+            assert_eq!(lab[key]["selected"], serde_json::json!([]));
+            assert!(
+                lab[key]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("conflict #1 / #2")
+            );
+        }
+        let (db, path) = db.into_parts();
+        let lib = Library::new(db, dir.path().into(), Some(&path))?;
+        let attachment = lib.context(
+            lib.initial.unwrap(),
+            Scope::Recall,
+            "payment retry",
+            None,
+            3,
+        )?;
+        assert!(attachment.ids.is_empty());
+        assert!(attachment.text.contains("conflict #1 / #2"));
+        assert!(!attachment.text.contains("payment retry keys"));
+        Ok(())
+    }
+
     #[test]
     fn recall_and_personal_pins_follow_current_visibility() -> Result<()> {
         let dir = tempfile::tempdir()?;

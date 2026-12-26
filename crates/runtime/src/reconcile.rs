@@ -167,22 +167,21 @@ fn revision(a: &Memory, b: &Memory, approvals: &BTreeMap<i64, i64>) -> Result<St
 /// Never compare raw sources. The recent window is only a discovery heuristic
 /// for duplicates and changes of condition, not a cutoff for live conflicts.
 pub(crate) fn scan(store: &MemoryStore, now: i64) -> Result<()> {
-    compare_visible(store, now, None, None)?;
+    compare_visible(store.connection(), store.project(), now, None, None)?;
     Ok(())
 }
 
 // Delivery checks live revisions even before the next sweep. Reads must not
 // enqueue reviews or write lifecycle data into another worktree.
 pub(crate) fn compare_visible(
-    store: &MemoryStore,
+    db: &rusqlite::Connection,
+    project: &str,
     now: i64,
     query: Option<&BTreeSet<i64>>,
     window: Option<&BTreeSet<i64>>,
 ) -> Result<Vec<(i64, i64)>> {
     let mut conflicts = Vec::new();
-    let db = store.connection();
     let tx = db.unchecked_transaction()?;
-    let project = store.project();
     let scope = memora_memory::repository::recall_scope(&tx, project)?;
     let claims = tx
         .prepare(&format!("{scope}{READ} WHERE status='active' ORDER BY id"))?
@@ -318,13 +317,29 @@ pub(crate) fn compare_visible(
     Ok(conflicts)
 }
 
+pub(crate) fn attach_notices(
+    context: &mut memora_context::Context,
+    notices: &[String],
+    budget: usize,
+) {
+    for notice in notices {
+        if context.text.len() + notice.len() < budget {
+            context.text.push_str(notice);
+            context.text.push('\n');
+        }
+    }
+    context.bytes = context.text.len();
+    context.conflicts = notices.to_vec();
+}
+
 pub(crate) fn guard(
-    service: &MemoraService,
+    db: &rusqlite::Connection,
+    project: &str,
     ids: &[i64],
     now: i64,
     notices: &mut Vec<String>,
 ) -> Result<Vec<i64>> {
-    let mut excluded = crate::applicability::stale_ids(service, ids, now)?;
+    let mut excluded = crate::applicability::stale_ids_at(db, project, ids, now)?;
     let live: BTreeSet<_> = ids
         .iter()
         .copied()
@@ -333,11 +348,11 @@ pub(crate) fn guard(
     if live.is_empty() {
         return Ok(excluded);
     }
-    for (a, b) in compare_visible(service.store(), now, Some(&live), None)? {
+    for (a, b) in compare_visible(db, project, now, Some(&live), None)? {
         let mut stale = false;
         for key in [a, b] {
             if !live.contains(&key)
-                && crate::applicability::evaluate(service, key, now)?
+                && crate::applicability::evaluate_at(db, project, key, now)?
                     .applicability
                     .withheld_from_default_recall()
             {

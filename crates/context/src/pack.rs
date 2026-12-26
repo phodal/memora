@@ -596,6 +596,16 @@ fn facet_covered(pack: &ContextPack, facet: &str) -> bool {
 }
 
 impl ContextPack {
+    /// Record withheld evidence before the caller reapplies the byte budget.
+    pub fn note_memory_conflicts(&mut self, notices: Vec<String>) {
+        self.coverage
+            .gaps
+            .extend(notices.into_iter().map(|reason| Gap {
+                facet: "approved_memory".into(),
+                reason,
+            }));
+    }
+
     /// Measure the compact JSON including the digits of used_bytes itself.
     pub fn measure_bytes(&mut self) -> Result<usize> {
         crate::evidence::measure_fixed_point(

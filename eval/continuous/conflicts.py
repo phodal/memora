@@ -1,4 +1,4 @@
-"""Exercise the four delivery paths for #249 without models or external services."""
+"""Exercise the delivery paths for #249 without models or external services."""
 import argparse
 import json
 from pathlib import Path
@@ -43,6 +43,7 @@ def exercise(binary, base, split):
     def check(repo, state, mcp):
         surfaces = [
             cli(repo, "recall", query)["text"],
+            json.dumps(cli(repo, "context-pack", query)),
             json.loads(recall(mcp, {"task": query}))["text"],
             json.dumps(cli(repo, "task-context", query, "--sources", "approved_memory", "--lexical")),
             subprocess.check_output([*cmd(repo), "hook", "pre-edit"], text=True,
@@ -88,4 +89,4 @@ if __name__ == "__main__":
     for split in (False, True):
         with tempfile.TemporaryDirectory() as temp:
             exercise(args.binary.resolve(), Path(temp).resolve(), split)
-    print("Conflict guards passed for CLI, persistent MCP, task context and pre-edit hooks")
+    print("Conflict guards passed for CLI, context packs, persistent MCP, task context and pre-edit hooks")

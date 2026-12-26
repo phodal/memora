@@ -250,16 +250,9 @@ impl MemoraService {
         let (mut context, records) =
             self.engine()
                 .recall_with_sources_filtered(request, now, |ids| {
-                    reconcile::guard(self, ids, now, &mut conflicts)
+                    reconcile::guard(self.connection(), self.project(), ids, now, &mut conflicts)
                 })?;
-        for notice in &conflicts {
-            if context.text.len() + notice.len() < request.budget {
-                context.text.push_str(notice);
-                context.text.push('\n');
-            }
-        }
-        context.bytes = context.text.len();
-        context.conflicts = conflicts;
+        reconcile::attach_notices(&mut context, &conflicts, request.budget);
         Ok((context, records))
     }
 
@@ -494,11 +487,13 @@ impl MemoraService {
 
     pub fn context_pack(&self, request: &PackRequest, now: i64) -> Result<ContextPack> {
         lifecycle::refresh(&self.store, now)?;
+        let mut conflicts = vec![];
         let mut pack = self
             .engine()
             .context_pack_with_filter(request, now, |ids| {
-                applicability::stale_ids(self, ids, now)
+                reconcile::guard(self.connection(), self.project(), ids, now, &mut conflicts)
             })?;
+        pack.note_memory_conflicts(conflicts);
         self.attach_pack_drift(&mut pack, now)?;
         pack.rebudget_after_injection()?;
         let head = hook::head_commit(self.project());

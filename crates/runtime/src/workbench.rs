@@ -538,15 +538,18 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             request.mode = mode;
             request.budget = budget;
             request.include_candidates = include_candidates;
+            let mut conflicts = vec![];
             let mut pack =
                 ContextEngine::for_store(store).context_pack_with_filter(&request, now, |ids| {
-                    crate::applicability::stale_ids_at(
+                    crate::reconcile::guard(
                         store.connection(),
                         store.project(),
                         ids,
                         now,
+                        &mut conflicts,
                     )
                 })?;
+            pack.note_memory_conflicts(conflicts);
             for memory in &mut pack.memory_context {
                 memory.applicability = crate::applicability::evaluate_at(
                     store.connection(),
@@ -576,9 +579,18 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             let request = ContextRequest::new(task, budget);
             crate::lifecycle::refresh(store, now)?;
             let engine = ContextEngine::for_store(store);
-            let inspection = engine.simulate_with_filter(&request, &trial, now, |ids| {
-                crate::applicability::stale_ids_at(store.connection(), store.project(), ids, now)
+            let mut conflicts = vec![];
+            let mut inspection = engine.simulate_with_filter(&request, &trial, now, |ids| {
+                crate::reconcile::guard(
+                    store.connection(),
+                    store.project(),
+                    ids,
+                    now,
+                    &mut conflicts,
+                )
             })?;
+            crate::reconcile::attach_notices(&mut inspection.actual.context, &conflicts, budget);
+            crate::reconcile::attach_notices(&mut inspection.preview, &conflicts, budget);
             use memora_context::RetrievalMode;
             let metric = match inspection.actual.mode {
                 RetrievalMode::Lexical => "词项检索",

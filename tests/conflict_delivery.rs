@@ -45,6 +45,7 @@ fn repository_conflicts_have_one_pair_and_no_actionable_text() -> Result<()> {
             assert_eq!(pairs.as_array().unwrap().len(), 1);
             for out in [
                 read(dir, &["recall", "payment retries"]),
+                read(dir, &["context-pack", "payment retries"]),
                 read(
                     dir,
                     &[
