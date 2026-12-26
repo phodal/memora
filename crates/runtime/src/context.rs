@@ -2,11 +2,51 @@
 pub use crate::chat::Attachment;
 use crate::library::Library;
 use anyhow::{Context, Result, ensure};
+use memora_harness::chat::Retrieval;
 pub use memora_harness::chat::Scope;
 use memora_memory::store::{GLOBAL, SCOPED};
 use rusqlite::params;
+
+// Match short phrases within unspaced Han questions only after exact retrieval
+// misses. Keep the original conflict, freshness and workspace checks.
+fn han_terms(question: &str) -> String {
+    let mut terms = Vec::new();
+    for run in question.split(|c| !('㐀'..='鿿').contains(&c)) {
+        let mut prev = None;
+        for c in run.chars() {
+            if let Some(p) = prev {
+                let pair = format!("{p}{c}");
+                if !matches!(
+                    pair.as_str(),
+                    "项目"
+                        | "怎么"
+                        | "这个"
+                        | "应该"
+                        | "什么"
+                        | "如何"
+                        | "需要"
+                        | "我们"
+                        | "可以"
+                        | "哪些"
+                        | "使用"
+                        | "请问"
+                        | "一个"
+                ) && !terms.contains(&pair)
+                {
+                    terms.push(pair);
+                    if terms.len() == 32 {
+                        return terms.join(" ");
+                    }
+                }
+            }
+            prev = Some(c);
+        }
+    }
+    terms.join(" ")
+}
 impl Library {
-    pub(crate) fn context(
+    #[cfg(test)]
+    fn context(
         &self,
         project: i64,
         scope: Scope,
@@ -14,19 +54,38 @@ impl Library {
         reference: Option<i64>,
         now: i64,
     ) -> Result<Attachment> {
+        self.chat_context(project, scope, question, reference, None, now)
+    }
+    pub(crate) fn chat_context(
+        &self,
+        project: i64,
+        scope: Scope,
+        question: &str,
+        reference: Option<i64>,
+        options: Option<&Retrieval>,
+        now: i64,
+    ) -> Result<Attachment> {
+        ensure!(
+            options.is_none() || (scope == Scope::Recall && reference.is_none() && project != 0),
+            "仅项目自动检索可配置来源"
+        );
         let mut a = Attachment::default();
         if let Some(id) = reference {
             let path = self.path(project)?;
             let text: String = self
                 .db
                 .query_row(
-                    "SELECT content FROM supported_library WHERE id=? AND project=? AND sources>0 AND NOT missing_support",
-                    params![id, path],
+                    &format!("{SCOPED} SELECT content FROM scoped WHERE id=?3 AND status='active'"),
+                    params![path, now, id],
                     |r| r.get(0),
                 )
-                .context("引用不在此项目")?;
+                .context("请重新选择此项目中已采纳且有效的记忆")?;
+            ensure!(
+                crate::reconcile::guard(&self.db, &path, &[id], now, &mut vec![])?.is_empty(),
+                "这条记忆已失效或有冲突，请先核对"
+            );
             ensure!(text.len() <= 12000, "引用太长，请先提炼摘要");
-            a.text = format!("[#{id}] 手动引用（请核实适用性） {text}\n");
+            a.text = format!("[#{id}] 已采纳（手动引用） {text}\n");
             a.ids.push(id);
             a.explicit = Some(id);
             return Ok(a);
@@ -41,14 +100,68 @@ impl Library {
             Scope::Off => {}
             Scope::Recall => {
                 let path = self.path(project)?;
-                if !question.chars().any(char::is_alphanumeric) {
-                    return Ok(a);
+                let defaults = Retrieval::default();
+                let config = options.unwrap_or(&defaults);
+                ensure!(
+                    (1024..=32768).contains(&config.budget),
+                    "请选择 1024 到 32768 字节的检索预算"
+                );
+                ensure!(
+                    matches!(config.intent.as_str(), "auto" | "what" | "should" | "why"),
+                    "未知检索意图"
+                );
+                if config.sources != ["approved_memory"] {
+                    let sources = config
+                        .sources
+                        .iter()
+                        .map(|s| crate::ContextInput::parse(s))
+                        .collect::<Result<Vec<_>>>()?;
+                    ensure!(!sources.is_empty(), "请至少选择一个来源");
+                    ensure!(
+                        memora_code::GitRepo::optional(&path)?.is_some(),
+                        "此目录没有 Git 仓库，请只选项目记忆"
+                    );
+                    let db = self
+                        .db
+                        .path()
+                        .filter(|p| !p.is_empty())
+                        .context("需要本地数据库")?;
+                    let service = crate::MemoraService::open(db, &path)?;
+                    ensure!(service.project() == path, "项目路径已变更，请重新选择项目");
+                    let result = service.preview_task(
+                        crate::TaskRequest {
+                            query: question,
+                            intent: &config.intent,
+                            budget: config.budget,
+                            sessions: false,
+                            semantic: false,
+                            workspace: "default",
+                        },
+                        crate::TaskEvidenceOptions {
+                            sources: &sources,
+                            expected_head: None,
+                            review_base: None,
+                        },
+                        now,
+                        None,
+                    )?;
+                    a = result.chat_attachment()?;
+                } else if question.chars().any(char::is_alphanumeric) {
+                    let recall = |q: &str| {
+                        let mut query = memora_context::ContextRequest::new(q, config.budget);
+                        query.limit = Some(8);
+                        crate::reconcile::guarded_recall(&self.db, &path, &query, now).map(|r| r.0)
+                    };
+                    let mut context = recall(question)?;
+                    if context.text.is_empty() && context.conflicts.is_empty() {
+                        let terms = han_terms(question);
+                        if !terms.is_empty() && terms != question {
+                            context = recall(&terms)?;
+                        }
+                    }
+                    a.ids = context.selected;
+                    a.text = context.text;
                 }
-                let mut query = memora_context::ContextRequest::new(question, 6000);
-                query.limit = Some(8);
-                let (context, _) = crate::reconcile::guarded_recall(&self.db, &path, &query, now)?;
-                a.ids = context.selected;
-                a.text = context.text;
             }
             Scope::Personal => {
                 ensure!(project == 0, "请先进入全局视图");
@@ -259,6 +372,55 @@ mod tests {
                 .ids
                 .is_empty()
         );
+        Ok(())
+    }
+    #[test]
+    fn chat_checks_project_approval_and_visibility_at_send_time() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut db = MemoryStore::open(":memory:", root.path())?;
+        let id = db.propose(
+            "human",
+            memora_memory::Proposal {
+                kind: Kind::Decision,
+                topic: None,
+                content: "统一用 pnpm 管理依赖。".into(),
+                valid_until: Some(10),
+                replaces: None,
+            },
+            1,
+        )?;
+        let (conn, path) = db.into_parts();
+        let lib = Library::new(conn, root.path().into(), Some(&path))?;
+        let project = lib.initial.unwrap();
+        let manual = |now| lib.context(project, Scope::Off, "", Some(id), now);
+        assert!(manual(2).is_err());
+        lib.db.execute(
+            "UPDATE memory SET valid_from=2,state='active' WHERE id=?",
+            [id],
+        )?;
+        assert_eq!(manual(3)?.ids, [id]);
+        let ask = |opts: &Retrieval| {
+            lib.chat_context(
+                project,
+                Scope::Recall,
+                "这个项目应该怎么安装依赖？",
+                None,
+                Some(opts),
+                3,
+            )
+        };
+        let mut opts = Retrieval::default();
+        assert_eq!(ask(&opts)?.ids, [id]);
+        opts.budget = 512;
+        assert!(ask(&opts).is_err());
+        opts.budget = 4096;
+        opts.sources = vec!["code".into()];
+        assert!(ask(&opts).unwrap_err().to_string().contains("Git"));
+        assert!(manual(10).is_err());
+        lib.db
+            .execute("UPDATE memory SET state='revoked' WHERE id=?", [id])?;
+        assert!(manual(4).is_err());
+        assert!(ask(&Retrieval::default())?.ids.is_empty());
         Ok(())
     }
 }

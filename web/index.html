@@ -15,7 +15,6 @@
         <nav hidden class="glass" aria-label="工作台">
           <button id="briefTab" aria-pressed="true"><i data-icon="project"></i>项目记忆</button>
           <button id="reviewTab" aria-pressed="false"><i data-icon="inbox"></i>资料库</button>
-          <button id="labTab" aria-pressed="false"><i data-icon="flask"></i>上下文</button>
         </nav>
         <div class="tools">
           <button id="home" class="project" title="切换项目">
@@ -153,23 +152,10 @@
         <section class="glass pane">
           <div class="controls">
             <div class="line">
-              <select id="labMode" aria-label="预览类型">
-                <option value="recall">记忆召回预览</option>
-                <option value="task">任务上下文</option>
-              </select>
-              <span class="badge"><i data-icon="lock"></i>本地试算</span>
+              <button id="backToMemory"><i data-icon="left"></i>返回详情</button>
+              <span class="badge"><i data-icon="flask"></i>本地测试召回</span>
             </div>
             <form id="experiment">
-              <div id="taskInputs" hidden>
-                <select id="taskIntent" aria-label="任务意图">
-                  <option value="auto">自动识别</option><option value="what">当前实现</option>
-                  <option value="why">变更原因</option><option value="should">项目约定</option>
-                </select>
-                <label><input type="checkbox" value="code" checked />代码</label>
-                <label><input type="checkbox" value="history" />提交</label>
-                <label><input type="checkbox" value="knowledge" />知识</label>
-                <label><input type="checkbox" value="approved_memory" checked />记忆</label>
-              </div>
               <label for="task">当前任务</label>
               <textarea
                 rows="3"
@@ -215,6 +201,24 @@
       <div class="scroll" id="transcript"></div>
       <form id="composer">
         <button type="button" id="reference" hidden></button>
+        <details id="chatContext" hidden>
+          <summary id="contextLabel">来源与预算</summary>
+          <fieldset id="taskInputs">
+            <legend>本次提问的来源</legend>
+            <label><input type="checkbox" value="approved_memory" checked />已采纳记忆</label>
+            <label><input type="checkbox" value="code" />代码</label>
+            <label><input type="checkbox" value="history" />提交</label>
+            <label><input type="checkbox" value="knowledge" />知识</label>
+            <label>意图
+              <select id="taskIntent" aria-label="任务意图">
+                <option value="auto">自动识别</option><option value="what">当前实现</option>
+                <option value="why">变更原因</option><option value="should">项目约定</option>
+              </select>
+            </label>
+            <label>预算 <input id="chatBudget" type="number" min="1024" max="32768" required value="6000" /> B</label>
+            <button type="button" id="previewChat">预览本次附件</button>
+          </fieldset>
+        </details>
         <textarea
           rows="1"
           maxlength="12000"

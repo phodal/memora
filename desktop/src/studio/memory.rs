@@ -203,11 +203,18 @@ impl Studio {
             .mx_auto()
             .child(
                 theme::pane(false, p)
-                    .w(px(if narrow { 1000. } else { 256. }))
+                    .when(narrow, |pane| pane.w_full().h(px(166.)))
+                    .when(!narrow, |pane| pane.w(px(256.)))
                     .flex_shrink_0()
                     .min_h(px(0.))
                     .p(px(12.))
-                    .child(sidebar),
+                    .child(
+                        div()
+                            .id("memory-navigation")
+                            .size_full()
+                            .overflow_y_scrollbar()
+                            .child(sidebar),
+                    ),
             )
             .child(
                 theme::pane(true, p)
@@ -359,7 +366,7 @@ impl Studio {
             "active" => (
                 "知识库".into(),
                 groups.active.len().to_string(),
-                "这些记忆已可用于当前项目。可以在上下文中预览检索结果。".into(),
+                "在对话中试用已采纳的记忆，或打开记忆详情测试召回。".into(),
             ),
             _ => (
                 "已归档".into(),
@@ -427,7 +434,7 @@ impl Studio {
         };
         let description = if imported {
             if chat_ready {
-                "整理会合并重复经验，单独列出冲突。只有你采纳的内容才会进入 Agent 上下文。"
+                "整理会合并重复经验，单独列出冲突。采纳后即可在对话中试用。"
             } else {
                 "打开资料库，选择一条记录，点击「提炼」即可创建待审摘要。"
             }
@@ -935,10 +942,18 @@ impl Studio {
             )
             .child(div().text_color(p.text()).child(content));
         let mut tools = theme::h(6.).flex_wrap();
-        tools = tools.child(
-            theme::icon_button(format!("ask-note-{id}"), "star", "追问", Btn::Ghost, p)
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(StudioEvent::Ask(id)))),
-        );
+        if state == "active" {
+            tools = tools.child(
+                theme::button(format!("ask-note-{id}"), "在对话中试用", Btn::Primary, p)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(StudioEvent::Ask(id)))),
+            );
+        }
+        if !sources.is_empty() && matches!(state.as_str(), "active" | "pending") {
+            tools = tools.child(
+                theme::button(format!("detail-note-{id}"), "记忆详情", Btn::Ghost, p)
+                    .on_click(cx.listener(move |this, _, _, cx| this.inspect(id, cx))),
+            );
+        }
         if !sources.is_empty() {
             tools = tools.child(
                 theme::icon_button(
@@ -952,11 +967,11 @@ impl Studio {
             );
         } else {
             tools = tools.child(
-                theme::icon_button(format!("jump-{id}"), "right", "查看来源", Btn::Ghost, p)
+                theme::icon_button(format!("jump-{id}"), "right", "记忆详情", Btn::Ghost, p)
                     .on_click(cx.listener(move |this, _, _, cx| this.inspect(id, cx))),
             );
         }
-        if self.shelf == "today" && ranked {
+        if self.shelf == "today" && ranked && state == "pending" {
             tools = tools
                 .child(
                     theme::button(format!("reject-{id}"), "忽略", Btn::Ghost, p).on_click(

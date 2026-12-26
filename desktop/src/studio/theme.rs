@@ -519,8 +519,18 @@ pub fn view_tab(
     on: bool,
     p: Palette,
 ) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
+        .role(gpui_kit::Role::Button)
+        .aria_label(label.clone())
+        .aria_toggled(if on {
+            gpui_kit::Toggled::True
+        } else {
+            gpui_kit::Toggled::False
+        })
+        .tab_index(0)
+        .focus_visible(|style| style.border_2().border_color(p.accent()))
         .px(px(14.))
         .py(px(7.))
         .rounded_full()
@@ -543,7 +553,7 @@ pub fn view_tab(
         } else {
             rgba(0x00000000).into()
         })
-        .child(label.into())
+        .child(label)
 }
 
 pub fn shelf_row(
@@ -554,8 +564,18 @@ pub fn shelf_row(
     on: bool,
     p: Palette,
 ) -> Stateful<Div> {
+    let title = title.into();
     let mut row = div()
         .id(id)
+        .role(gpui_kit::Role::Button)
+        .aria_label(title.clone())
+        .aria_toggled(if on {
+            gpui_kit::Toggled::True
+        } else {
+            gpui_kit::Toggled::False
+        })
+        .tab_index(0)
+        .focus_visible(|style| style.border_2().border_color(p.accent()))
         .flex()
         .items_center()
         .gap(px(Side::GAP))
@@ -582,7 +602,7 @@ pub fn shelf_row(
     }
     row = row
         .child(icon_slot(symbol, p.accent_hex(), 18., Side::SLOT))
-        .child(title.into());
+        .child(title);
     if let Some(count) = count {
         row = row
             .child(div().flex_1())
@@ -597,8 +617,18 @@ pub fn chip(
     on: bool,
     p: Palette,
 ) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
+        .role(gpui_kit::Role::Button)
+        .aria_label(label.clone())
+        .aria_toggled(if on {
+            gpui_kit::Toggled::True
+        } else {
+            gpui_kit::Toggled::False
+        })
+        .tab_index(0)
+        .focus_visible(|style| style.border_2().border_color(p.accent()))
         .px(px(12.))
         .py(px(7.))
         .rounded_full()
@@ -616,7 +646,7 @@ pub fn chip(
             rgba(0x00000000).into()
         })
         .text_color(if on { p.strong() } else { p.text() })
-        .child(label.into())
+        .child(label)
 }
 
 pub fn search_field(state: &Entity<InputState>, symbol: &str, p: Palette) -> Div {

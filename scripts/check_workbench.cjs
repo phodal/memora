@@ -65,6 +65,7 @@ async function check() {
   const embeddingModel = 'Qwen3-Embedding-0.6B-Q8_0';
   let offerEmbeddings = false;
   let embedded = false;
+  const prompts = [], requests = [];
   const catalog = http.createServer((req, res) => {
     if (req.url === '/props') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -96,6 +97,8 @@ async function check() {
           res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(result) } }] }));
           return;
         }
+        requests.push(body.messages);
+        prompts.push(body.messages.at(-1).content);
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         res.end('data: {"choices":[{"delta":{"content":"fixture reply"}}]}\n\ndata: [DONE]\n\n');
       });
@@ -113,7 +116,7 @@ async function check() {
   await once(catalog, 'listening');
   const port = String(catalog.address().port);
   const server = spawn('target/debug/memora', ['--home', home, '--db', join(home, 'test.db'), 'web'],
-    { env: { ...process.env, MEMORA_ACP_AGENT: '', MEMORA_CHAT_KEY_PORT: port, MEMORA_CHAT_KEY_FILE: key } });
+    { env: { ...process.env, MEMORA_ACP_AGENT: 'false', MEMORA_CHAT_KEY_PORT: port, MEMORA_CHAT_KEY_FILE: key } });
   let browser;
   try {
     const [url] = await once(createInterface({ input: server.stdout }), 'line');
@@ -181,9 +184,31 @@ async function check() {
     assert.equal(await page.locator('.shortlist [data-approve]').count(), 0);
     await page.locator('#shelves [data-shelf=pending]').click();
     await click('审核摘要');
+    assert.equal(await page.locator('#detail [data-ask]').count(), 0);
+    assert.equal(await page.locator('#labTab').count(), 0);
     await click('采纳记忆');
     await page.getByRole('dialog').getByRole('button', { name: '采纳记忆' }).click();
-    await visible('#detail #toLab');
+    await visible('#detail [data-ask]');
+    const adoptedId = await page.locator('#detail [data-ask]').getAttribute('data-ask');
+    await page.locator('#chatOpen').click();
+    await click('展开对话');
+    await page.selectOption('#provider', 'custom');
+    await page.waitForSelector('body.externalAgent');
+    assert(await page.locator('#chatContext').isHidden());
+    await click('收起对话');
+    await page.locator('#detail [data-ask]').click();
+    await visible('#reference');
+    assert.equal(await page.locator('#provider').inputValue(), 'local');
+    assert.match(await page.locator('#reference').innerText(), /Run cargo test before release/);
+    assert(await page.locator('#chatContext').isHidden());
+    assert.equal(prompts.length, 0);
+    await page.selectOption('#provider', 'custom');
+    assert.equal(await page.locator('#provider').inputValue(), 'local');
+    await click('发送');
+    await page.locator(`[data-source="${adoptedId}"]`).waitFor();
+    assert.match(prompts[0], /Run cargo test before release/);
+    await click('清空对话');
+    await click('收起对话');
     assert.equal(await page.locator('#detail .bodyText').innerText(), 'Run cargo test before release');
     await click('项目记忆');
     await page.locator('#shelves [data-shelf=active]').click();
@@ -197,21 +222,46 @@ async function check() {
     for (const id of ['book', 'model', 'pages', 'shelf']) {
       assert(await page.locator('#' + id).evaluate(el => el.scrollWidth <= el.clientWidth + 1), id);
     }
-    await click('上下文');
+    await page.locator('.moment:has(.active)').first().click();
+    await click('测试召回');
     await page.getByLabel('当前任务').fill('cargo');
     await click('模拟召回');
     await visible('.preview');
     assert.match(await page.locator('.preview').innerText(), /Run cargo test before release/);
     await page.locator('#returnMatches').click();
-    await page.selectOption('#labMode','task');
-    await page.uncheck('#taskInputs [value=code]');
-    await click('预览任务上下文');
-    await visible('#taskBack');
-    assert.match(await page.locator('#result').innerText(), /Run cargo test before release/);
-    await page.locator('#taskBack').click();
-    await page.selectOption('#labMode','recall');
+    await click('返回详情');
+    await visible('#detail [data-ask]');
     await page.locator('#chatOpen').click();
     await click('展开对话');
+    await page.getByLabel('对话内容').fill('cargo');
+    await page.locator('#contextLabel').click();
+    assert.deepEqual(await page.locator('#taskInputs input:checked').evaluateAll(nodes => nodes.map(n => n.value)), ['approved_memory']);
+    await click('预览本次附件');
+    await page.locator('#dialog .preview').filter({hasText:'Run cargo test before release'}).waitFor();
+    await click('返回对话');
+    await page.check('#taskInputs [value=code]');
+    await page.uncheck('#taskInputs [value=approved_memory]');
+    await page.selectOption('#taskIntent', 'what');
+    await page.locator('#chatBudget').fill('4096');
+    await page.getByLabel('对话内容').fill('start_atlas');
+    assert(await page.locator('#dock').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await click('预览本次附件');
+    await page.locator('#dialog .preview').filter({hasText:'start_atlas'}).waitFor();
+    const preview = await page.locator('#dialog .preview').textContent();
+    assert.doesNotMatch(preview, /Run cargo test before release/);
+    await click('返回对话');
+    assert.equal(prompts.length, 1);
+    await click('发送');
+    await page.getByText('fixture reply', { exact: true }).waitFor();
+    assert(prompts[1].includes(preview.trim()));
+    await page.selectOption('#contextMode', 'off');
+    await page.getByLabel('对话内容').fill('continue without an attachment');
+    await click('发送');
+    await page.getByText('fixture reply', { exact: true }).nth(1).waitFor();
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)), /fn start_atlas|<memories>/);
+    assert.match(JSON.stringify(requests.at(-1)), /fixture reply/);
+    await click('清空对话');
+    await page.selectOption('#contextMode', 'off');
     await click('对话历史');
     await page.getByRole('heading', { name: '本机对话' }).waitFor();
     await click('关闭');
@@ -257,6 +307,9 @@ async function check() {
     await click('导入并整理');
     await page.locator('.shortlist [data-approve]').click();
     await visible('.moment .active');
+    await page.locator('#toast [data-ask]').click();
+    await page.locator('#reference').filter({hasText:'Run tests before deployment'}).waitFor();
+    await click('收起对话');
     // Search an imported message, then jump to a later correction in that conversation.
     const third = join(home, 'History');
     const sessions = join(home, '.codex', 'sessions');
@@ -357,6 +410,23 @@ async function check() {
     await click('返回会话目录');
     await click('查看全部记录');
     await page.locator('.entryText').filter({hasText:'delta proof'}).waitFor();
+    await click('发现会话');
+    await click('最近结果');
+    await page.locator('.catalogRow').filter({hasText:'Delta'}).getByRole('button',{name:'查看原话并提炼'}).click();
+    await page.locator('summary').filter({hasText:'delta proof'}).click();
+    const approved = '上线前使用真实环境完成验收';
+    await draft.locator('textarea').fill(approved);
+    await draft.locator('[data-save]').click();
+    const tryApproved = page.locator('.note').filter({hasText: approved}).locator('[data-ask]');
+    await tryApproved.click();
+    await page.locator('#reference').filter({hasText: approved}).waitFor();
+    assert.equal(await page.locator('#provider').inputValue(), 'local');
+    await click('发送');
+    await page.locator(`[data-source="${await tryApproved.getAttribute('data-ask')}"]`).waitFor();
+    assert(prompts.at(-1).includes(approved));
+    assert(!prompts.at(-1).includes('delta proof'));
+    await click('收起对话');
+    await page.locator('#home').click();
     await click('发现会话');
     page.once('dialog', dialog => dialog.accept());
     await page.locator('.catalogRow').filter({hasText:'Delta'}).locator('.detach').click();

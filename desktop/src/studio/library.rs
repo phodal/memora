@@ -23,6 +23,7 @@ impl Studio {
     pub(crate) fn library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette();
         let welcome = self.projects.is_empty() || self.discovery.open;
+        let narrow = self.content_width(window) < 720.;
         let term = self.folder_filter.read(cx).value().to_lowercase();
         let mut sidebar = theme::v(10.).w_full().flex_1().min_h(px(0.));
         if !welcome {
@@ -40,12 +41,23 @@ impl Studio {
                 )
                 .child(theme::search_box(&self.folder_filter, "search", p))
                 .child(
-                    theme::button("write-note", "手动写一条", Btn::Secondary, p)
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_directory(true, cx))),
-                )
-                .child(
-                    theme::icon_button("discover-sessions", "clock", "发现会话", Btn::Secondary, p)
-                        .on_click(cx.listener(|this, _, _, cx| this.discover_sessions(cx))),
+                    theme::h(6.)
+                        .flex_wrap()
+                        .child(
+                            theme::button("write-note", "手动写一条", Btn::Secondary, p).on_click(
+                                cx.listener(|this, _, _, cx| this.choose_directory(true, cx)),
+                            ),
+                        )
+                        .child(
+                            theme::icon_button(
+                                "discover-sessions",
+                                "clock",
+                                "发现会话",
+                                Btn::Secondary,
+                                p,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.discover_sessions(cx))),
+                        ),
                 );
             let mut folders = theme::v(4.);
             for project in self.projects.clone() {
@@ -77,6 +89,10 @@ impl Studio {
                 folders = folders.child(
                     div()
                         .id(format!("folder-{id}"))
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(format!("打开项目 {label}，{meta}"))
+                        .tab_index(0)
+                        .focus_visible(|s| s.border_2().border_color(p.accent()))
                         .flex()
                         .items_center()
                         .gap(px(10.))
@@ -135,9 +151,10 @@ impl Studio {
             .max_w(px(1230.))
             .mx_auto()
             .when(!welcome, |row| {
-                row.child(
+                row.when(narrow, |r| r.flex_col()).child(
                     theme::pane(false, p)
-                        .w(px(284.))
+                        .when(narrow, |pane| pane.w_full().h(px(228.)))
+                        .when(!narrow, |pane| pane.w(px(284.)))
                         .flex_shrink_0()
                         .min_h(px(0.))
                         .p(px(12.))
@@ -157,12 +174,16 @@ impl Studio {
         if self.discovery.open {
             return self.session_picker(p, window, cx);
         }
-        let mut marks = theme::h(12.).child(img(self.logo.clone()).size(px(46.)));
+        let mut marks = theme::h(12.)
+            .flex_wrap()
+            .child(img(self.logo.clone()).size(px(46.)));
         for agent in ["claude", "codex", "cursor", "opencode", "pi", "qoder"] {
             marks = marks.child(theme::agent_mark(agent, 23.));
         }
+        let wide = self.content_width(window) > 870.;
         let intro = theme::v(19.)
-            .flex_1()
+            .when(wide, |col| col.flex_1())
+            .when(!wide, |col| col.w_full())
             .min_w(px(0.))
             .child(marks)
             .child(
@@ -171,7 +192,7 @@ impl Studio {
                     .child(theme::heading("变成项目记忆", 34., p).text_color(p.accent())),
             )
             .child(theme::muted(
-                "选一个项目，找到值得留下的原话。由你编辑并采纳，下次做任务时就能检索。",
+                "选一个项目，找到值得留下的原话。编辑并采纳后，就能在对话中试用。",
                 p,
             ))
             .child(
@@ -205,7 +226,8 @@ impl Studio {
                     )),
             );
         let example = theme::v(18.)
-            .flex_1()
+            .when(wide, |col| col.flex_1())
+            .when(!wide, |col| col.w_full())
             .min_w(px(0.))
             .p(px(24.))
             .rounded(px(22.))
@@ -236,10 +258,9 @@ impl Studio {
                     )),
             )
             .child(theme::muted(
-                "下次检索关键词「pnpm」，可以追溯到这段对话。",
+                "在对话中问「怎么安装依赖？」，试用这条记忆。",
                 p,
             ));
-        let wide = window.viewport_size().width > px(870.);
         let content = theme::h(42.)
             .when(!wide, |r| r.flex_col().items_start())
             .w_full()
@@ -258,7 +279,7 @@ impl Studio {
 
     fn feed_view(&mut self, p: Palette, cx: &mut Context<Self>) -> gpui_kit::Div {
         let search = self.find_all.read(cx).value().trim().to_string();
-        let mut chips = theme::h(24.).mt(px(8.));
+        let mut chips = theme::h(8.).flex_wrap().mt(px(8.));
         for (view, label) in VIEWS {
             let selected = *view == self.view;
             let next = *view;
@@ -340,6 +361,13 @@ impl Studio {
                 list = list.child(
                     div()
                         .id(format!("entry-{index}"))
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(format!(
+                            "{label}，{status}，{}",
+                            format::preview(&content, 60)
+                        ))
+                        .tab_index(0)
+                        .focus_visible(|s| s.border_2().border_color(p.accent()))
                         .w_full()
                         .flex()
                         .items_center()

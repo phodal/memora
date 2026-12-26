@@ -1,12 +1,14 @@
-let provider = null,
+let provider = 'local',
   availableAgents = [],
   dockState,
   mode = 'Minimized',
   conversation = { messages: [] },
   chatTimer,
   chatSeq = 0,
+  attachmentSeq = 0,
   reference = null,
-  external = false;
+  external = false,
+  switching = false;
 const wideDock = matchMedia('(min-width: 1100px)');
 async function changeDock(type) {
   const event = type ? { type, started: conversation.messages.length > 0 } : null;
@@ -21,6 +23,7 @@ async function changeDock(type) {
   $('shrink').hidden = mode !== 'Popup';
   $('side').hidden = !wideDock.matches;
   if (type && mode !== 'Minimized') $('draft').focus();
+  if (['SingleRow', 'TwoRow'].includes(mode)) $('chatContext').open = false;
   $('transcript').scrollTop = $('transcript').scrollHeight;
 }
 function toggleChat() {
@@ -40,7 +43,7 @@ function initChat() {
   $('chatOpen').hidden = false;
   $('contextMode').innerHTML = opts(
     projectId
-      ? { recall: '项目记忆', conflicts: '待确认', timeline: '决策历史', off: '不附加' }
+      ? { recall: '项目检索', timeline: '决策历史', off: '不附加' }
       : { off: '不附加', personal: '个人收藏' },
   );
   if(!window.memoraDesktop)return chatAction('read');
@@ -67,22 +70,93 @@ $('grip').onpointermove = (e) => {
       Math.max(345, Math.min(innerWidth - 750, innerWidth - e.clientX)) + 'px',
     );
 };
-function attachNote(id) {
+function tryButton(id) {
+  return `<button class="askNote" data-ask="${Number(id)}">${icon('star')}在本机对话试用</button>`;
+}
+function attachNote(id, content = '') {
+  ++attachmentSeq;
   reference = id;
-  $('contextMode').hidden = external || !!id;
   $('reference').hidden = !id;
-  $('reference').textContent = '引用记忆 #' + id + '  ×';
-  $('reference').title = '只发送此条正文，不包含原始出处。点击移除';
+  $('reference').textContent = id ? `× ${content.trim()}` : '';
+  $('reference').title = '只附上这条记忆的正文。点击移除';
+  updateContext();
 }
 $('reference').onclick = () => attachNote(null);
+async function tryMemory(id) {
+  if (window.memoraDesktop) return window.ipc.postMessage('native:ask:' + id);
+  if (switching || conversation.running || conversation.configuring) return toast('请先等待当前对话完成');
+  if (external && $('draft').value.trim()) return toast('切换到本机对话前，请先处理外部 Agent 草稿');
+  if (provider !== 'local') await selectAgent('local');
+  if (external || provider !== 'local') return;
+  const seq = ++attachmentSeq, project = projectId;
+  const question = '这条项目记忆要求我怎么做？请简短回答并注明依据。';
+  const result = await api('chat', { agent: provider, action: { type: 'preview', question, scope: 'off', reference: id } });
+  if (seq !== attachmentSeq || project !== projectId || external || switching || provider !== 'local' || result.explicit !== id) return;
+  $('toast').hidden = true;
+  attachNote(id, result.text);
+  if (!$('draft').value.trim()) $('draft').value = question;
+  if (mode === 'Minimized') await changeDock('Open');
+  if (['SingleRow', 'TwoRow'].includes(mode)) await changeDock('Expand');
+  resizeDraft();
+  $('draft').focus();
+}
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-ask]');
-  if (!b || external) return;
-  if(window.memoraDesktop)return window.ipc.postMessage('native:ask:'+b.dataset.ask);
-  attachNote(+b.dataset.ask);
-  if (mode === 'Minimized') changeDock('Open').catch(showError);
-  else $('draft').focus();
+  if (b) tryMemory(+b.dataset.ask).catch(showError);
 });
+function selectedSources() {
+  return [...$('taskInputs').querySelectorAll('input:checked')].map(input => input.value);
+}
+function updateContext() {
+  $('contextMode').hidden = external || !!reference;
+  const recall = !external && !reference && projectId && $('contextMode').value === 'recall';
+  $('chatContext').hidden = !recall;
+  $('taskInputs').disabled = !recall || conversation.running;
+  const sources = selectedSources();
+  const memoryOnly = sources.length === 1 && sources[0] === 'approved_memory';
+  $('taskIntent').disabled = memoryOnly;
+  const names = sources.map(key => ({ approved_memory: '已采纳记忆', code: '代码', history: '提交', knowledge: '知识' })[key]);
+  $('contextLabel').textContent = `来源 · ${names.join('、') || '请选择'} · ${$('chatBudget').value || '—'} B`;
+}
+$('contextMode').onchange = $('taskInputs').oninput = updateContext;
+$('chatContext').ontoggle = () => {
+  if ($('chatContext').open && ['SingleRow', 'TwoRow'].includes(mode)) changeDock('Expand').catch(showError);
+};
+function questionData() {
+  const question = $('draft').value.trim();
+  if (!question) throw Error('请先输入问题');
+  const scope = external || reference ? 'off' : $('contextMode').value;
+  const args = { question, reference: external ? null : reference, scope };
+  if (scope === 'recall') {
+    const sources = selectedSources();
+    if (!sources.length) throw Error('请至少选择一个来源');
+    if (!$('chatBudget').checkValidity()) throw Error('预算需为 1024 至 32768 字节的整数');
+    args.options = { sources, intent: $('taskIntent').disabled ? 'auto' : $('taskIntent').value, budget: +$('chatBudget').value };
+  }
+  return args;
+}
+$('previewChat').onclick = async () => {
+  const dialog = $('dialog');
+  try {
+    if (external || switching || reference) return;
+    const args = questionData();
+    dialog.innerHTML = `<h2>本次附件 · 本机预览</h2><p role="status">正在检索…</p>
+      <pre class="preview" hidden></pre><div class="buttons"><button>返回对话</button></div>`;
+    const close = dialog.querySelector('button');
+    close.onclick = () => dialog.close();
+    dialog.showModal();
+    try {
+      const result = await api('chat', { agent: provider, action: { type: 'preview', ...args } });
+      if (!dialog.open || !dialog.contains(close)) return;
+      dialog.querySelector('p').textContent = '尚未发送。发送时会按最新资料重新检索。';
+      const preview = dialog.querySelector('pre');
+      preview.hidden = false;
+      preview.textContent = result.text || '没有匹配的资料';
+    } catch (e) {
+      if (dialog.contains(close)) dialog.querySelector('p').textContent = e.message;
+    }
+  } catch (e) { showError(e); }
+};
 function formatAnswer(s) {
   return esc(s)
     .split(/^\x60\x60\x60[^\n]*\n?/m)
@@ -128,7 +202,7 @@ function paintChat() {
       external
         ? '外部 Agent 可能联网或操作项目。请勿输入私人内容。'
         : projectId
-          ? '提问时可匹配已采纳的项目记忆，或切换到待确认和决策历史。'
+          ? '默认匹配已采纳的项目记忆。可展开来源，选择代码、提交或知识，发送前先预览。'
           : '可选择附上跨项目收藏的规则。',
     );
   if (follow) list.scrollTop = list.scrollHeight;
@@ -155,7 +229,7 @@ function paintChat() {
     modelPicker.value = model.currentValue;
     modelPicker.disabled = busy || !external;
   }
-  $('contextMode').hidden = external || !!reference;
+  updateContext();
   $('contextMode').disabled = running;
   $('chatHistory').hidden = external;
   $('chatHistory').disabled = running;
@@ -167,10 +241,11 @@ function paintChat() {
   $('chatNew').disabled = !messages.length || running;
   $('chatOpen').innerHTML = icon('star') + (running ? '正在回答…' : '问 Memora') + ' <kbd>⌘ J</kbd>';
 }
-async function chatAction(type, extra = {}) {
+async function chatAction(type, extra = {}, agent = provider) {
   clearTimeout(chatTimer);
+  if (['ask','clear','restore'].includes(type)) ++attachmentSeq;
   const seq = ++chatSeq;
-  const result = await api('chat', { agent: provider, action: { type, ...extra } });
+  const result = await api('chat', { agent, action: { type, ...extra } });
   if (seq !== chatSeq) return;
   if (!availableAgents.length) {
     availableAgents = result.agents;
@@ -185,8 +260,9 @@ async function chatAction(type, extra = {}) {
   $('provider').value = provider;
   external = result.external;
   conversation = result.chat;
-  if (type === 'ask') {
+  if (type === 'ask' || type === 'clear' || type === 'restore') {
     $('draft').value = '';
+    $('chatContext').open = false;
     attachNote(null);
     resizeDraft();
   }
@@ -212,20 +288,28 @@ $('composer').onsubmit = async (e) => {
   e.preventDefault();
   try {
     if (conversation.running) return await chatAction('stop');
-    const question = $('draft').value.trim();
-    if (!question) return;
+    if (switching || conversation.configuring) return;
     if (['SingleRow', 'TwoRow'].includes(mode)) await changeDock('Expand');
-    await chatAction('ask', {
-      question,
-      reference,
-      scope: external || reference ? 'off' : $('contextMode').value,
-    });
+    await chatAction('ask', questionData());
     $('transcript').scrollTop = $('transcript').scrollHeight;
   } catch (err) {
     showError(err);
   }
 };
 
+async function selectAgent(id) {
+  switching = true;
+  $('provider').disabled = true;
+  $('draft').disabled = true;
+  try {
+    await chatAction('read', {}, id);
+  } finally {
+    switching = false;
+    $('provider').disabled = conversation.running || conversation.configuring;
+    $('draft').disabled = false;
+    $('provider').value = provider;
+  }
+}
 $('provider').onchange = async () => {
   const prior = provider;
   const chosen = availableAgents.find((a) => a.id === $('provider').value);
@@ -234,14 +318,7 @@ $('provider').onchange = async () => {
     toast('切换到外部 Agent 前请清空草稿和引用');
     return;
   }
-  provider = chosen.id;
-  try {
-    await chatAction('read');
-  } catch (e) {
-    provider = prior;
-    $('provider').value = prior;
-    showError(e);
-  }
+  await selectAgent(chosen.id).catch(showError);
 };
 
 $('transcript').onclick = async (e) => {

@@ -572,6 +572,7 @@ impl Studio {
                     Ok(detail) => {
                         this.detail = detail;
                         if focus {
+                            this.close_recall(cx);
                             this.reading = true;
                             this.page = Page::Inbox;
                             this.emit_page(cx);
@@ -609,7 +610,7 @@ impl Studio {
         }
     }
 
-    pub(crate) fn queue_lab(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub(crate) fn queue_lab(&mut self, cx: &mut Context<Self>) {
         self.lab_seq += 1;
         let seq = self.lab_seq;
         self.later(135, cx, move |this, cx| {
@@ -617,12 +618,15 @@ impl Studio {
                 return;
             }
             if !this.task.read(cx).value().trim().is_empty() {
-                this.run_lab(open, cx);
+                this.run_lab(cx);
             }
         });
     }
 
-    pub(crate) fn run_lab(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub(crate) fn run_lab(&mut self, cx: &mut Context<Self>) {
+        if !self.recall_open || self.project == 0 || self.page != Page::Inbox {
+            return;
+        }
         let task = self.task.read(cx).value().trim().to_string();
         if task.is_empty() {
             self.lab = Value::Null;
@@ -632,25 +636,19 @@ impl Studio {
         self.lab_seq += 1;
         let seq = self.lab_seq;
         self.lab = Value::Null;
-        let body = if self.task_preview {
-            if self.task_sources.is_empty() || self.budget(cx) < 1024 {
-                self.fail("请至少选择一种输入，任务预算至少为 1024 B".into(), cx);
-                return;
-            }
-            json!({"op":"task_preview","task":task,"sources":self.task_sources,
-                "intent":self.task_intent,"budget":self.budget(cx)})
-        } else {
-            json!({
-                "op": "lab",
-                "task": task,
-                "budget": self.budget(cx),
-                "trial": self.trial,
-            })
-        };
+        self.lab_running = true;
+        cx.notify();
+        let body = json!({
+            "op": "lab",
+            "task": task,
+            "budget": self.budget(cx),
+            "trial": self.trial,
+        });
         self.call(body, cx, move |this, result, cx| {
             if this.lab_seq != seq {
                 return;
             }
+            this.lab_running = false;
             match result {
                 Ok(lab) => {
                     let kept = this.trial.clone();
@@ -666,9 +664,6 @@ impl Studio {
                         })
                         .unwrap_or_default();
                     this.lab = lab;
-                    if open {
-                        this.lab_reading = true;
-                    }
                     cx.notify();
                 }
                 Err(error) => this.fail(error, cx),
@@ -736,7 +731,7 @@ impl Studio {
                         if action == "approve"
                             && let Some(id) = ids.first().copied()
                         {
-                            this.toast(format!("#{id} · 已采纳，可在上下文中模拟召回"), cx);
+                            this.toast(format!("#{id} · 已采纳，可在对话中试用"), cx);
                             this.inspect(id, cx);
                             return;
                         }
@@ -803,7 +798,9 @@ impl Studio {
                         this.toast("已提交审核，尚未生效", cx);
                         if this.brief["run"].is_object() {
                             this.shelf = if replace.is_some() { "conflict" } else { "pending" };
+                            this.close_recall(cx);
                             this.page = Page::Brief;
+                            this.emit_page(cx);
                             this.located = value["id"].as_i64();
                             this.read_brief(cx);
                         } else if let Some(id) = value["id"].as_i64() {
@@ -995,7 +992,7 @@ impl Studio {
                     this.marked.clear();
                     this.toast(
                         if count == 1 {
-                            "已采纳，可在上下文中模拟召回".into()
+                            "已采纳，可在对话中试用".into()
                         } else {
                             format!("已采纳 {count} 条项目记忆")
                         },

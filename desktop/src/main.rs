@@ -79,6 +79,9 @@ impl Desktop {
                     cx.notify()
                 }
                 native::Navigation::Inspect(id) => {
+                    if this.studio.read(cx).dock_width > 590. {
+                        this.dock_open = false;
+                    }
                     this.studio.update(cx, |studio, cx| studio.inspect(*id, cx));
                 }
                 native::Navigation::Folder => {
@@ -105,8 +108,24 @@ impl Desktop {
 
 impl Render for Desktop {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = f32::from(win.bounds().size.width);
+        let compact = self.dock_open && width < 860.;
+        let dock_width = if compact {
+            width
+        } else if self.dock_open {
+            (width * 0.39).clamp(390., 590.)
+        } else {
+            0.
+        };
+        if self.studio.read(cx).dock_width != dock_width {
+            self.studio.update(cx, |s, cx| {
+                s.dock_width = dock_width;
+                cx.notify();
+            });
+        }
         if self.panel_scope != self.scope {
             let scope = self.scope;
+            self.dock = None;
             self.panel_scope = scope;
             cx.defer_in(win, move |this, window, cx| {
                 if this.scope == scope {
@@ -135,7 +154,7 @@ impl Render for Desktop {
         }
         let url = self.url.clone();
         let global = self.scope == 0;
-        let tabs = ["项目记忆", "资料库", "上下文", "代码图谱"]
+        let tabs = ["项目记忆", "资料库", "代码图谱"]
             .into_iter()
             .enumerate()
             .map(|(index, label)| {
@@ -145,10 +164,12 @@ impl Render for Desktop {
                     .selected(index == self.tab)
                     .label(label)
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        if compact {
+                            this.dock_open = false;
+                        }
                         this.studio.update(cx, |studio, cx| match index {
                             1 => studio.show_inbox(cx),
-                            2 => studio.show_lab(cx),
-                            3 => studio.show_graph(window, cx),
+                            2 => studio.show_graph(window, cx),
                             _ => studio.show_brief(cx),
                         });
                     }))
@@ -173,7 +194,8 @@ impl Render for Desktop {
                 studio::toolbar_button("dock", glass, cx)
                     .selected(self.dock_open)
                     .icon(studio::stroke_icon("panel"))
-                    .tooltip("对话侧栏")
+                    .label("对话")
+                    .tooltip("对话侧栏  ⌘J")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.dock_open = !this.dock_open;
                         cx.notify()
@@ -259,13 +281,14 @@ impl Render for Desktop {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(div().flex_1().min_w_0().h_full().child(self.studio.clone()))
+                    .when(!compact, |row| {
+                        row.child(div().flex_1().min_w_0().h_full().child(self.studio.clone()))
+                    })
                     .when(self.dock_open, |row| {
                         row.when_some(self.dock.clone(), |row, dock| {
                             row.child(
                                 div()
-                                    .w(px((f32::from(win.bounds().size.width) * 0.36)
-                                        .clamp(380., 590.)))
+                                    .w(px(dock_width))
                                     .h_full()
                                     .min_h_0()
                                     .pt(px(16.))
@@ -395,9 +418,15 @@ fn main() -> Result<()> {
                         move |this: &mut Desktop, _, event: &StudioEvent, cx| {
                             match event {
                                 StudioEvent::Scope { id, label } => {
+                                    if this.scope != *id {
+                                        this.pending_ask = None;
+                                        this.pending_propose = None;
+                                        this.dock_open = false;
+                                        this.dock = None;
+                                        this.panel_scope = i64::MIN;
+                                    }
                                     this.scope = *id;
                                     this.project_label = label.clone();
-                                    this.dock_open = false;
                                     if *id == 0 {
                                         this.tab = 0;
                                     }

@@ -326,6 +326,7 @@ impl Studio {
         if self.project == 0 {
             return;
         }
+        self.close_recall(cx);
         self.page = Page::Graph;
         self.emit_page(cx);
         if self.graph.project != self.project {

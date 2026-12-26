@@ -779,3 +779,70 @@ impl MemoraService {
         Ok(output)
     }
 }
+
+// Use verified excerpts only. Navigation handles are scoped to MCP sessions
+// and do not belong in local chat prompts or their source list.
+#[cfg(feature = "workbench")]
+impl ContextEnvelope {
+    pub(crate) fn chat_attachment(&self) -> Result<crate::chat::Attachment> {
+        let mut attachment = crate::chat::Attachment::default();
+        for item in &self.evidence {
+            let r = &item.reference;
+            let line = match r.provider {
+                EvidenceSource::ApprovedMemory => {
+                    let id: i64 = r.record.parse()?;
+                    let content = item.excerpt["content"].as_str().context("缺少记忆内容")?;
+                    attachment.ids.push(id);
+                    format!("[#{id}] 已采纳 {content}")
+                }
+                provider => {
+                    let name = match provider {
+                        EvidenceSource::Code => "代码",
+                        EvidenceSource::History => "提交",
+                        _ => "知识",
+                    };
+                    let range = match r.anchor {
+                        Anchor::Lines { start, end } => format!(":{start}-{end}"),
+                        _ => String::new(),
+                    };
+                    let excerpt = item
+                        .excerpt
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| item.excerpt.to_string());
+                    format!("[{name} {}{range}] {excerpt}", r.record)
+                }
+            };
+            attachment.text.push_str(&line);
+            attachment.text.push('\n');
+        }
+        for coverage in &self.providers {
+            if coverage.selected > 0 {
+                continue;
+            }
+            let name = match coverage.source {
+                EvidenceSource::Code => "代码",
+                EvidenceSource::History => "提交",
+                EvidenceSource::Knowledge => "知识",
+                EvidenceSource::ApprovedMemory => "记忆",
+            };
+            let reason = match coverage.state {
+                ProviderState::Unavailable => "来源不可用",
+                ProviderState::Unverifiable => "来源无法核验",
+                ProviderState::BudgetLimited => "预算不足",
+                ProviderState::Available if coverage.budget_omitted > 0 => "预算不足",
+                _ => "没有匹配项",
+            };
+            attachment.text.push_str(&format!("[{name}] {reason}\n"));
+        }
+        for notice in &self.conflicts {
+            attachment.text.push_str(notice);
+            attachment.text.push('\n');
+        }
+        ensure!(
+            attachment.text.len() <= self.limit_bytes,
+            "资料超过预算，请增加预算或减少来源"
+        );
+        Ok(attachment)
+    }
+}

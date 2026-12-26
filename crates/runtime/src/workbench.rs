@@ -721,7 +721,7 @@ impl Workbench {
                 | Command::Sessions { .. }
                 | Command::Lab { .. }
                 | Command::Chat {
-                    action: chat::Action::Ask { .. },
+                    action: chat::Action::Ask { .. } | chat::Action::Preview { .. },
                     ..
                 }
         )
@@ -750,14 +750,34 @@ impl Workbench {
                     .context("该 Agent 在当前范围不可用")?;
                 let chat = self.chats.entry((id, provider.id.clone())).or_default();
                 match action {
+                    chat::Action::Preview {
+                        question,
+                        reference,
+                        scope,
+                        options,
+                    } => {
+                        ensure!(!provider.external, "外部 Agent 不接收项目资料");
+                        let attachment = self.library.chat_context(
+                            id,
+                            scope,
+                            &question,
+                            reference,
+                            options.as_ref(),
+                            now,
+                        )?;
+                        return Ok(serde_json::to_value(attachment)?);
+                    }
                     chat::Action::Ask {
+                        options,
                         question,
                         reference,
                         scope,
                     } => {
                         ensure!(
                             !provider.external
-                                || (reference.is_none() && scope == context::Scope::Off),
+                                || (reference.is_none()
+                                    && scope == context::Scope::Off
+                                    && options.is_none()),
                             "外部 Agent 不接收记忆"
                         );
                         let cwd = if id == 0 {
@@ -765,8 +785,14 @@ impl Workbench {
                         } else {
                             PathBuf::from(self.library.path(id)?)
                         };
-                        let attachment =
-                            self.library.context(id, scope, &question, reference, now)?;
+                        let attachment = self.library.chat_context(
+                            id,
+                            scope,
+                            &question,
+                            reference,
+                            options.as_ref(),
+                            now,
+                        )?;
                         let foreground = (!provider.external)
                             .then(|| Box::new(indexing::foreground()) as Box<dyn Send>);
                         chat.ask(
