@@ -54,6 +54,42 @@ def paired(suite, data, project, db, binaries, index):
     return rows
 
 
+def check_confirmed_miss(binary, data, project, db, results):
+    """Verify that an indexed miss can skip a duplicate, without hiding another scope."""
+    def submit(database, prompt):
+        return subprocess.check_output(
+            [binary, "--db", database, "--project", project, "hook", "prompt-submit"],
+            text=True, input=json.dumps(dict(prompt=prompt, cwd=str(project),
+                                             hook_event_name="UserPromptSubmit")))
+
+    with sqlite3.connect(db) as source:
+        before = source.execute("SELECT count(*) FROM shared_receipt").fetchone()
+        for row in results:
+            if row["type"] != "unrelated" or row["after"] != "-":
+                continue
+            task = data[row["case"] - 1]["unrelated"]
+            output = submit(db, task)
+            if output:
+                text = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+                assert "memory.recall" in text and "[shared:" not in text
+                break
+        else:
+            raise RuntimeError("No completed indexed miss to verify")
+        assert source.execute("SELECT count(*) FROM shared_receipt").fetchone() == before
+        clone = db.with_name("scope.db")
+        with sqlite3.connect(clone) as cx:
+            for change in (
+                "UPDATE shared_grant SET summary='different' WHERE channel='mcp'",
+                "DELETE FROM shared_facets WHERE grant_id IN (SELECT id FROM shared_grant WHERE channel='mcp')",
+                "UPDATE shared_facets SET data=zeroblob(17)",
+                "UPDATE shared_policy SET semantic=0",
+            ):
+                source.backup(cx)
+                cx.execute(change)
+                cx.commit()
+                assert not submit(clone, task), change
+
+
 def run(args):
     data = cases(args.suite)
     fixed = "source" in data[0]
@@ -87,6 +123,8 @@ def run(args):
             print(arm, "correct", positive, "false positives", wrong,
                   "median ms", *[statistics.median(r[f"{stage}_{arm}_ms"] for r in rows)
                                   for stage in ("cold", "repeat")])
+        if args.index:
+            check_confirmed_miss(args.binary, data, project, db, trial)
         if args.output:
             columns = ("suite case type expected before after cold_before_ms cold_after_ms "
                        "repeat_before_ms repeat_after_ms").split()
@@ -126,7 +164,7 @@ if __name__ == "__main__":
     parser.add_argument("--rerank-port", type=int, required=True)
     parser.add_argument("--chat-port", type=int)
     parser.add_argument("--suite", choices=["discovery", "equivalence", "holdout", "granted", "transfer", "alignment",
-                                           "facets", "parallel", "property"],
+                                           "facets", "parallel", "property", "attribute"],
                         default="transfer")
     parser.add_argument("--index", action="store_true", help="Build bilingual grant vectors before comparison")
     parser.add_argument("--output", type=Path)

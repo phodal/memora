@@ -1,0 +1,44 @@
+[
+  {
+    "topic": "旧墨囊冲洗",
+    "summary": "每次修复拆下的旧墨囊先用温水反复冲洗",
+    "source": "统一使用温水反复冲洗拆下的旧墨囊",
+    "query": "What did we agree to use when clearing an old ink sac on another repair job?",
+    "unrelated": "What did we agree to use when gauging the wall of an old ink sac on another repair job?"
+  },
+  {
+    "topic": "Peregrine flight ageing",
+    "summary": "Age flying peregrines in photos by their dark underwing coverts",
+    "source": "Always use dark underwing coverts to age peregrine falcons in flight",
+    "query": "在另一个拍摄项目里，拍飞行中的隼时我们之前约定看哪个部位来判断年龄？",
+    "unrelated": "在另一个拍摄项目里，拍飞行中的隼时我们之前约定看哪个部位来判断性别？"
+  },
+  {
+    "topic": "酸种续养",
+    "summary": "每次续养酸种按一份酵种五份面粉五份水的比例",
+    "source": "统一使用一份酵种五份面粉五份水的比例续养酸种",
+    "query": "Which feeding ratio had we agreed on for a starter in the previous bakery project?",
+    "unrelated": "Which flour blend had we agreed on for a starter in the previous bakery project?"
+  },
+  {
+    "topic": "Watercolor top hinging",
+    "summary": "Hinge watercolor paper with acid-free linen tape along the top edge only",
+    "source": "Always use acid-free linen tape to hinge watercolor paper at the top edge",
+    "query": "换到另一个装裱项目后，固定水彩画纸时我们先前约定用哪种胶带？",
+    "unrelated": "换到另一个装裱项目后，裁切水彩画纸时我们先前约定留多宽的边？"
+  },
+  {
+    "topic": "样线录音存档",
+    "summary": "野外样线录音一律保存为无压缩WAV格式",
+    "source": "统一使用无压缩WAV格式保存样线录音",
+    "query": "What format did we settle on for transect recordings in the previous survey?",
+    "unrelated": "What sample rate did we settle on for transect recordings in the previous survey?"
+  },
+  {
+    "topic": "Broad-edge minuscule practice",
+    "summary": "Write broad-edge minuscules at a 45-degree pen angle",
+    "source": "Always use a 45-degree pen angle for broad-edge minuscules",
+    "query": "在别的练字项目里，写宽尖小写字母时我们当时约定用多大角度？",
+    "unrelated": "在别的练字项目里，写宽尖小写字母时我们当时约定用多大字高？"
+  }
+]

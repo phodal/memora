@@ -216,7 +216,7 @@ struct PromptSubmit {
 
 impl MemoraService {
     /// Optional prefetch. Never persist the prompt as a delivery task, export
-    /// project records, or claim that an empty result is an exhaustive search.
+    /// project records, or equate incomplete retrieval with a miss.
     pub fn hook_prompt_submit(&self, stdin: &str, now: i64) -> HookOutput {
         HookOutput {
             text: self.prompt_context(stdin, now).unwrap_or_default(),
@@ -254,12 +254,26 @@ impl MemoraService {
         {
             return None;
         }
-        let plan = self.shared_selection(channel, &input.prompt, now, true)?;
-        let (lines, checked) = shared_lines(self, &plan, now);
-        if lines.is_empty() {
+        let (plan, complete) = self.selection_with_status(channel, &input.prompt, now, true);
+        let context = if let Some(plan) = plan {
+            let (lines, checked) = shared_lines(self, &plan, now);
+            if lines.is_empty() {
+                return None;
+            }
+            prompt_records(&input.prompt, &lines, checked)
+        } else if complete {
+            let chinese = input
+                .prompt
+                .chars()
+                .any(|c| matches!(c, '\u{3400}'..='\u{9fff}'));
+            if chinese {
+                "Memora 已完成本次检索，未找到匹配记录。无需为同一问题再次调用 memory.recall 或改写重查。不要推断未记录的约定。"
+            } else {
+                "Memora completed this lookup and found no matching record. Do not call memory.recall again or rephrase the same lookup. Do not infer unrecorded conventions."
+            }.to_owned()
+        } else {
             return None;
-        }
-        let context = prompt_records(&input.prompt, &lines, checked);
+        };
         Some(
             serde_json::json!({"hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit", "additionalContext": context

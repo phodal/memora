@@ -284,7 +284,7 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
         &req.task,
         &memora_model::Settings::read(db)?,
     );
-    service.shared_scores.insert(key, &[0.9], false);
+    service.shared_scores.insert(key, &[0.9], false, Some(0));
     let recall = |req: &memora_context::ContextRequest| service.recall_for(req, Channel::Mcp, now);
     let reference = &candidates[0].reference;
     assert_eq!(recall(&req)?["shared_context"], json!([reference]));
@@ -300,6 +300,60 @@ fn cached_scores_still_obey_delivery_budget_receipts_and_revocation() -> Result<
         db.query_row("SELECT count(*) FROM shared_receipt", [], |r| r
             .get::<_, i64>(0))?,
         2
+    );
+    Ok(())
+}
+
+#[test]
+fn miss_requires_equivalent_semantic_grants_and_matching_index_data() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let (host, keys) = approved(&home)?;
+    let target = home.join("consumer");
+    let service = MemoraService::open(home.join("local.db"), &target)?;
+    let db = service.connection();
+    for channel in ["hook", "mcp"] {
+        host.dispatch_json(
+            &json!({"op":"grant_shared","grant":{
+                "target":target,"channel":channel,"key":keys[0],
+                "condition":"release","summary":"Check the build"
+            }}),
+            None,
+        )?;
+    }
+    db.execute("UPDATE shared_policy SET semantic=1", [])?;
+    let now = memora_storage::unix_now();
+    let candidates = eligible(db, service.project(), Channel::Hook, now)?;
+    assert!(!service.reusable_miss(&candidates, now)?);
+    db.execute(
+        "INSERT INTO shared_facets SELECT id,x'01',x'02',x'03' FROM shared_grant",
+        [],
+    )?;
+    assert!(service.reusable_miss(&candidates, now)?);
+    db.execute(
+        "UPDATE shared_facets SET data=x'04' WHERE grant_id=?",
+        [candidates[0].id],
+    )?;
+    assert!(!service.reusable_miss(&candidates, now)?);
+    db.execute("UPDATE shared_facets SET data=x'03'", [])?;
+    db.execute(
+        "UPDATE shared_grant SET summary='different' WHERE channel='mcp'",
+        [],
+    )?;
+    assert!(!service.reusable_miss(&candidates, now)?);
+    db.execute(
+        "UPDATE shared_grant SET summary='Check the build' WHERE channel='mcp'",
+        [],
+    )?;
+    assert!(service.reusable_miss(&candidates, now)?);
+    host.dispatch_json(&json!({"op":"grant_shared","grant":{
+        "target":target,"channel":"mcp","key":keys[1],"condition":"other","summary":"Additional rule"
+    }}),None)?;
+    assert!(!service.reusable_miss(&candidates, now)?);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM shared_receipt", [], |r| r
+            .get::<_, i64>(0))?,
+        0
     );
     Ok(())
 }
