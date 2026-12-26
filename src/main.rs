@@ -173,12 +173,15 @@ fn main() -> Result<()> {
         let stdin = memora::runtime::read_hook_stdin();
         let project = args.project.clone().unwrap_or_else(|| PathBuf::from("."));
         if let Ok(service) = MemoraService::open(&db, project) {
-            let output_hook = service.hook_context(
-                &stdin,
-                matches!(action, HookCmd::PostFailure),
-                *shared,
-                now(),
-            );
+            let output_hook = match action {
+                HookCmd::PromptSubmit => service.hook_prompt_submit(&stdin, now()),
+                HookCmd::PreEdit | HookCmd::PostFailure => service.hook_context(
+                    &stdin,
+                    matches!(action, HookCmd::PostFailure),
+                    *shared,
+                    now(),
+                ),
+            };
             if !output_hook.text.is_empty() {
                 println!("{}", output_hook.text);
             }
