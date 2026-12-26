@@ -1,0 +1,100 @@
+suite	group	query	expected	before	after
+old	AB	修复之后如何避免同样的问题再犯	B	-	B
+old	AB	How do we stop an old bug from returning?	B	-	B
+old	AB	Should our delivery checks run against mocked data?	A	-	A
+old	EF	升级 npm 包之后 git 里多了个文件，要一起提交吗？	E	-	E
+old	EF	有个库从 v1 升级到 v2，应该一并提交哪些文件？	E	-	E
+old	EF	库的版本号变了，有什么文件一定要跟着交？	E	-	E
+old	EF	更新第三方包之后推代码有哪些注意事项？	E	-	E
+old	GH	交付的验收标准和修复缺陷后的测试要求分别是什么？	GH	G	GH
+old	GH	修好的 bug 怎么避免下次又冒出来？	H	-	H
+old	GH	怎么防止这次的线上 bug 又回来？	H	-	H
+old	JKL	网页排版改过了，验收要附哪些图？	L	-	L
+new	AB	Do we need real records to sign off on a demo?	A	A	A
+new	AB	What data should be used for acceptance before handoff?	A	A	A
+new	AB	How do we prove the fix will not break again?	B	B	B
+new	AB	What should accompany a patch for an old defect?	B	-	-
+new	AB	Can we verify the feature with canned responses only?	A	-	-
+new	AB	How do we validate the delivery and stop the bug from coming back?	AB	-	-
+new	AB	What is our defect escape rate?	-	-	-
+new	AB	Where can I read the history of customer handovers?	-	-	-
+new	AB	How can I reset the staging database?	-	-	-
+new	AB	Which customers are affected by the incident?	-	-	-
+new	AB	Can I export test results to a spreadsheet?	-	-	-
+new	AB	How do I create sample records for a training video?	-	-	-
+new	EF	升级第三方类库时有哪些改动必须一起进仓库？	E	E	E
+new	EF	项目配置里的库版本换了，提交时还差什么？	E	E	E
+new	EF	把一个字段由数字改为字符串前需要准备什么？	F	-	-
+new	EF	表结构要迁到下一版，出错时怎么退回？	F	F	F
+new	EF	既要变更数据库字段又要升级依赖库，发布前各有什么配套措施？	EF	-	-
+new	EF	更新依赖的改动应该带上锁定文件吗？	E	E	E
+new	EF	怎样看某个 npm 包支持哪些版本？	-	-	-
+new	EF	数据库锁等待时间过长怎么排查？	-	-	-
+new	EF	怎么给数据库做压测？	-	-	-
+new	EF	撤回刚推到远端的代码用哪条命令？	-	-	-
+new	EF	如何把数据库备份还原到开发机？	-	-	-
+new	EF	如何写一个扫描过期组件的脚本？	-	-	-
+new	GH	验收这个版本可不可以只用静态假数据？	G	G	G
+new	GH	正式给客户看之前，测试环境方面有什么讲究？	G	G	G
+new	GH	这次故障已经打了补丁，要怎么把教训固化到测试里？	H	H	H
+new	GH	要交付修复版本，怎么验收、如何确保同类 bug 不再出现？	GH	H	H
+new	GH	缺陷修掉了，怎么防下次再犯？	H	-	H
+new	GH	交接前检查结果是否需要用实际业务样本？	G	G	G
+new	GH	在测试报表里怎么计算错误复发率？	-	-	-
+new	GH	怎么向客户解释交付延期？	-	-	-
+new	GH	测试数据如何匿名化处理？	-	-	-
+new	GH	怎样给每个缺陷分配优先级？	-	-	-
+new	GH	能给我讲下回归分析的显著性吗？	-	-	-
+new	GH	怎样录制功能演示视频？	-	-	-
+new	JKL	把自己的改动并入主分支之前该找谁把关？	J	J	J
+new	JKL	提交者和批准代码的人可以是同一个吗？	J	-	-
+new	JKL	增加一个终端选项时需同步更新哪份文档？	K	K	K
+new	JKL	命令行支持新 flag 之后文档有哪些要求？	K	K	K
+new	JKL	重做首页布局要附上哪些尺寸的效果图？	L	-	-
+new	JKL	修改参数和页面样式时，文档和截图有哪些交付要求？	KL	-	L
+new	JKL	发起合并请求时该选哪个分支？	-	-	-
+new	JKL	怎么合并两次提交的历史？	-	-	-
+new	JKL	笔记本电脑有哪些截屏按键？	-	-	-
+new	JKL	如何识别一张图片是不是手机截图？	-	L	L
+new	JKL	怎么在命令行里预览 Markdown？	-	-	-
+new	JKL	如何生成项目 API 参考文档？	-	-	-
+final	AB	Can I approve the feature based on simulated outputs alone?	A	-	-
+final	AB	For handoff, do our checks have to use authentic data?	A	-	A
+final	AB	How do we keep this bug from cropping up again?	B	-	-
+final	AB	What automated check should come with a defect correction?	B	B	B
+final	AB	How can we confirm the fix won't regress and verify the release for customers?	AB	B	B
+final	AB	Who has permission to approve shipments?	-	-	-
+final	AB	How do we anonymize production test inputs?	-	-	-
+final	AB	How do I plot the defect count over time?	-	-	-
+final	AB	What is a good pass rate for end to end tests?	-	-	-
+final	AB	Can I get a template for acceptance meeting notes?	-	-	-
+final	EF	这次把网络库升了一个小版本，有没有文件要同步检入？	E	-	-
+final	EF	换了依赖版本，要不要把包管理器生成的变更一块提交？	E	E	E
+final	EF	新版本得给数据库加一列，回退方面需要做什么？	F	F	F
+final	EF	改数据库的列类型时有什么团队约定？	F	-	-
+final	EF	说下软件包升级和数据库迁移分别要交什么材料？	EF	-	-
+final	EF	如何锁住一行避免其他事务更新？	-	-	-
+final	EF	怎么找出库里互相依赖的表？	-	-	-
+final	EF	在哪查看这个包的发行历史？	-	-	-
+final	EF	改动数据库连接超时时间要重启吗？	-	-	-
+final	EF	怎么检查 lockfile 里有没有重复包？	-	E	E
+final	GH	上线前能拿模拟服务来做最终验收吗？	G	G	G
+final	GH	交付之前怎样证明演示结果是真的？	G	G	G
+final	GH	补丁打好了，怎样防止过几天同一个问题又冒出来？	H	-	-
+final	GH	解决线上缺陷后需要额外补哪些自动化检查？	H	H	H
+final	GH	请说一下给客户验收前的验证要求和修 bug 后的回归约定。	GH	G	G
+final	GH	测试通过率应该用哪一天的数据？	-	-	-
+final	GH	怎么验证用户填写的电话号码？	-	-	-
+final	GH	复发缺陷在周报里怎么计算占比？	-	-	-
+final	GH	能介绍一下回归测试和冒烟测试的差别吗？	-	H	H
+final	GH	怎么估计这次修复需要几天？	-	-	-
+final	JKL	这次改动作者能自己签字通过吗？	J	-	-
+final	JKL	加入新的命令行参数后应该更新哪些使用说明？	K	K	K
+final	JKL	移除一个终端开关，使用手册要一起修改吗？	K	-	-
+final	JKL	页面重新排版之后需附哪些设备上的截图？	L	L	L
+final	JKL	合并前谁来审批，以及调整布局时要交哪些截图？	JL	L	JL
+final	JKL	怎么在 PR 下面引用某条评论？	-	-	-
+final	JKL	可以把两张长截图拼在一起吗？	-	-	-
+final	JKL	在手机上怎么查页面的宽度？	-	-	-
+final	JKL	终端里怎么切换到另外一个用户？	-	-	-
+final	JKL	给命令行程序加个图标怎么做？	-	-	-

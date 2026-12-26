@@ -3,15 +3,17 @@
 use super::{
     Rule,
     queries::{Inputs, Script, script},
+    second,
     vectors::{self, Focus},
 };
 use memora_model::Unit;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 const MAX_SHARED: usize = 3;
 pub(super) const MAX_CONDITIONS: usize = 24;
-const MIN_COSINE: f32 = 0.62;
+pub(super) const MIN_COSINE: f32 = 0.62;
 
 fn topic(rule: &Rule) -> String {
     if rule.topic.is_empty() {
@@ -75,9 +77,9 @@ pub(super) fn resolve(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
 }
 
 pub(super) fn choose(db: &Connection, rules: &[Rule], task: &str, semantic: bool) -> Vec<Rule> {
-    rank(rules, task, semantic, |pending| {
+    rank(rules, task, semantic, |pending, no_exact| {
         let settings = memora_model::Settings::read(db)?;
-        score(db, settings.embedding, task, pending)
+        score(db, &settings, task, pending, no_exact)
     })
 }
 
@@ -85,7 +87,7 @@ fn rank(
     rules: &[Rule],
     task: &str,
     semantic: bool,
-    infer: impl FnOnce(&[&Rule]) -> anyhow::Result<Vec<f32>>,
+    infer: impl FnOnce(&[&Rule], bool) -> anyhow::Result<Vec<f32>>,
 ) -> Vec<Rule> {
     let lower = task.to_lowercase();
     let mut hits: Vec<(&Rule, f32)> = vec![];
@@ -113,7 +115,7 @@ fn rank(
         && pending.len() <= MAX_CONDITIONS
         && task.len() <= 4096
         && !memora_storage::sensitive(task)
-        && let Ok(scores) = infer(&pending)
+        && let Ok(scores) = infer(&pending, exact.is_empty())
     {
         hits.extend(
             pending
@@ -135,7 +137,15 @@ fn rank(
         .collect()
 }
 
-fn score(db: &Connection, port: u16, task: &str, pending: &[&Rule]) -> anyhow::Result<Vec<f32>> {
+fn score(
+    db: &Connection,
+    settings: &memora_model::Settings,
+    task: &str,
+    pending: &[&Rule],
+    no_exact: bool,
+) -> anyhow::Result<Vec<f32>> {
+    let start = Instant::now();
+    let allow_second = no_exact && task.len() <= 512;
     let english = pending.iter().any(|r| r.english());
     let inputs = Inputs::new(task, english);
     let context = if english {
@@ -145,12 +155,14 @@ fn score(db: &Connection, port: u16, task: &str, pending: &[&Rule]) -> anyhow::R
     };
     let mut texts = inputs.raw.clone();
     texts.extend(context.as_deref());
-    let (queries, conditions) = vectors::encode(db, port, &texts, pending)?;
+    let (queries, conditions) = vectors::encode(db, settings.embedding, &texts, pending)?;
     let (raw, contextual) = queries.split_at(inputs.raw.len());
-    Ok(pending
+    let mut pools: Vec<_> = raw.iter().map(|_| second::Pool::default()).collect();
+    let mut scores: Vec<_> = pending
         .iter()
         .zip(conditions)
-        .map(|(rule, terms)| {
+        .enumerate()
+        .map(|(index, (rule, terms))| {
             let mut best = 0f32;
             let focus = vectors::focus(&rule.content);
             for (i, (query, text)) in raw.iter().zip(&inputs.raw).enumerate() {
@@ -180,11 +192,22 @@ fn score(db: &Connection, port: u16, task: &str, pending: &[&Rule]) -> anyhow::R
                         );
                     }
                 }
+                if allow_second {
+                    pools[i].consider(index, signals, score >= MIN_COSINE);
+                }
                 best = best.max(score);
             }
             best
         })
-        .collect())
+        .collect();
+    if allow_second
+        && scores.iter().filter(|&&score| score >= MIN_COSINE).count() < MAX_SHARED
+        && let Some((query, pool)) = second::pick(task, &inputs, pools, &scores)
+        && let Some(index) = pool.confirm(pending, query, settings.rerank, start)
+    {
+        scores[index] = MIN_COSINE;
+    }
+    Ok(scores)
 }
 
 fn across_languages(query: &str, summary: &str) -> bool {
@@ -361,19 +384,20 @@ mod tests {
             },
         ];
         let query = "release the update";
-        let results = rank(&rules, query, true, |candidates| {
+        let results = rank(&rules, query, true, |candidates, no_exact| {
+            assert!(!no_exact);
             assert_eq!(candidates.iter().map(|r| r.id).collect::<Vec<_>>(), [6]);
             Ok(vec![0.9])
         });
         assert_eq!(results, [rules[4].clone(), rules[5].clone()]);
         let exact = &rules[4..5];
         assert_eq!(
-            rank(&rules, query, true, |_| anyhow::bail!("offline")),
+            rank(&rules, query, true, |_, _| anyhow::bail!("offline")),
             exact
         );
-        assert_eq!(rank(&rules, query, false, |_| panic!()), exact);
+        assert_eq!(rank(&rules, query, false, |_, _| panic!()), exact);
         assert_eq!(
-            rank(&rules, "release password=private", true, |_| panic!()),
+            rank(&rules, "release password=private", true, |_, _| panic!()),
             exact
         );
         let mut full = rules.to_vec();
@@ -381,7 +405,7 @@ mod tests {
             rule(7, "the", "Conventional commits"),
             rule(8, "update", "Test on staging"),
         ]);
-        assert_eq!(rank(&full, query, true, |_| panic!()).len(), 3);
+        assert_eq!(rank(&full, query, true, |_, _| panic!()).len(), 3);
     }
 
     #[test]

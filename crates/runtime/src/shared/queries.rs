@@ -89,7 +89,7 @@ impl<'a> Inputs<'a> {
 }
 
 // Avoid turning an excluded subject into a standalone positive query.
-fn excluded(sentence: &str) -> bool {
+pub(super) fn excluded(sentence: &str) -> bool {
     let lower = sentence.to_ascii_lowercase();
     [
         "不要",

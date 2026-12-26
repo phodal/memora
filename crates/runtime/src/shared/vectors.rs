@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 use std::time::{Duration, Instant};
 
 const PROBE: &str = "Memora";
-const BUDGET: Duration = Duration::from_millis(750);
+pub(super) const BUDGET: Duration = Duration::from_millis(750);
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS shared_vectors(
  grant_id INTEGER PRIMARY KEY REFERENCES shared_grant(id) ON DELETE CASCADE,

@@ -7,6 +7,7 @@ mod prewarm;
 #[cfg(feature = "workbench")]
 pub(crate) use prewarm::Prewarm;
 mod queries;
+mod second;
 mod vectors;
 use anyhow::Result;
 #[cfg(feature = "workbench")]
