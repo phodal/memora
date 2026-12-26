@@ -1,7 +1,7 @@
 //! Fold call, import and test adjacency into the primary ranking score.
 //! Expansion still records previews; this stage makes those edges affect
 //! which files survive the later shortlist and page cut.
-use super::{CodeIndex, Intent, Scores, Verified, verify};
+use super::{CodeIndex, Intent, Scores, Verified, expand::Neighbor, verify};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
@@ -16,6 +16,7 @@ impl CodeIndex<'_> {
         scores: &mut Scores,
         verified: &mut Verified,
         intent: Intent,
+        cached: &HashMap<i64, Vec<Neighbor>>,
     ) -> Result<()> {
         if scores.is_empty() {
             return Ok(());
@@ -45,8 +46,14 @@ impl CodeIndex<'_> {
         let seeds = live;
 
         for &(seed_score, seed) in &seeds {
-            let links = self.neighbors(seed, verified, scores, intent)?;
-            for link in links.into_iter().take(12) {
+            let owned;
+            let links = if let Some(links) = cached.get(&seed) {
+                links.as_slice()
+            } else {
+                owned = self.neighbors(seed, verified, scores, intent)?;
+                owned.as_slice()
+            };
+            for link in links.iter().take(12) {
                 let Some(entry) = scores.get_mut(&link.id) else {
                     continue;
                 };
@@ -337,7 +344,7 @@ mod tests {
             "suite.rs".into(),
         ]);
         let mut live = seed_scores();
-        index.rank_graph(&mut live, &mut verified, Intent::GENERAL)?;
+        index.rank_graph(&mut live, &mut verified, Intent::GENERAL, &HashMap::new())?;
         assert!(live[&2].link_score > 0.);
         assert!(live[&3].link_score > 0.);
 
@@ -364,7 +371,12 @@ mod tests {
                 ..Candidate::default()
             },
         );
-        index.rank_graph(&mut stale_import, &mut verified, Intent::GENERAL)?;
+        index.rank_graph(
+            &mut stale_import,
+            &mut verified,
+            Intent::GENERAL,
+            &HashMap::new(),
+        )?;
         assert_eq!(stale_import[&2].link_score, 0.);
 
         std::fs::write(
@@ -403,7 +415,12 @@ mod tests {
                 ..Candidate::default()
             },
         );
-        index.rank_graph(&mut stale_call, &mut verified, Intent::GENERAL)?;
+        index.rank_graph(
+            &mut stale_call,
+            &mut verified,
+            Intent::GENERAL,
+            &HashMap::new(),
+        )?;
         assert_eq!(stale_call[&1].link_score, 0.);
         assert_eq!(stale_call[&3].link_score, 0.);
         Ok(())

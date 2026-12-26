@@ -23,6 +23,7 @@ fn transition_scale(seed: f32, anchored: bool, weights: impl Iterator<Item = f32
     seed / (retained + weights.sum::<f32>())
 }
 
+#[derive(Clone)]
 pub(super) struct Neighbor {
     pub(super) file: i64,
     pub(super) id: i64,
@@ -78,7 +79,7 @@ impl CodeIndex<'_> {
             .map(|query| &query.source);
         let mut evidence = HashMap::<i64, first::FileEvidence>::new();
         let mut functions = std::collections::HashSet::new();
-        let mut stmt = self.db.prepare(
+        let mut stmt = self.db.prepare_cached(
             "SELECT f.path,f.digest,s.name,s.kind='function' FROM code_symbol s JOIN code_file f ON f.id=s.file
              WHERE f.project=? AND s.id=?",
         )?;
@@ -228,6 +229,7 @@ impl CodeIndex<'_> {
         intent: Intent,
         previews: &mut HashMap<i64, Vec<Neighbor>>,
         prose: Option<&str>,
+        ranked_links: &mut HashMap<i64, Vec<Neighbor>>,
     ) -> Result<()> {
         let mut seeds = scores
             .iter()
@@ -306,6 +308,7 @@ impl CodeIndex<'_> {
                     test_budget -= 1;
                 }
                 timer.lap("expand.neighbors", links.len());
+                ranked_links.insert(id, links.clone());
                 let anchored = scores[&id].identifier.is_some() && intent != Intent::GENERAL;
                 let scale =
                     transition_scale(score, anchored, links.iter().map(|link| link.relevance));

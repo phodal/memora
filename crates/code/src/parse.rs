@@ -11,8 +11,12 @@ mod types;
 use crate::graph::Site;
 use crate::lang::{self, Family, site};
 use anyhow::{Context, Result};
-use std::{collections::BTreeSet, path::Path};
+use std::{cell::RefCell, collections::BTreeSet, path::Path};
 use tree_sitter::{Language, Node, Parser};
+
+thread_local! {
+    static PARSER: RefCell<Parser> = RefCell::new(Parser::new());
+}
 
 pub fn grammar(path: &Path) -> Option<Language> {
     lang::grammar(path)
@@ -457,16 +461,18 @@ fn extract_with(
     mode: ExtractMode,
 ) -> Result<Extracted> {
     let with_chunks = mode.chunks();
-    let mut parser = Parser::new();
-    parser.set_language(&language)?;
     let parse_src = if family == Family::Cobol {
         lang::cobol::prepare_source(src)
     } else {
         std::borrow::Cow::Borrowed(src)
     };
-    let tree = parser
-        .parse(parse_src.as_ref(), None)
-        .context("incomplete code parse")?;
+    let tree = PARSER.with(|parser| {
+        let mut parser = parser.borrow_mut();
+        parser.set_language(&language)?;
+        parser
+            .parse(parse_src.as_ref(), None)
+            .context("incomplete code parse")
+    })?;
     if !family.legacy() {
         let (mut symbols, imports) =
             lang::extract_new(family, tree.root_node(), parse_src.as_ref(), mode);
@@ -742,7 +748,12 @@ fn extract_with(
             }
         }
     }
-    assertions.attach(&mut parser, src, &mut symbols, semantic.as_ref());
+    PARSER.with(|parser| {
+        let mut parser = parser.borrow_mut();
+        parser.set_language(&language)?;
+        assertions.attach(&mut parser, src, &mut symbols, semantic.as_ref());
+        Ok::<_, anyhow::Error>(())
+    })?;
     if let Some(bindings) = bindings {
         bindings.prune_sites(&mut symbols, mode == ExtractMode::Fast);
     }

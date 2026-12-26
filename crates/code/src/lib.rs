@@ -470,6 +470,13 @@ impl<'a> CodeIndex<'a> {
         let total = tree.file_count();
         progress(0, total)?;
         memora_storage::apply_sql(self.db, include_str!("schema.sql"))?;
+        // First-ready writes thousands of FTS and graph rows in one commit.
+        // A larger page cache and in-memory temp space keep that bulk path
+        // from stalling on SQLite spills without changing committed content.
+        self.db.execute_batch(
+            "PRAGMA temp_store=MEMORY;
+             PRAGMA synchronous=NORMAL;",
+        )?;
         let projection_active =
             revision::projection::is_active(self.db, self.project).unwrap_or(false);
         let tx = rusqlite::Transaction::new_unchecked(

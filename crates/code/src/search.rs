@@ -58,7 +58,8 @@ use rusqlite::params;
 use serde::Serialize;
 use std::{
     collections::{BTreeSet, HashMap},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 
 #[derive(Serialize, Clone, Debug)]
@@ -908,6 +909,52 @@ impl Verified {
     }
 }
 
+struct ObservedFile {
+    stamp: crate::tree::Stamp,
+    digest: Option<String>,
+}
+
+fn live_files() -> &'static Mutex<HashMap<(PathBuf, String), ObservedFile>> {
+    static LIVE: OnceLock<Mutex<HashMap<(PathBuf, String), ObservedFile>>> = OnceLock::new();
+    LIVE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_digest(root: &Path, path: &str) -> Result<Option<Option<String>>> {
+    let Some(stamp) = crate::tree::Stamp::of(&root.join(path))? else {
+        return Ok(Some(None));
+    };
+    if !stamp.reusable() {
+        return Ok(None);
+    }
+    let live = live_files()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("file verification cache unavailable"))?;
+    Ok(live
+        .get(&(root.to_path_buf(), path.to_owned()))
+        .filter(|seen| seen.stamp == stamp)
+        .map(|seen| seen.digest.clone()))
+}
+
+fn remember_digest(root: &Path, path: &str, digest: Option<String>) -> Result<()> {
+    let Some(stamp) = crate::tree::Stamp::of(&root.join(path))? else {
+        return Ok(());
+    };
+    if !stamp.reusable() {
+        return Ok(());
+    }
+    let mut live = live_files()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("file verification cache unavailable"))?;
+    if live.len() >= 8192 {
+        live.clear();
+    }
+    live.insert(
+        (root.to_path_buf(), path.to_owned()),
+        ObservedFile { stamp, digest },
+    );
+    Ok(())
+}
+
 // Check the working tree once per file. Stale rows must not supply coordinates,
 // previews or incoming calls. The index itself is refreshed explicitly.
 fn verify(cache: &mut Verified, root: &Path, path: &str, hash: String) -> Result<bool> {
@@ -916,6 +963,13 @@ fn verify(cache: &mut Verified, root: &Path, path: &str, hash: String) -> Result
     }
     if let Some(src) = cache.checked.get(path) {
         return Ok(src.as_ref() == Some(&hash));
+    }
+    if let Some(observed) = cached_digest(root, path)? {
+        let matched = observed.as_ref() == Some(&hash);
+        cache
+            .checked
+            .insert(path.into(), observed.filter(|_| matched));
+        return Ok(matched);
     }
     Ok(verified_source(cache, root, path, hash)?.is_some())
 }
@@ -929,8 +983,24 @@ fn verified_source(
     if !cache.allowed.contains(path)? {
         return Ok(None);
     }
+    if let Some(observed) = cached_digest(root, path)? {
+        let matched = observed.as_ref() == Some(&hash);
+        cache
+            .checked
+            .insert(path.into(), observed.filter(|_| matched));
+        if !matched {
+            return Ok(None);
+        }
+        let mut timer = crate::IndexTimer::start();
+        let src = read(root, path)?.filter(|s| digest(s) == hash);
+        timer.lap("verify.read", 1);
+        return Ok(src);
+    }
     let mut timer = crate::IndexTimer::start();
-    let src = read(root, path)?.filter(|s| digest(s) == hash);
+    let src = read(root, path)?;
+    let observed = src.as_ref().map(|s| digest(s));
+    remember_digest(root, path, observed.clone())?;
+    let src = src.filter(|s| digest(s) == hash);
     timer.lap("verify.read", 1);
     cache
         .checked

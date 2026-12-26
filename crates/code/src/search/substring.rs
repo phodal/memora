@@ -4,6 +4,7 @@
 use super::{CodeIndex, Scores};
 use anyhow::Result;
 use rusqlite::params;
+use std::collections::HashMap;
 
 impl CodeIndex<'_> {
     pub(super) fn substrings(&self, task: &str, scores: &mut Scores) -> Result<()> {
@@ -39,43 +40,65 @@ impl CodeIndex<'_> {
         if count > 0 && quoted.is_none() {
             return Ok(());
         }
-        let key = key.as_bytes();
-        if key.len() < 8 && quoted.is_none() {
+        let key_bytes = key.as_bytes();
+        if key_bytes.len() < 8 && quoted.is_none() {
             return Ok(());
         }
-        let mut docs = self.db.prepare(
-            "SELECT f.id,r.blob,p.postings FROM code_file f CROSS JOIN code_blob_ref r ON r.file=f.id
-            LEFT JOIN code_positions p ON p.blob=r.blob WHERE f.project=? ORDER BY f.path",
-        )?;
-        let mut segments = if key.len() >= 8
+        let short = key_bytes.len() < 8;
+        let mut files = Vec::new();
+        {
+            let mut docs = self.db.prepare_cached(
+                "SELECT f.id,r.blob,p.postings FROM code_file f CROSS JOIN code_blob_ref r ON r.file=f.id
+                LEFT JOIN code_positions p ON p.blob=r.blob WHERE f.project=? ORDER BY f.path",
+            )?;
+            let mut rows = docs.query([self.project])?;
+            while let Some(file) = rows.next()? {
+                files.push((
+                    file.get::<_, i64>(0)?,
+                    file.get::<_, i64>(1)?,
+                    file.get_ref(2)?.as_blob_or_null()?.map(|b| b.to_vec()),
+                ));
+            }
+        }
+        let trigram_ready = !short
             && self
                 .db
                 .prepare_cached("SELECT 1 FROM sqlite_master WHERE name='code_trigram_ref'")?
-                .exists([])?
-        {
-            Some(self.db.prepare(
-                "SELECT r.base,t.postings FROM code_trigram_ref r JOIN code_trigram t ON t.id=r.segment WHERE r.blob=?")?)
-        } else {
-            None
-        };
-        let mut passages=self.db.prepare("SELECT c.symbol,c.id,c.body FROM code_symbol s CROSS JOIN code_chunk c ON c.symbol=s.id
-             WHERE s.file=? ORDER BY s.id,c.id")?;
-        let mut files = docs.query([self.project])?;
+                .exists([])?;
+        let mut segments = HashMap::<i64, Vec<(u32, Vec<u8>)>>::new();
+        if trigram_ready {
+            let mut stmt = self.db.prepare_cached(
+                "SELECT r.blob,r.base,t.postings FROM code_file f
+                 JOIN code_blob_ref b ON b.file=f.id
+                 JOIN code_trigram_ref r ON r.blob=b.blob
+                 JOIN code_trigram t ON t.id=r.segment
+                 WHERE f.project=?",
+            )?;
+            let mut rows = stmt.query([self.project])?;
+            while let Some(row) = rows.next()? {
+                segments
+                    .entry(row.get(0)?)
+                    .or_default()
+                    .push((row.get::<_, u32>(1)?, row.get_ref(2)?.as_blob()?.to_vec()));
+            }
+        }
+        let mut passages = self.db.prepare_cached(
+            "SELECT c.symbol,c.id,c.body FROM code_symbol s CROSS JOIN code_chunk c ON c.symbol=s.id
+             WHERE s.file=? ORDER BY s.id,c.id",
+        )?;
         let mut count = 0;
-        while let Some(file) = files.next()? {
-            let short = key.len() < 8;
+        for (file, blob, legacy) in files {
             let mut candidates = Default::default();
             if !short {
-                if let Some(old) = file.get_ref(2)?.as_blob_or_null()? {
-                    candidates = crate::trigram::legacy(old, key);
-                } else if let Some(stmt) = segments.as_mut() {
-                    let mut blocks = stmt.query([file.get::<_, i64>(1)?])?;
-                    while let Some(row) = blocks.next()? {
+                if let Some(old) = legacy.as_deref() {
+                    candidates = crate::trigram::legacy(old, key_bytes);
+                } else if let Some(blocks) = segments.get(&blob) {
+                    for (base, postings) in blocks {
                         crate::trigram::append(
                             &mut candidates,
-                            row.get::<_, u32>(0)? as usize,
-                            row.get_ref(1)?.as_blob()?,
-                            key,
+                            *base as usize,
+                            postings,
+                            key_bytes,
                         );
                     }
                 }
@@ -83,7 +106,7 @@ impl CodeIndex<'_> {
             if !short && candidates.is_empty() {
                 continue;
             }
-            let mut rows = passages.query([file.get::<_, i64>(0)?])?;
+            let mut rows = passages.query([file])?;
             let mut ordinal = 0;
             while let Some(row) = rows.next()? {
                 let positions = candidates.get(&ordinal);
@@ -94,10 +117,12 @@ impl CodeIndex<'_> {
                 let body = row.get_ref(2)?.as_str()?.as_bytes();
                 let verified = match positions {
                     Some(offsets) => offsets.iter().any(|&p| {
-                        body.get(p..p + key.len())
-                            .is_some_and(|b| b.eq_ignore_ascii_case(key))
+                        body.get(p..p + key_bytes.len())
+                            .is_some_and(|b| b.eq_ignore_ascii_case(key_bytes))
                     }),
-                    None => body.windows(key.len()).any(|b| b.eq_ignore_ascii_case(key)),
+                    None => body
+                        .windows(key_bytes.len())
+                        .any(|b| b.eq_ignore_ascii_case(key_bytes)),
                 };
                 if verified {
                     let c = scores.entry(row.get(0)?).or_default();

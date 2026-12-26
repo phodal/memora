@@ -287,7 +287,7 @@ impl CodeIndex<'_> {
         scores: &mut Scores,
         timer: &mut crate::IndexTimer,
     ) -> Result<(String, bool)> {
-        let mut exact = self.db.prepare(
+        let mut exact = self.db.prepare_cached(
             "SELECT s.id FROM code_symbol s CROSS JOIN code_file f ON s.file=f.id
          WHERE f.project=?1 AND (s.name=?2 OR s.qualified=?2)",
         )?;
@@ -347,7 +347,7 @@ impl CodeIndex<'_> {
     ) -> Result<()> {
         // Locate the original definition through an explicitly imported alias.
         // Changed importers must not transfer a match to an unrelated file.
-        let mut aliases = self.db.prepare(
+        let mut aliases = self.db.prepare_cached(
             "SELECT DISTINCT c.target,f.path,f.digest FROM code_import i
              JOIN code_file f ON f.id=i.file JOIN code_symbol s ON s.file=i.file
              JOIN code_call c ON c.caller=s.id AND c.name=i.local AND c.receiver=''
@@ -368,7 +368,7 @@ impl CodeIndex<'_> {
             }
         }
         timer.lap("search.aliases", scores.len());
-        let mut locate = self.db.prepare(
+        let mut locate = self.db.prepare_cached(
             "SELECT s.id FROM code_symbol s JOIN code_file f ON f.id=s.file
             WHERE f.project=?1 AND (f.path=?2 OR (instr(?2,'/')=0 AND f.path=(
               SELECT min(path) FROM code_file WHERE project=?1 AND (path=?2 OR substr(path,-length(?2)-1)='/'||?2)
@@ -406,6 +406,7 @@ impl CodeIndex<'_> {
         timer.lap("search.allowlist", state.verified.allowed.len());
         let task = state.plan.retrieval().to_owned();
         let mut previews = HashMap::new();
+        let mut ranked_links = HashMap::new();
         if self.expand {
             self.expand_calls(
                 &mut state.scores,
@@ -413,11 +414,17 @@ impl CodeIndex<'_> {
                 state.plan.intent,
                 &mut previews,
                 state.plan.prose.then_some(task.as_str()),
+                &mut ranked_links,
             )?;
         }
         timer.lap("search.expand", state.scores.len());
         if self.expand {
-            self.rank_graph(&mut state.scores, &mut state.verified, state.plan.intent)?;
+            self.rank_graph(
+                &mut state.scores,
+                &mut state.verified,
+                state.plan.intent,
+                &ranked_links,
+            )?;
         }
         timer.lap("search.graph_rank", state.scores.len());
         let dispatches = if self.expand {
@@ -641,7 +648,7 @@ impl CodeIndex<'_> {
         } else {
             "NULL"
         };
-        let mut passage = self.db.prepare(&format!(
+        let mut passage = self.db.prepare_cached(&format!(
             "SELECT first_line,last_line,body,{demand} FROM code_chunk c WHERE symbol=?1
             ORDER BY (?2 BETWEEN first_line AND last_line) DESC,(id=?3) DESC, id LIMIT 1"
         ))?;
