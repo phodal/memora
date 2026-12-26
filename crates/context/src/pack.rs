@@ -606,36 +606,11 @@ impl ContextPack {
         Ok(self.budget.used_bytes)
     }
 
-    /// Re-apply the byte budget after post-assembly injection (applicability,
-    /// drift hints). Injection must never turn a pack that could be truncated
-    /// into a hard failure: drop drift hints first, then run the full
-    /// truncation (which may drop memory anchors themselves), and keep
-    /// used_bytes, coverage and grounding consistent with what remains.
-    pub fn rebudget_after_injection(&mut self) -> Result<()> {
-        let budget = self.budget.limit_bytes;
-        let mut size = self.measure_bytes()?;
-        if size <= budget {
-            return Ok(());
-        }
-        self.budget.truncated = true;
-        self.coverage.budget_truncated = true;
-        while size > budget && !self.drift.is_empty() {
-            self.drift.pop();
-            size = self.measure_bytes()?;
-        }
-        for index in (0..self.memory_context.len()).rev() {
-            while size > budget && !self.memory_context[index].drift.is_empty() {
-                self.memory_context[index].drift.pop();
-                size = self.measure_bytes()?;
-            }
-        }
-        if size > budget {
-            apply_budget(self, budget)?;
-        }
-        // Prune grounding ids of findings truncation removed, and move
-        // facets that lost their only support from covered to gaps. Do not
-        // reclassify from scratch: post-assembly grounding adjustments
-        // (e.g. stale findings moved to missing) must survive.
+    /// Prune grounding ids of findings truncation removed, and move
+    /// facets that lost their only support from covered to gaps. Do not
+    /// reclassify from scratch: post-assembly grounding adjustments
+    /// (e.g. stale findings moved to missing) must survive.
+    fn reconcile_metadata(&mut self) {
         let finding_ids: std::collections::BTreeSet<&str> =
             self.findings.iter().map(|f| f.id.as_str()).collect();
         let required: std::collections::BTreeSet<&str> =
@@ -675,10 +650,54 @@ impl ContextPack {
                 reason: "omitted_by_budget".into(),
             });
         }
-        size = self.measure_bytes()?;
-        if size > budget {
-            apply_budget(self, budget)?;
+    }
+
+    /// Re-apply the byte budget after post-assembly injection (applicability,
+    /// drift hints). Injection must never turn a pack that could be truncated
+    /// into a hard failure: drop drift hints first, then run the full
+    /// truncation (which may drop memory anchors themselves), and keep
+    /// used_bytes, coverage and grounding consistent with what remains.
+    pub fn rebudget_after_injection(&mut self) -> Result<()> {
+        let budget = self.budget.limit_bytes;
+        let mut size = self.measure_bytes()?;
+        if size <= budget {
+            return Ok(());
+        }
+        self.budget.truncated = true;
+        self.coverage.budget_truncated = true;
+        while size > budget && !self.drift.is_empty() {
+            self.drift.pop();
             size = self.measure_bytes()?;
+        }
+        for index in (0..self.memory_context.len()).rev() {
+            while size > budget && !self.memory_context[index].drift.is_empty() {
+                self.memory_context[index].drift.pop();
+                size = self.measure_bytes()?;
+            }
+        }
+        // Truncation and metadata reconciliation iterate to a fixed point:
+        // adding an omitted_by_budget gap can itself push the pack back
+        // over budget and force another content-removing pass, whose
+        // removals must be reconciled again.
+        loop {
+            if size > budget {
+                apply_budget(self, budget)?;
+            }
+            self.reconcile_metadata();
+            let next = self.measure_bytes()?;
+            if next <= budget || next >= size && size <= budget {
+                size = next;
+                break;
+            }
+            if next > budget && next >= size {
+                // No progress: metadata alone exceeds the budget.
+                size = next;
+                break;
+            }
+            size = next;
+            if size <= budget {
+                break;
+            }
         }
         if size > budget {
             // Last resort for very small budgets: metadata yields before

@@ -319,8 +319,38 @@ fn pem_end(line: &str) -> bool {
 
 /// Heredoc opener (`<<EOF`, `<<-\'EOF\'`, `<<<EOF`) in an assignment value:
 /// returns the terminator word. Unknown multi-line syntax must not leak.
+/// Index of `needle` outside any quoted span, so string contents that
+/// merely look like heredoc/long-bracket syntax are not treated as syntax.
+fn find_outside_quotes(value: &str, needle: &str) -> Option<usize> {
+    let bytes = value.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut at = 0;
+    while at < bytes.len() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if bytes[at] == b'\\' && q != b'`' {
+                escaped = true;
+            } else if bytes[at] == q {
+                quote = None;
+            }
+            at += 1;
+            continue;
+        }
+        if value[at..].starts_with(needle) {
+            return Some(at);
+        }
+        if matches!(bytes[at], b'\'' | b'"' | b'`') {
+            quote = Some(bytes[at]);
+        }
+        at += 1;
+    }
+    None
+}
+
 fn heredoc_terminator(value: &str) -> Option<String> {
-    let at = value.find("<<")?;
+    let at = find_outside_quotes(value, "<<")?;
     let rest = value[at + 2..].trim_start_matches(['<', '-', '~', ' ']);
     let rest = rest.strip_prefix(['\'', '"']).unwrap_or(rest);
     let word: String = rest
@@ -388,14 +418,20 @@ pub(crate) fn redact_source(src: &str) -> String {
         } else {
             assignment_value(line).map(str::trim)
         };
-        if redact && let Some(value) = value {
+        // Only a fresh value can open a heredoc/long bracket. Inside an
+        // existing quoted continuation these markers are string contents;
+        // the enclosing expression state decides where the secret ends.
+        if redact
+            && continuation.is_none()
+            && let Some(value) = value
+        {
             if let Some(terminator) = heredoc_terminator(value) {
                 heredoc = Some(terminator);
                 continuation = None;
                 awaiting_value = false;
                 continue;
             }
-            if value.contains("[[") && !value.contains("]]") {
+            if find_outside_quotes(value, "[[").is_some() && !value.contains("]]") {
                 long_bracket = true;
                 continuation = None;
                 awaiting_value = false;
@@ -1126,6 +1162,17 @@ flag: bool = True"#,
         for (src, secret) in cases {
             let out = redact_source(src);
             assert!(!out.contains(secret), "{src:?} -> {out:?}");
+            assert!(out.contains("safe_call"), "{src:?} -> {out:?}");
+        }
+        // Heredoc/long-bracket markers inside a quoted credential are
+        // string contents, not syntax: the enclosing span still governs.
+        for src in [
+            "let password = r#\"<<EOF\nEOF\nsecond-secret\"#;\nsafe_call();\n",
+            "const password = `[[\\n]]\\nsecond-secret`;\nsafe_call();\n",
+            "password = \"<<EOF\"\nsafe_call()\n",
+        ] {
+            let out = redact_source(src);
+            assert!(!out.contains("second-secret"), "{src:?} -> {out:?}");
             assert!(out.contains("safe_call"), "{src:?} -> {out:?}");
         }
         // Unclosed span: whole file falls back to the old gate.
