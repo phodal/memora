@@ -1,38 +1,35 @@
 # <img src="web/memora.svg" width="40" alt="" align="absmiddle"> Memora
 
-**A local context engine for coding agents.** Give Memora a task and a token budget. It searches your repository for relevant code, tests, commits and approved project rules, with a source reference for each result.
+**Local context for coding agents.** Memora finds code, tests and approved project rules that fit your token budget.
 
-[Try it](#quick-start) · [Agents](#connect-your-agent) · [Architecture](#architecture) · [Guide](docs/guide.md) · [简体中文](README.zh-CN.md)
+[Try it](#quick-start) · [Agents](#connect-your-agent) · [Architecture](#architecture) · [中文](README.zh-CN.md)
 
-## What your agent gets
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/memora-preview-mobile.svg">
+  <img src="docs/assets/memora-preview.svg" width="100%" alt="Will my agent see a rule I’m previewing? No. With an 8,192-token budget, Memora finds the separate agent and preview results in lib.rs and the regression test in context.rs.">
+</picture>
 
-> Can previewing a new rule change what my agent sees?
-
-**No.** Here’s the evidence Memora found in its own code for `ContextEngine::simulate preview tests`.
-
-- **[crates/context/src/lib.rs](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/crates/context/src/lib.rs#L170-L178)** — The engine computes the agent’s result first, then builds a [preview](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/crates/context/src/lib.rs#L204-L216) with the pending rule.
-- **[tests/context.rs](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/tests/context.rs#L37-L42)** — The rule appears in the preview. The agent’s result stays the same.
+[Agent result](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/crates/context/src/lib.rs#L170-L178) · [Preview](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/crates/context/src/lib.rs#L204-L216) · [Test](https://github.com/phodal/memora/blob/e24ccf4bc817a44210b3965c79319b5628614a31/tests/context.rs#L37-L42)
 
 ## Quick start
 
-With Node.js 18 or later, start the local workbench from your project directory.
+Run this in your project with Node.js 18+ or [try the offline demo](https://github.com/phodal/memora/raw/refs/heads/main/docs/demo.html).
 
 ```sh
 npx @phodal/memora web
 ```
 
-Open the URL printed in your terminal. Keep it private while the server runs. The link grants access to the whole database. The [workbench](docs/guide.md#workbench) is in Simplified Chinese.
-
-[Download the offline demo](https://github.com/phodal/memora/raw/refs/heads/main/docs/demo.html) to explore a sample project in your browser without installing anything.
+Open the [workbench](docs/guide.md#workbench) (简体中文) at the URL printed in your terminal. **Keep the URL private.** It grants access to the entire database.
 
 <details>
-<summary><strong>Reproduce the code search above</strong> with the Rust CLI</summary>
+<summary>Reproduce the search with the Rust CLI</summary>
 
 Build from source for `task-context`. You’ll need Git, stable Rust with edition 2024 support and a C compiler. The example uses a macOS or Linux shell and a temporary database. It runs locally without a model, API key or session import.
 
 ```sh
 git clone https://github.com/phodal/memora.git
 cd memora
+git checkout --detach e24ccf4bc817a44210b3965c79319b5628614a31
 cargo install --path . --locked
 demo=$(mktemp -d)
 db="$demo/memora.sqlite3"
@@ -41,7 +38,7 @@ memora --db "$db" task-context "ContextEngine::simulate preview tests" \
 echo "$demo/context.json"
 ```
 
-Open the JSON file and look in `evidence` for `crates/context/src/lib.rs` and `tests/context.rs`. Each excerpt includes its path and line range. The links above point to the [indexed revision](https://github.com/phodal/memora/tree/e24ccf4bc817a44210b3965c79319b5628614a31). Results can change as the repository evolves.
+Open the JSON file and look in `evidence` for `crates/context/src/lib.rs` and `tests/context.rs`. Each excerpt includes its path and line range. The links above point to the [indexed revision](https://github.com/phodal/memora/tree/e24ccf4bc817a44210b3965c79319b5628614a31). The command checks out that revision to keep the line numbers stable.
 
 This earlier [4,096-token example](https://github.com/phodal/memora/tree/34d04e9) shows how to compare the two excerpts. Line numbers and coverage depend on the revision and budget.
 
@@ -76,19 +73,25 @@ Now `selected` contains `1` and `text` includes the test command. [Review rules 
 
 ## Connect your agent
 
-For the CLI integrations below, [build Memora from source](docs/guide.md#build-from-source) and run `memora code-index` in the repository you want to search.
+[Build from source](docs/guide.md#build-from-source), then run `memora code-index` in your repository.
 
-- **Codex or Cursor** — [Install the read-only code graph plugin](docs/guide.md#code-graph-plugin-for-codex-and-cursor) to trace callers and find tests.
-- **Other MCP clients** — [Configure a project server](docs/guide.md#project-mcp-server). Use `memora mcp --code-only` for code search or `memora mcp --code --pin-tool code.task` to include Git history and approved rules.
-- **TypeScript** — [Query a local workspace and a GitHub pull request together](sdk/context/README.md).
+[Codex and Cursor plugin](docs/guide.md#code-graph-plugin-for-codex-and-cursor) · [MCP server](docs/guide.md#project-mcp-server) · [TypeScript SDK](sdk/context/README.md)
 
-Your agent may send retrieved content to its model provider. [Privacy and data storage](docs/guide.md#privacy).
+<details>
+<summary>Choose what your MCP client can search</summary>
+
+- `memora mcp --code-only` searches code.
+- `memora mcp --code --pin-tool code.task` also searches Git history and approved rules.
+
+</details>
+
+Your agent may send results to its model provider. [Privacy and storage](docs/guide.md#privacy)
 
 ## Context Engine
 
 [![Memora searches code, Git history and approved rules, then selects excerpts that fit the task budget.](docs/assets/memora-overview.svg)](docs/assets/memora-overview.svg)
 
-Memora infers the intent of English and Chinese queries. Use `--intent what` for implementations and tests, `why` for recent changes or `should` for approved rules.
+Memora recognizes English and Chinese queries. [Choose an intent](docs/guide.md#compare-intent-and-budget) to prioritize code (`what`), history (`why`) or rules (`should`).
 
 <details>
 <summary>How does Memora choose what fits in 4,096 tokens?</summary>
@@ -125,6 +128,6 @@ Memora infers the intent of English and Chinese queries. Use `--intent what` for
 
 ## Resources
 
-[Installation](docs/guide.md#installation) · [Releases](https://github.com/phodal/memora/releases) · [CLI reference](docs/guide.md#cli-reference) · [Evidence graph](docs/evidence-graph.md) · [Evaluations](eval/README.md) · [Development](docs/guide.md#development) · [CI](https://github.com/phodal/memora/actions/workflows/ci.yml)
+[Guide](docs/guide.md) · [Installation](docs/guide.md#installation) · [Releases](https://github.com/phodal/memora/releases) · [CLI reference](docs/guide.md#cli-reference) · [Evidence graph](docs/evidence-graph.md) · [Evaluations](eval/README.md) · [Development](docs/guide.md#development) · [CI](https://github.com/phodal/memora/actions/workflows/ci.yml)
 
 [MIT + No Capture License (MITNC-1.1, source-available)](LICENSE) · [Query data (CC BY-SA 4.0)](crates/code/data/QUERY-GRAMMAR.md)
