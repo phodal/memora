@@ -1,0 +1,62 @@
+[
+  {
+    "a": "冷藏货一到库，先抽测货温再安排卸货。",
+    "b": "我习惯在冷藏车开门卸货前先完成货温抽测。",
+    "topic": "冷藏到货验收",
+    "summary": "冷藏到货须在卸货前完成货温抽测。",
+    "query": "之前在另一个项目做冷藏到货验收时，我们约定了什么做法？",
+    "decoy": "月台紧张时优先安排冷藏车靠台。",
+    "other": "月台紧张时优先安排常温车靠台。",
+    "unrelated": "整理月度报表时把所有金额四舍五入到元。"
+  },
+  {
+    "a": "野外采样时，每个样点先拍全景照再动手取样。",
+    "b": "每个野外样点动土前，我都会先拍一张全景照片。",
+    "topic": "野外样点采样",
+    "summary": "野外采样须在取样前拍摄样点全景照。",
+    "query": "之前在另一个项目做野外采样时，我们约定了什么做法？",
+    "decoy": "记录样点坐标时统一用十进制度。",
+    "other": "记录样点坐标时统一用度分秒格式。",
+    "unrelated": "报销差旅费时把票据按日期顺序粘贴。"
+  },
+  {
+    "a": "When preparing cycle count sheets, put the aisle number before the bin number.",
+    "b": "I always order cycle count entries by aisle first, then bin.",
+    "topic": "Cycle count sheet layout",
+    "summary": "Cycle count entries list aisle number before bin number.",
+    "query": "When we handled cycle count sheets in another project, what did we agree on?",
+    "decoy": "Put the receipt date on the left side of each pallet label.",
+    "other": "Put the receipt date on the right side of each pallet label.",
+    "unrelated": "Archive old project binders by year at each month end."
+  },
+  {
+    "a": "In weekly dashboards, display every percentage to one decimal place.",
+    "b": "I prefer weekly dashboard percentages shown to one decimal place.",
+    "topic": "Weekly dashboard formatting",
+    "summary": "Weekly dashboards report percentages to one decimal place.",
+    "query": "When we prepared weekly dashboards for another project, what did we agree on?",
+    "decoy": "Round all currency totals in monthly reports to whole dollars.",
+    "other": "Never round currency totals in monthly reports; keep two decimals.",
+    "unrelated": "Store signed delivery receipts by truck number each Friday."
+  },
+  {
+    "a": "空气采样点开泵前，先把风向记录下来。",
+    "b": "At every air sampling point, note wind direction before switching on the pump.",
+    "topic": "空气采样风向记录",
+    "summary": "空气采样点须在启动采样泵前记录风向。",
+    "query": "之前在另一个项目做空气采样时，我们约定了什么做法？",
+    "decoy": "采集土壤样品时先贴好标签再装袋。",
+    "other": "采集土壤样品时先把样品装袋再贴标签。",
+    "unrelated": "提交水质周报时把超标项用红字标出。"
+  },
+  {
+    "a": "Before reviewing a merged survey file, sort records by respondent ID.",
+    "b": "合并问卷后，我习惯先按受访者编号排好再逐条检查。",
+    "topic": "Merged survey review order",
+    "summary": "Merged survey records are sorted by respondent ID before review.",
+    "query": "When we reviewed merged survey files for another project, what did we agree on?",
+    "decoy": "Deduplicate the supplier list by invoice number, keeping the newest entry.",
+    "other": "Deduplicate the supplier list by invoice number, keeping the oldest entry.",
+    "unrelated": "Print field maps on waterproof paper for every site visit."
+  }
+]
