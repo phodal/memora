@@ -143,3 +143,46 @@ fn never_follow_redirected_directories_or_overwrite_an_existing_skill() -> Resul
     assert_eq!(fs::read_to_string(target)?, "mine");
     Ok(())
 }
+
+#[test]
+fn separate_tasks_and_ordered_recovery_are_required_for_a_workflow() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = repo(dir.path())?;
+    let create = |label: &str, session: &str, checks: &[&str]| {
+        let mut args = vec![
+            "checkpoint",
+            "create",
+            label,
+            "--session",
+            session,
+            "--file",
+            "pay.rs",
+        ];
+        for check in checks {
+            args.extend(["--validation", check]);
+        }
+        let id = read(&root, &args)["id"].as_str().unwrap().to_owned();
+        read(&root, &["checkpoint", "review", &id, "--approve"]);
+        id
+    };
+    let checks = ["lint:passed:cargo clippy", "test:passed:cargo test retry"];
+    create("before", "one", &checks);
+    create("same task", "one", &checks);
+    read(&root, &["patterns", "run"]);
+    assert_eq!(read(&root, &["patterns", "skills"]), json!([]));
+    let failure = create("failure", "two", &["test:failed:cargo test all"]);
+    let recovery = create("isolate", "two", &checks);
+    read(&root, &["patterns", "run"]);
+    let values = read(&root, &["patterns", "skills"]);
+    let draft = &values[0];
+    let branch = &draft["recoveries"][0];
+    assert_eq!(branch["failed"]["checkpoint"], failure, "{draft}");
+    assert_eq!(branch["next"]["checkpoint"], recovery);
+    assert_eq!(branch["failed"]["command"], "cargo test all");
+    assert_eq!(branch["next"]["command"], "cargo clippy");
+    assert_eq!(draft["steps"][0]["command"], "cargo clippy");
+    assert_eq!(draft["steps"][1]["command"], "cargo test retry");
+    let md = draft["markdown"].as_str().unwrap();
+    assert!(md.contains("cargo test all") && md.contains("validation #"));
+    Ok(())
+}

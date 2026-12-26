@@ -43,8 +43,24 @@ fn safe_command(command: &str) -> bool {
     )
 }
 
+#[derive(Clone, serde::Serialize)]
+struct Step {
+    checkpoint: String,
+    validation: i64,
+    command: String,
+    status: String,
+}
+
+#[derive(serde::Serialize)]
+struct Recovery {
+    failed: Step,
+    next: Step,
+}
+
 #[derive(Default)]
 struct Runs {
+    steps: Vec<Step>,
+    recoveries: Vec<Recovery>,
     passes: BTreeMap<String, BTreeSet<String>>,
     failures: BTreeMap<String, BTreeSet<String>>,
 }
@@ -52,12 +68,16 @@ struct Runs {
 fn history(service: &MemoraService, candidate: &DistillCandidate) -> Result<Runs> {
     let mut runs = Runs::default();
     let mut stmt = service.connection().prepare(
-        "SELECT c.id,v.command,v.status,v.target_paths FROM work_checkpoint c
+        "SELECT DISTINCT c.id,v.command,v.status,v.target_paths,v.id,v.recorded_at,
+          COALESCE('work:' || nullif(c.work_item_id,''),(
+            SELECT CASE WHEN count(DISTINCT session_id)=1 THEN 'session:'||min(session_id) END
+            FROM work_checkpoint_slice s WHERE s.project=c.project AND s.checkpoint_id=c.id AND session_id!=''))
+         FROM work_checkpoint c
          JOIN work_checkpoint_validation v ON v.project=c.project AND v.checkpoint_id=c.id
          JOIN work_checkpoint_change f ON f.project=c.project AND f.checkpoint_id=c.id
          WHERE c.project=?1 AND c.review_status='confirmed' AND c.source='native' AND f.path=?2
          AND (?3='' OR f.stable_id=?3) AND (?4='' OR f.symbol_name=?4)
-         AND v.command IS NOT NULL AND v.status IN ('passed','failed')
+         AND v.status IN ('passed','failed','unknown','observed')
          ORDER BY v.recorded_at,v.id LIMIT 4097",
     )?;
     let evidence = &candidate.evidence;
@@ -68,15 +88,34 @@ fn history(service: &MemoraService, candidate: &DistillCandidate) -> Result<Runs
         evidence.symbol_name
     ])?;
     let mut latest = BTreeMap::new();
+    let mut tasks = BTreeMap::<String, Vec<Option<Step>>>::new();
     let mut count = 0;
     while let Some(row) = rows.next()? {
         count += 1;
         ensure!(count <= 4096, "too many validations for skill preview");
         let id: String = row.get(0)?;
-        let command: String = row.get(1)?;
+        let command: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
         let status: String = row.get(2)?;
         let paths: Vec<String> = serde_json::from_str(row.get_ref(3)?.as_str()?)?;
-        if !safe_command(&command) || (!paths.is_empty() && !paths.contains(&evidence.path)) {
+        let task: Option<String> = row.get(6)?;
+        let eligible = safe_command(&command)
+            && (paths.is_empty() || paths.contains(&evidence.path))
+            && matches!(status.as_str(), "passed" | "failed");
+        if let Some(task) = &task {
+            // Unknown, unsafe or unrelated checks break the chain. Never infer a
+            // correction across a missing step or between distinct tasks.
+            let validation = row.get(4)?;
+            tasks
+                .entry(task.clone())
+                .or_default()
+                .push(eligible.then(|| Step {
+                    checkpoint: id.clone(),
+                    validation,
+                    command: command.clone(),
+                    status: status.clone(),
+                }));
+        }
+        if !eligible {
             continue;
         }
         if status == "failed" {
@@ -85,18 +124,59 @@ fn history(service: &MemoraService, candidate: &DistillCandidate) -> Result<Runs
                 .or_default()
                 .insert(id.clone());
         }
-        if evidence.checkpoints.contains(&id) {
-            latest.insert((id, command), status);
+        if let Some(task) = task {
+            latest.insert((task, command), (id, status));
         }
     }
-    for ((id, command), status) in latest {
-        if status == "passed" {
+    for ((_, command), (id, status)) in latest {
+        if status == "passed" && evidence.checkpoints.contains(&id) {
             runs.passes.entry(command).or_default().insert(id);
         }
     }
     runs.passes.retain(|_, ids| ids.len() >= 2);
     runs.failures
         .retain(|command, _| runs.passes.contains_key(command));
+    // A validation sequence is only generalizable if the same order
+    // occurred in at least two independent confirmed tasks.
+    let supported = |step: &Step| {
+        runs.passes
+            .get(&step.command)
+            .is_some_and(|ids| ids.contains(&step.checkpoint))
+            && step.status == "passed"
+    };
+    let mut sequences: BTreeMap<Vec<String>, Vec<Vec<Step>>> = BTreeMap::new();
+    for sequence in tasks.values() {
+        for pair in sequence.windows(2) {
+            if let [Some(failed), Some(next)] = pair
+                && failed.status == "failed"
+                && supported(next)
+            {
+                runs.recoveries.push(Recovery {
+                    failed: failed.clone(),
+                    next: next.clone(),
+                });
+            }
+        }
+        let steps: Vec<_> = sequence
+            .iter()
+            .flatten()
+            .filter(|s| supported(s))
+            .cloned()
+            .collect();
+        if !steps.is_empty() {
+            sequences
+                .entry(steps.iter().map(|s| s.command.clone()).collect())
+                .or_default()
+                .push(steps);
+        }
+    }
+    if let Some(paths) = sequences
+        .values()
+        .filter(|paths| paths.len() >= 2)
+        .max_by_key(|paths| paths.len())
+    {
+        runs.steps = paths[0].clone();
+    }
     Ok(runs)
 }
 
@@ -141,6 +221,18 @@ fn render(name: &str, candidate: &DistillCandidate, runs: &Runs) -> String {
     let mut text = format!(
         "---\nname: {name}\ndescription: Check changes to {path} with validation commands repeated in reviewed local checkpoints.\n---\n\n# Verify changes to `{path}`\n\n## When to use\n\nUse in this repository when a change affects `{path}`. Check that the project configuration and commands still apply.\n\n## Steps\n\n1. Inspect the intended change and affected tests for `{path}`.\n2. Review each command and project scripts before running anything. Use the repository root.\n3. Record each exit status and the checks that actually ran. Historical results do not certify the current tree.\n\n## Validation\n\n"
     );
+    if !runs.steps.is_empty() {
+        text.push_str("\nObserved order in independent tasks (review before reuse)\n");
+        text.push('\n');
+        for (i, step) in runs.steps.iter().enumerate() {
+            text.push_str(&format!(
+                "{}. `{}` passed (validation #{}).\n",
+                i + 1,
+                step.command,
+                step.validation
+            ));
+        }
+    }
     for (command, ids) in &runs.passes {
         text.push_str(&format!(
             "- `{command}` passed in {} confirmed checkpoints.\n",
@@ -148,6 +240,9 @@ fn render(name: &str, candidate: &DistillCandidate, runs: &Runs) -> String {
         ));
     }
     text.push_str("\n## If validation fails\n\n");
+    for branch in runs.recoveries.iter().take(12) {
+        text.push_str(&format!("- After `{}` failed (validation #{}), the next recorded check in the same task was `{}` and passed (validation #{}). This does not prove the original failure was fixed.\n",branch.failed.command,branch.failed.validation,branch.next.command,branch.next.validation));
+    }
     for (command, ids) in &runs.failures {
         text.push_str(&format!("- `{command}` also failed in {} checkpoint(s). Reproduce that failure before changing the implementation.\n",ids.len()));
     }
@@ -265,9 +360,15 @@ pub fn run(
         let name = skill_name(&candidate);
         let markdown = render(&name, &candidate, &runs);
         let hash = blake3::hash(markdown.as_bytes()).to_hex().to_string();
-        let digest = blake3::hash(&serde_json::to_vec(&(&hash, &runs.passes, &runs.failures))?)
-            .to_hex()
-            .to_string();
+        let digest = blake3::hash(&serde_json::to_vec(&(
+            &hash,
+            &runs.passes,
+            &runs.failures,
+            &runs.steps,
+            &runs.recoveries,
+        ))?)
+        .to_hex()
+        .to_string();
         let target = format!(".agents/skills/{name}/SKILL.md");
         let db_digest: Option<String> = db
             .query_row(
@@ -299,7 +400,7 @@ pub fn run(
         }
         let usage:(i64,i64)=db.query_row("SELECT count(*),count(*) FILTER(WHERE status='failed') FROM skill_usage WHERE memory_id=?",[candidate.id],|r|Ok((r.get(0)?,r.get(1)?)))?;
         output.push(json!({"memory_id":candidate.id,"state":candidate.state,"target":target,"digest":digest,"installed_digest":db_digest,
-            "markdown":markdown,"passes":runs.passes,"failures":runs.failures,"usage":{"total":usage.0,"failed":usage.1}}));
+            "markdown":markdown,"steps":runs.steps,"recoveries":runs.recoveries,"passes":runs.passes,"failures":runs.failures,"usage":{"total":usage.0,"failed":usage.1}}));
     }
     ensure!(
         id.is_none() || !output.is_empty(),
