@@ -7,7 +7,8 @@ use scip::types::{Index, SymbolRole};
 use std::{
     collections::HashMap,
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    time::SystemTime,
 };
 
 const MAX_SCIP_BYTES: u64 = 32 << 20;
@@ -21,9 +22,35 @@ pub fn ingest(db: &Connection, project: &str, root: &Path) -> Result<usize> {
     if meta.len() > MAX_SCIP_BYTES {
         return Ok(0);
     }
+    let Ok(index_mtime) = meta.modified() else {
+        return Ok(0);
+    };
     let bytes = fs::read(&path).with_context(|| format!("read SCIP index {}", path.display()))?;
-    let index = Index::parse_from_bytes(&bytes).context("parse SCIP index")?;
+    let mut index = Index::parse_from_bytes(&bytes).context("parse SCIP index")?;
+    index
+        .documents
+        .retain(|document| document_is_current(root, &document.relative_path, index_mtime));
     apply(db, project, &index)
+}
+
+fn document_is_current(root: &Path, relative: &str, index_mtime: SystemTime) -> bool {
+    let path = relative.replace('\\', "/");
+    if path.is_empty()
+        || Path::new(&path).is_absolute()
+        || Path::new(&path)
+            .components()
+            .any(|part| matches!(part, Component::ParentDir | Component::Prefix(_)))
+    {
+        return false;
+    }
+    let Ok(meta) = fs::metadata(root.join(&path)) else {
+        return false;
+    };
+    meta.is_file()
+        && meta
+            .modified()
+            .ok()
+            .is_some_and(|mtime| mtime <= index_mtime)
 }
 
 fn discover(root: &Path) -> Option<PathBuf> {
@@ -234,6 +261,73 @@ mod tests {
             })?;
         assert_eq!(helper, Some(2));
         assert_eq!(other, None);
+        Ok(())
+    }
+
+    #[test]
+    fn scip_ingest_skips_documents_newer_than_the_index() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        std::fs::create_dir_all(root.join("src"))?;
+        std::fs::write(root.join("src/lib.rs"), "fn run(){ helper(); }\n")?;
+        std::fs::write(root.join("src/util.rs"), "fn helper(){}\nfn other(){}\n")?;
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../schema.sql"))?;
+        let project = root.to_str().unwrap();
+        db.execute(
+            "INSERT INTO code_file(id,project,path,digest) VALUES(1,?1,'src/lib.rs','a'),(2,?1,'src/util.rs','b')",
+            [project],
+        )?;
+        db.execute(
+            "INSERT INTO code_symbol(id,file,name,qualified,kind,first_line,last_line,snippet,calls)
+             VALUES(1,1,'run','run','function',1,4,'fn run(){ helper(); other(); }','[]'),
+                    (2,2,'helper','helper','function',1,2,'fn helper(){}','[]'),
+                    (3,2,'other','other','function',3,4,'fn other(){}','[]')",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO code_call(caller,name,receiver,line,col,target,resolution,confidence)
+             VALUES(1,'helper','',2,12,NULL,'unresolved',0.2)",
+            [],
+        )?;
+        let index = index_with(Occurrence {
+            range: vec![1, 11, 1, 17],
+            symbol: "helper#".into(),
+            symbol_roles: 0,
+            ..Default::default()
+        });
+        let scip_path = root.join("index.scip");
+        std::fs::write(&scip_path, index.write_to_bytes()?)?;
+        let older = std::time::SystemTime::now() - std::time::Duration::from_secs(30);
+        let newer = std::time::SystemTime::now() + std::time::Duration::from_secs(30);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(root.join("src/lib.rs"))?
+            .set_modified(older)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(root.join("src/util.rs"))?
+            .set_modified(older)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&scip_path)?
+            .set_modified(std::time::SystemTime::now())?;
+        assert_eq!(ingest(&db, project, &root)?, 1);
+
+        db.execute(
+            "UPDATE code_call SET target=NULL, resolution='unresolved', confidence=0.2",
+            [],
+        )?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(root.join("src/lib.rs"))?
+            .set_modified(newer)?;
+        assert_eq!(ingest(&db, project, &root)?, 0);
+        let target: Option<i64> =
+            db.query_row("SELECT target FROM code_call WHERE caller=1", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(target, None);
         Ok(())
     }
 

@@ -204,6 +204,7 @@ impl Default for ToolOptions {
             workspaces: Vec::new(),
             code_only: false,
             context_only: false,
+            recall_only: false,
             #[cfg(feature = "maxscore")]
             maxscore: true,
             tool_window: None,
