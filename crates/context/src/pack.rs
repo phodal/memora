@@ -259,7 +259,17 @@ impl ContextEngine<'_> {
         now: i64,
         filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
     ) -> Result<ContextPack> {
-        assemble_with_filter(self, request, now, filter)
+        self.context_pack_with_filter_and_format(request, now, PackFormat::Full, filter)
+    }
+
+    pub fn context_pack_with_filter_and_format(
+        &self,
+        request: &PackRequest,
+        now: i64,
+        format: PackFormat,
+        filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
+    ) -> Result<ContextPack> {
+        assemble_with_filter_and_format(self, request, now, format, filter)
     }
 }
 
@@ -267,6 +277,16 @@ pub fn assemble_with_filter(
     engine: &ContextEngine<'_>,
     request: &PackRequest,
     now: i64,
+    filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
+) -> Result<ContextPack> {
+    assemble_with_filter_and_format(engine, request, now, PackFormat::Full, filter)
+}
+
+pub fn assemble_with_filter_and_format(
+    engine: &ContextEngine<'_>,
+    request: &PackRequest,
+    now: i64,
+    format: PackFormat,
     filter: impl FnOnce(&[i64]) -> Result<Vec<i64>>,
 ) -> Result<ContextPack> {
     ensure!(
@@ -473,7 +493,7 @@ pub fn assemble_with_filter(
     };
     classify_coverage(&mut pack, mode);
     let covered_before = pack.coverage.covered.clone();
-    apply_budget(&mut pack, budget, PackFormat::Full)?;
+    apply_budget(&mut pack, budget, format)?;
     classify_coverage(&mut pack, mode);
     if pack.budget.truncated {
         for facet in covered_before {
@@ -496,7 +516,7 @@ pub fn assemble_with_filter(
         }
         pack.coverage.budget_truncated = true;
     }
-    apply_budget(&mut pack, budget, PackFormat::Full)?;
+    apply_budget(&mut pack, budget, format)?;
 
     ensure!(
         pack.budget.used_bytes <= budget,

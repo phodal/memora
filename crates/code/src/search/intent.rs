@@ -58,6 +58,15 @@ static GRAMMAR: std::sync::LazyLock<std::collections::HashMap<&str, &str>> =
             .collect()
     });
 
+fn is_clause_modifier(word: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    lower.ends_with("ly")
+        || matches!(
+            lower.as_str(),
+            "just" | "even" | "still" | "already" | "also" | "only" | "quite" | "rather"
+        )
+}
+
 /// Relative clauses keep a descriptive test phrase. Skip adverbs so
 /// `where exactly does` remains an implementation question.
 fn relative_clause_after(rest: &str) -> bool {
@@ -71,7 +80,11 @@ fn relative_clause_after(rest: &str) -> bool {
             return false;
         }
         let next = rest[len..].trim_start();
-        if next.chars().next().is_some_and(char::is_alphabetic) && token(next).1 == "aux" {
+        let word = &rest[..len];
+        if is_clause_modifier(word)
+            && next.chars().next().is_some_and(char::is_alphabetic)
+            && token(next).1 == "aux"
+        {
             rest = next;
             continue;
         }
@@ -862,6 +875,7 @@ mod tests {
     fn relative_clauses_describe_the_test_without_creating_a_question() {
         for text in [
             "Show the test where a warm cache uses the same clock.",
+            "Find the test where cache is warm.",
             "Find tests wherein blank inputs produce an empty range.",
             "Look up the test when the journal becomes idle.",
         ] {

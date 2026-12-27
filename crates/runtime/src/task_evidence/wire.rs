@@ -19,17 +19,22 @@ struct Envelope<'a, E> {
     providers: &'a [Coverage],
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     conflicts: &'a [String],
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "skip_code_sources")]
     code_sources: Option<&'a [CodeSource<'a>]>,
     evidence: E,
     #[serde(skip_serializing_if = "Option::is_none")]
     review: Option<&'a review::ReviewScope>,
 }
 
+fn skip_code_sources(sources: &Option<&[CodeSource<'_>]>) -> bool {
+    sources.is_none_or(|sources| sources.is_empty())
+}
+
 impl ContextEnvelope {
     fn as_wire<'a, E>(
         &'a self,
         schema: &'static str,
+        providers: &'a [Coverage],
         code_sources: Option<&'a [CodeSource<'a>]>,
         evidence: E,
     ) -> Envelope<'a, E> {
@@ -42,29 +47,53 @@ impl ContextEnvelope {
             limit_bytes: self.limit_bytes,
             limit_tokens: self.limit_tokens,
             used_bytes: self.used_bytes,
-            providers: &self.providers,
+            providers,
             conflicts: &self.conflicts,
             code_sources,
             evidence,
             review: self.review.as_ref(),
         }
     }
+
+    fn wire_providers(&self) -> Cow<'_, [Coverage]> {
+        let Some(head) = self.head.as_deref() else {
+            return Cow::Borrowed(&self.providers);
+        };
+        if self
+            .providers
+            .iter()
+            .all(|coverage| coverage.revision.as_deref() != Some(head))
+        {
+            return Cow::Borrowed(&self.providers);
+        }
+        let mut providers = self.providers.clone();
+        for coverage in &mut providers {
+            if coverage.revision.as_deref() == Some(head) {
+                coverage.revision = None;
+            }
+        }
+        Cow::Owned(providers)
+    }
 }
 
 impl Serialize for ContextEnvelope {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.format {
-            EvidenceFormat::ExpandedProbe => self
-                .as_wire("memora.task-evidence/v1", None, &self.evidence)
-                .serialize(serializer),
+            EvidenceFormat::ExpandedProbe => {
+                let providers = self.wire_providers();
+                self.as_wire("memora.task-evidence/v1", &providers, None, &self.evidence)
+                    .serialize(serializer)
+            }
             EvidenceFormat::Compact | EvidenceFormat::CompactLocations => {
                 let compact = Compact::from(
                     &self.evidence,
                     self.head.as_deref(),
                     matches!(self.format, EvidenceFormat::CompactLocations),
                 );
+                let providers = self.wire_providers();
                 self.as_wire(
                     "memora.task-evidence/v2",
+                    &providers,
                     Some(&compact.code_sources),
                     &compact.evidence,
                 )
@@ -313,8 +342,7 @@ mod tests {
                 "candidates": 1,
                 "selected": 1,
                 "deduplicated": 0,
-                "budget_omitted": 0,
-                "revision": "head"
+                "budget_omitted": 0
             })
         );
         assert_eq!(value["providers"][1]["grounding"], "approved");
@@ -396,7 +424,7 @@ mod tests {
             budget_omitted: 0,
             ranked_unmaterialized_lines: 0,
             filtered_unverifiable: 0,
-            revision: Some("1".into()),
+            revision: Some("a".repeat(40)),
         })
         .collect();
         let mut envelope = ContextEnvelope {

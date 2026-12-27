@@ -590,30 +590,94 @@ mod tests {
         let store = KnowledgeStore::new(memory.connection(), memory.project())?;
         build(&store, 1)?;
         let nodes = store.nodes(true, 1)?;
-        let decision = nodes
+        let decisions: Vec<_> = nodes
             .iter()
-            .find(|n| n.path.as_deref() == Some("docs/design/queue.md") && n.name == "Decision")
-            .expect("decision heading");
-        assert_eq!(decision.kind, NodeKind::Decision);
-        assert_eq!(decision.provenance.review_state, ReviewState::Approved);
+            .filter(|n| n.path.as_deref() == Some("docs/design/queue.md") && n.name == "Decision")
+            .collect();
+        assert!(
+            decisions.iter().any(|n| n.kind == NodeKind::Decision
+                && n.provenance.review_state == ReviewState::Approved),
+            "{decisions:?}"
+        );
         for heading in ["Context", "Rejected alternatives", "Alternatives"] {
-            let node = nodes
+            let matching: Vec<_> = nodes
                 .iter()
-                .find(|n| n.path.as_deref() == Some("docs/design/queue.md") && n.name == heading)
-                .unwrap_or_else(|| panic!("{heading}"));
-            assert_ne!(node.kind, NodeKind::Decision, "{heading}");
-            assert_ne!(
-                node.provenance.review_state,
-                ReviewState::Approved,
-                "{heading}"
-            );
+                .filter(|n| n.path.as_deref() == Some("docs/design/queue.md") && n.name == heading)
+                .collect();
+            assert!(!matching.is_empty(), "{heading}");
+            for node in matching {
+                assert_ne!(node.kind, NodeKind::Decision, "{heading} {node:?}");
+                assert_ne!(
+                    node.provenance.review_state,
+                    ReviewState::Approved,
+                    "{heading} {node:?}"
+                );
+            }
         }
+        assert!(
+            nodes.iter().all(|n| {
+                n.path.as_deref() != Some("docs/design/queue.md")
+                    || n.kind != NodeKind::Decision
+                    || n.provenance.review_state != ReviewState::Approved
+                    || (!n.summary.contains("Use Redis") && !n.summary.contains("Use SQLite"))
+            }),
+            "{nodes:?}"
+        );
         assert!(
             store
                 .search("Use Redis", false, 8, 1)?
                 .iter()
                 .all(|n| !n.summary.contains("Use Redis")
                     || n.provenance.review_state != ReviewState::Approved)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn extracted_adr_blocks_do_not_approve_rejected_or_context_sections() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::create_dir_all(root.join("adr"))?;
+        fs::write(
+            root.join("adr/0001-queue.txt"),
+            "QUEUE STORAGE\n\nDECISION\n\nUse PostgreSQL.\n\nREJECTED ALTERNATIVES\n\nUse Redis.\n\nCONTEXT\n\nThe queue needs durable writes.\n\nALTERNATIVES\n\nUse SQLite.\n",
+        )?;
+        let memory = MemoryStore::open(":memory:", root)?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 1)?;
+        let nodes = store.nodes(true, 1)?;
+        let decisions: Vec<_> = nodes
+            .iter()
+            .filter(|n| n.path.as_deref() == Some("adr/0001-queue.txt") && n.name == "DECISION")
+            .collect();
+        assert!(
+            decisions.iter().any(|n| n.kind == NodeKind::Decision
+                && n.provenance.review_state == ReviewState::Approved),
+            "{decisions:?}"
+        );
+        for heading in ["CONTEXT", "REJECTED ALTERNATIVES", "ALTERNATIVES"] {
+            let matching: Vec<_> = nodes
+                .iter()
+                .filter(|n| n.path.as_deref() == Some("adr/0001-queue.txt") && n.name == heading)
+                .collect();
+            assert!(!matching.is_empty(), "{heading}");
+            for node in matching {
+                assert_ne!(node.kind, NodeKind::Decision, "{heading} {node:?}");
+                assert_ne!(
+                    node.provenance.review_state,
+                    ReviewState::Approved,
+                    "{heading} {node:?}"
+                );
+            }
+        }
+        assert!(
+            nodes.iter().all(|n| {
+                n.path.as_deref() != Some("adr/0001-queue.txt")
+                    || n.kind != NodeKind::Decision
+                    || n.provenance.review_state != ReviewState::Approved
+                    || (!n.summary.contains("Use Redis") && !n.summary.contains("Use SQLite"))
+            }),
+            "{nodes:?}"
         );
         Ok(())
     }
@@ -650,6 +714,76 @@ mod tests {
             .find(|n| n.memory_id == Some(id))
             .expect("gate opened");
         assert_eq!(live.provenance.review_state, ReviewState::Approved);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_preserves_explicit_revocation_of_memory_nodes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        write_project(dir.path());
+        let mut memory = MemoryStore::open(":memory:", dir.path())?;
+        let id = memory.propose(
+            "local",
+            Proposal {
+                kind: Kind::Decision,
+                content: "Revoked ledger retry identity stays revoked after rebuild".into(),
+                topic: None,
+                valid_until: None,
+                replaces: None,
+            },
+            1,
+        )?;
+        memory.review(id, Review::Approve, "local", 2)?;
+        let rejected_id = memory.propose(
+            "local",
+            Proposal {
+                kind: Kind::Decision,
+                content: "Rejected ledger retry identity stays rejected after rebuild".into(),
+                topic: None,
+                valid_until: None,
+                replaces: None,
+            },
+            3,
+        )?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 5)?;
+        let node = store
+            .nodes(true, 5)?
+            .into_iter()
+            .find(|n| n.memory_id == Some(id))
+            .expect("memory node");
+        store.review(&node.id, crate::ReviewAction::Revoke, "local", 6)?;
+        build(&store, 7)?;
+        let rebuilt = store
+            .nodes(true, 7)?
+            .into_iter()
+            .find(|n| n.memory_id == Some(id))
+            .expect("rebuilt memory node");
+        assert_eq!(rebuilt.provenance.review_state, ReviewState::Revoked);
+        assert!(
+            store
+                .search("Revoked ledger retry identity", false, 8, 7)?
+                .iter()
+                .all(|n| n.memory_id != Some(id))
+        );
+
+        let rejected = store
+            .nodes(true, 7)?
+            .into_iter()
+            .find(|n| n.memory_id == Some(rejected_id))
+            .expect("pending memory node");
+        assert_eq!(rejected.provenance.review_state, ReviewState::Pending);
+        store.review(&rejected.id, crate::ReviewAction::Reject, "local", 8)?;
+        build(&store, 9)?;
+        let rebuilt_rejected = store
+            .nodes(true, 9)?
+            .into_iter()
+            .find(|n| n.memory_id == Some(rejected_id))
+            .expect("rebuilt rejected memory node");
+        assert_eq!(
+            rebuilt_rejected.provenance.review_state,
+            ReviewState::Rejected
+        );
         Ok(())
     }
 }

@@ -266,6 +266,19 @@ fn scan_expression(text: &str, mut state: ExpressionState) -> ExpressionState {
     state
 }
 
+fn skip_block_comments(value: &str) -> &str {
+    let mut rest = value.trim_start();
+    loop {
+        let Some(after) = rest.strip_prefix("/*") else {
+            return rest;
+        };
+        let Some(end) = after.find("*/") else {
+            return "";
+        };
+        rest = after[end + 2..].trim_start();
+    }
+}
+
 fn assignment_value(line: &str) -> Option<&str> {
     let lower = line.to_ascii_lowercase();
     for key in memora_storage::CREDENTIAL_KEYS {
@@ -291,7 +304,7 @@ fn assignment_value(line: &str) -> Option<&str> {
                     if let Some(equal) = field.find('=') {
                         return Some(&after_colon[equal + 1..]);
                     }
-                    let value = after_colon.trim_start();
+                    let value = skip_block_comments(after_colon);
                     if value.is_empty()
                         || matches!(
                             value.as_bytes().first(),
@@ -1214,5 +1227,13 @@ flag: bool = True"#,
         let out = redact_source(src);
         assert!(out.contains("// safe"), "{out}");
         assert!(!out.contains("获取"), "{out}");
+    }
+
+    #[test]
+    fn redact_source_skips_block_comments_before_credential_values() {
+        let src = "password: /* note */ \"example-value\",\nsafe_call();\n";
+        let out = redact_source(src);
+        assert!(!out.contains("example-value"), "{out}");
+        assert!(out.contains("safe_call"), "{out}");
     }
 }

@@ -109,8 +109,18 @@ impl<'a> KnowledgeStore<'a> {
             .optional()?;
         let review = if node.provenance.origin == Origin::Memory {
             // Memory approval is derived from the memory store, including the
-            // time gate. Rebuilds must re-evaluate it even when content is unchanged.
-            node.provenance.review_state
+            // time gate. Explicit graph reviews still win over that derivation.
+            match existing.as_ref() {
+                Some((_, state)) => {
+                    let previous = ReviewState::parse(state)?;
+                    if matches!(previous, ReviewState::Rejected | ReviewState::Revoked) {
+                        previous
+                    } else {
+                        node.provenance.review_state
+                    }
+                }
+                None => node.provenance.review_state,
+            }
         } else {
             match existing {
                 Some((digest, state)) if digest == node.digest => ReviewState::parse(&state)?,
@@ -662,7 +672,12 @@ impl<'a> KnowledgeStore<'a> {
         let Some(memory_id) = node.memory_id else {
             return Ok(node);
         };
-        if self.memory_currently_valid(memory_id, now)? {
+        if self.memory_currently_valid(memory_id, now)?
+            || matches!(
+                node.provenance.review_state,
+                ReviewState::Rejected | ReviewState::Revoked
+            )
+        {
             return Ok(node);
         }
         node.provenance.review_state = ReviewState::Pending;

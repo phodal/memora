@@ -285,7 +285,7 @@ fn ingest_extracted(
                 ));
             }
         }
-        if adr && !block.heading.is_empty() && !block.body.trim().is_empty() {
+        if adr && promotes_decision_section(&block.heading) && !block.body.trim().is_empty() {
             extracted.add_node(doc_node_from(
                 project,
                 NodeKind::Decision,
@@ -436,7 +436,7 @@ fn ingest_markdown(
     }
     flush_section(extracted, heading_id.as_deref(), &section);
     flush_workflow(project, &rel, &digest, &heading, &steps, extracted);
-    if adr && !heading.is_empty() && !section.trim().is_empty() {
+    if adr && promotes_decision_section(&heading) && !section.trim().is_empty() {
         extracted.add_node(doc_node(
             project,
             NodeKind::Decision,
@@ -1296,6 +1296,10 @@ fn decision_heading(heading: &str) -> bool {
         || heading.contains("裁决")
         || heading.contains("裁決")
         || lower.contains("adr")
+}
+
+fn promotes_decision_section(heading: &str) -> bool {
+    !heading.is_empty() && decision_heading(heading) && !rejected_or_context_heading(heading)
 }
 
 fn classify_heading(heading: &str, adr: bool) -> (NodeKind, Modality, ReviewState) {

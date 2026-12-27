@@ -98,7 +98,15 @@ pub fn current_source_ranges(
             ],
         )?;
         let text = String::from_utf8_lossy(&patch);
+        let mut hunk_path = path.clone();
         for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("+++ ") {
+                let file = rest.strip_prefix("b/").unwrap_or(rest);
+                if file != "/dev/null" {
+                    hunk_path = file.to_string();
+                }
+                continue;
+            }
             let Some(rest) = line.strip_prefix("@@ ") else {
                 continue;
             };
@@ -116,19 +124,19 @@ pub fn current_source_ranges(
             let Ok(count) = count.parse::<u32>() else {
                 continue;
             };
-            if start == 0 || count == 0 {
+            if start == 0 || count == 0 || hunk_path.ends_with('/') {
                 continue;
             }
             let Some(end) = start.checked_add(count - 1) else {
                 continue;
             };
-            let cost = path.len() + 16;
+            let cost = hunk_path.len() + 16;
             if used_bytes + cost > MAX_RANGE_BYTES {
                 return Ok(ranges);
             }
             used_bytes += cost;
             ranges.push(CurrentSourceRange {
-                path: path.clone(),
+                path: hunk_path.clone(),
                 start,
                 end,
             });
@@ -436,6 +444,40 @@ mod tests {
                 start: 2,
                 end: 2,
             }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn directory_task_paths_bind_ranges_to_the_hunk_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["config", "user.email", "memora@example.com"]);
+        git(repo, &["config", "user.name", "Memora"]);
+        fs::create_dir(repo.join("src"))?;
+        fs::write(repo.join("src/a.rs"), "fn a() {\n    old();\n}\n")?;
+        fs::write(repo.join("src/b.rs"), "fn b() {\n    old();\n}\n")?;
+        git(repo, &["add", "--", "src/a.rs", "src/b.rs"]);
+        git(repo, &["commit", "-qm", "seed"]);
+        let before = detect_head(repo)?.expect("seed head");
+        fs::write(repo.join("src/a.rs"), "fn a() {\n    current();\n}\n")?;
+        fs::write(repo.join("src/b.rs"), "fn b() {\n    current();\n}\n")?;
+        git(repo, &["add", "--", "src/a.rs", "src/b.rs"]);
+        git(repo, &["commit", "-qm", "change"]);
+        let after = detect_head(repo)?.expect("successor head");
+        let ranges = current_source_ranges(repo, &before, &after, &["src/".into()])?;
+        assert!(
+            ranges.iter().all(|range| range.path != "src/"),
+            "{ranges:?}"
+        );
+        assert!(
+            ranges.iter().any(|range| range.path == "src/a.rs"),
+            "{ranges:?}"
+        );
+        assert!(
+            ranges.iter().any(|range| range.path == "src/b.rs"),
+            "{ranges:?}"
         );
         Ok(())
     }

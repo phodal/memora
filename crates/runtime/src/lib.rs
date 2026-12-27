@@ -474,10 +474,18 @@ impl MemoraService {
     ) -> Result<Vec<AnchoredMemory>> {
         let anchors = self.anchored(path, stable_id, symbol, true, now)?;
         let mut current = Vec::with_capacity(anchors.len());
+        let mut applicability_by_memory = std::collections::HashMap::new();
         for anchor in anchors {
-            if applicability::evaluate(self, anchor.memory_id, now)?.applicability
-                != memora_memory::Applicability::Stale
-            {
+            let applicability = match applicability_by_memory.get(&anchor.memory_id) {
+                Some(cached) => *cached,
+                None => {
+                    let evaluated =
+                        applicability::evaluate(self, anchor.memory_id, now)?.applicability;
+                    applicability_by_memory.insert(anchor.memory_id, evaluated);
+                    evaluated
+                }
+            };
+            if applicability != memora_memory::Applicability::Stale {
                 current.push(anchor);
             }
         }
@@ -521,11 +529,11 @@ impl MemoraService {
     ) -> Result<ContextPack> {
         lifecycle::refresh(&self.store, now)?;
         let mut conflicts = vec![];
-        let mut pack = self
-            .engine()
-            .context_pack_with_filter(request, now, |ids| {
-                reconcile::guard(self.connection(), self.project(), ids, now, &mut conflicts)
-            })?;
+        let mut pack =
+            self.engine()
+                .context_pack_with_filter_and_format(request, now, format, |ids| {
+                    reconcile::guard(self.connection(), self.project(), ids, now, &mut conflicts)
+                })?;
         pack.note_memory_conflicts(conflicts);
         self.attach_pack_drift(&mut pack, now)?;
         pack.rebudget_after_injection_with_format(format)?;
