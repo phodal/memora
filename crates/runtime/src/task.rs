@@ -907,6 +907,10 @@ mod tests {
             ("实现在哪里？不要历史记录。", "what"),
             ("Show implementation without history", "what"),
             ("Explain the reasons for backoff", "why"),
+            (
+                "Locate the queue-clearing implementation that rejects each waiting promise with an abort reason when rejection on clear is enabled.",
+                "what",
+            ),
             ("为什么延迟重试？", "why"),
             ("Should the cache persist? Ignore `history`", "should"),
             ("应该保存结果吗？", "should"),
