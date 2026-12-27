@@ -13,7 +13,7 @@
 
 ## 快速开始
 
-[从当前源码安装](#命令行)后，在 Git 项目的任意目录运行以下命令。
+[下载 v0.1.0 命令行工具](https://github.com/phodal/memora/releases/tag/v0.1.0)或[从源码安装](#命令行)，然后在 Git 项目的任意目录运行以下命令。
 
 ```sh
 memora web
@@ -103,7 +103,7 @@ Memora 会根据中英文关键词识别意图。也可以用 `--intent` 指定�
 
 保存后用浏览器打开，按 ← 和 → 切换四个只读视图。截图和 HTML 快照来自实际运行的 Memora 工作台，使用虚构项目 Atlas 的模拟规则。浏览演示无需启动服务或模型。
 
-**下载 Mac 版 Memora 0.0.2** · [Apple 芯片](https://github.com/phodal/memora/releases/download/v0.0.2/Memora-0.0.2-darwin-arm64.zip) · [Intel](https://github.com/phodal/memora/releases/download/v0.0.2/Memora-0.0.2-darwin-x64.zip)
+**下载 Mac 版 Memora 0.1.0** · [Apple 芯片](https://github.com/phodal/memora/releases/download/v0.1.0/Memora-0.1.0-darwin-arm64.zip) · [Intel](https://github.com/phodal/memora/releases/download/v0.1.0/Memora-0.1.0-darwin-x64.zip)
 
 解压后将 **Memora.app** 拖入「应用程序」并打开。当前版本使用临时签名，未经 Apple 公证，macOS 可能会拦截首次启动。
 
@@ -124,7 +124,7 @@ Memora 会根据中英文关键词识别意图。也可以用 `--intent` 指定�
 
 ## 本地工作台
 
-工作台目前使用中文界面。在 macOS、Linux 或 Windows 上[从源码安装](#命令行)后，运行 `memora web` 进入当前 Git 工作树。在仓库外启动或运行 `memora web --all-projects` 会进入「全部项目」。也可以直接打开下载的 Memora.app。
+工作台目前使用中文界面。在 macOS、Linux 或 Windows 上安装命令行工具后，运行 `memora web` 进入当前 Git 工作树。在仓库外启动或运行 `memora web --all-projects` 会进入「全部项目」。也可以直接打开下载的 Memora.app。
 
 - 点击「打开文件夹」。桌面端使用系统目录选择器，浏览器端输入服务所在电脑的绝对路径或以 `~/` 开头的路径。在单个项目中点击「导入项目记录」或「更新项目记录」执行扫描。导入完成后可以选择「开始整理」。
 - 「全局记忆」汇总当前数据库里已打开或已导入的项目。默认显示模型建议和已采纳内容。输入关键词会跨项目搜索全部记录，选择结果后进入对应项目。点左上角项目名返回。上下文试算限定在项目内。

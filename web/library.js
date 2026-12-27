@@ -358,10 +358,14 @@ function openCodeSearch(query = '', example = false) {
     }
   };
   $('closeCode').onclick = () => dialog.close();
-  dialog.addEventListener('close', () => {
+  // A close event is queued and may arrive after a new search has opened.
+  function onSearchClose() {
+    if (dialog.open && hits.isConnected) return;
+    dialog.removeEventListener('close', onSearchClose);
     generation++;
     if (hits.isConnected) dialog.replaceChildren();
-  }, { once: true });
+  }
+  dialog.addEventListener('close', onSearchClose);
   dialog.showModal();
   input.focus();
   if (query) {

@@ -82,6 +82,14 @@ async function checkFirstSearch(browser, home) {
       await page.keyboard.press('Escape');
     }
     assert(!ops.some(op => ['scan', 'scan_and_organize', 'session_catalog', 'code_expand'].includes(op)));
+    // Reopen in the same turn, before the previous dialog's queued close event.
+    await page.evaluate(() => {
+      document.querySelector('[data-query="validateAddress"]').click();
+      document.querySelector('#closeCode').click();
+      document.querySelector('[data-query="calculateTotal"]').click();
+    });
+    await page.locator('#codeHits pre').first().filter({ hasText: 'calculateTotal' }).waitFor();
+    await page.keyboard.press('Escape');
     await page.locator('#projectQuery').fill('shippingFee');
     await page.locator('#projectQuery').press('Enter');
     await page.locator('#codeHits pre').first().filter({ hasText: 'shippingFee' }).waitFor();

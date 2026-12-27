@@ -13,7 +13,7 @@
 
 ## Quick start
 
-With the [current source build](docs/guide.md#build-from-source), run this anywhere in a Git worktree.
+Download the [v0.1.0 CLI](https://github.com/phodal/memora/releases/tag/v0.1.0) or [build from source](docs/guide.md#build-from-source). Run this anywhere in a Git worktree.
 
 ```sh
 memora web
@@ -28,7 +28,7 @@ For project memory only, run `npx @phodal/memora --project . web` with Node.js 1
 <details>
 <summary>Reproduce the search with the Rust CLI</summary>
 
-Build from source for `task-context`. You’ll need Git, stable Rust with edition 2024 support and a C compiler. The example uses a macOS or Linux shell and a temporary database. It runs locally without a model, API key or session import.
+To reproduce the exact revision, you’ll need Git, stable Rust with edition 2024 support and a C compiler. The example uses a macOS or Linux shell and a temporary database. It runs locally without a model, API key or session import.
 
 ```sh
 git clone https://github.com/phodal/memora.git
@@ -77,7 +77,7 @@ Now `selected` contains `1` and `text` includes the test command. [Review rules 
 
 ## Connect your agent
 
-[Build from source](docs/guide.md#build-from-source), then run `memora code-index` in your repository.
+Install the CLI, then run `memora code-index` in your repository.
 
 [Codex and Cursor plugin](docs/guide.md#code-graph-plugin-for-codex-and-cursor) · [MCP server](docs/guide.md#project-mcp-server) · [TypeScript SDK](sdk/context/README.md)
 

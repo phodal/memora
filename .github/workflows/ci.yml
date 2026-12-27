@@ -123,8 +123,8 @@ jobs:
           PERO_GPUI_KIT_PATH: ${{ github.workspace }}/deps/gpui-kit
         run: |
           # The desktop workspace can restore a cached parent crate from a different commit.
-          node desktop/cargo.mjs clean -p memora
-          node desktop/cargo.mjs clippy -- -D warnings
+          node desktop/cargo.mjs clean --locked -p memora
+          node desktop/cargo.mjs clippy --locked -- -D warnings
 
   windows:
     name: Windows compile
