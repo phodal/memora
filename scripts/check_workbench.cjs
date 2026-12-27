@@ -78,6 +78,10 @@ async function checkFirstSearch(browser, home) {
   const names = ['shippingFee', 'validateAddress', 'calculateTotal'];
   const source = name => `export function ${name}() { return 99; }\n`;
   for (const name of names) fs.writeFileSync(join(nested, name + '.ts'), source(name));
+  // A generated file early in path order must not displace real suggestions.
+  fs.mkdirSync(join(nested, '__generated__'));
+  fs.writeFileSync(join(nested, '__generated__', 'schema.ts'),
+    Array.from({length: 200}, (_, i) => source('generatedType' + i)).join(''));
   fs.writeFileSync(join(nested, 'shipping.test.ts'),
     'import { shippingFee } from "./shippingFee";\ntest("shipping", () => expect(shippingFee()).toBe(99));\n');
   execFileSync('git', ['init', '-q'], { cwd: root });
