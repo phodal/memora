@@ -378,16 +378,19 @@ header .tools #home {
 
 /* Keep the existing import flow available below the first code search. */
 #book:has(#projectSearch:not([hidden])) #bookHeading,
-.startCard:has(#projectSearch:not([hidden])) > :is(.badge, h1, .startPath, .modelReady, #manageModels) {
+.startCard:has(#projectSearch:not([hidden])) > :is(.badge, h1, .startPath, .organizeOptions, p:not(.scanNotice)),
+#brief:has(#projectSearch:not([hidden])) :is(#modelSettings, #modelStatus, #changeProject, #codeStatus, #findCode, #codeIndex:has(#codeProgress[hidden])) {
   display: none;
 }
+.organizeOptions > summary { padding: 6px; }
+.organizeOptions > #firstRun { margin: 8px auto; }
 .startCard:has(#projectSearch:not([hidden])) {
   width: min(100%, 620px);
 }
 .startCard:has(#projectSearch:not([hidden])) .startActions { margin: 10px auto 0; }
 .startCard:has(#projectSearch:not([hidden])) .startActions button {
-  color: var(--strong);
-  background: var(--wash);
+  color: var(--muted);
+  background: transparent;
   box-shadow: none;
   padding: 7px 12px;
 }
@@ -397,12 +400,14 @@ header .tools #home {
   margin-bottom: 22px;
 }
 .projectScope {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 7px;
   font-weight: 600;
   color: var(--strong);
 }
+.projectScope .icon { flex: none; width: 24px; height: 24px; color: var(--accent); }
 #projectSearch h1 { margin: 6px 0 0; }
 #searchReadiness { font-size: 13px; }
 #projectQueryForm {
@@ -414,7 +419,6 @@ header .tools #home {
 }
 #projectQueryForm:focus-within { outline: 2px solid var(--focus); }
 #codeExamples { margin-top: 20px; text-align: left; }
-#codeExamples > small { padding-left: 10px; }
 #codeExamples button {
   width: 100%;
   justify-content: start;

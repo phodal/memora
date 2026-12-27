@@ -21,7 +21,9 @@ memora web
 
 Open the URL printed in your terminal. **Keep it private.** It grants access to the entire database.
 
-The [workbench](docs/guide.md#workbench) (简体中文) indexes tracked code locally. Select a suggested question or search for a function name to see its file, line number and source. No model or session import is needed.
+The [workbench](docs/guide.md#workbench) (简体中文) indexes tracked code locally. Pick a suggested question or search for a function. No model or session import is needed.
+
+**实现与测试** shows source and test excerpts with line numbers. **决策依据** shows related commits and approved memories. Choose **接入 Agent** to preview a project MCP configuration.
 
 For project memory only, run `npx @phodal/memora --project . web` with Node.js 18+ (npm 0.0.1), or [try the offline tour](https://github.com/phodal/memora/raw/refs/heads/main/docs/demo.html).
 

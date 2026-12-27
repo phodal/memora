@@ -52,9 +52,7 @@ $('connections').onclick = () => {
     <div class="setupHead"><label><input type="checkbox" id="autoBrief" disabled> 有变化时自动整理</label><button id="openModels">管理本地模型</button></div>
     <small id="autoStatus"></small>
     <div class="setupHead"><b>Agent 接入</b><small>MCP · stdio</small></div>
-    <div id="clients" class="choices">${['codex','claude','cursor'].map(id =>
-      `<button data-client="${id}">${agentIcon(id)}${actor(id)}</button>`).join('')}</div>
-    <div id="clientSetup"></div><div class="error" id="setupError" role="alert"></div>
+    ${clientChoices()}
   </section>`;
   dialog.showModal();
   $('closeSetup').onclick = () => dialog.close();
@@ -75,21 +73,36 @@ $('connections').onclick = () => {
   };
   syncStatus().catch(error);
 
+  setupClients(false);
+};
+
+function clientChoices() {
+  return `<div id="clients" class="choices">${['codex','claude','cursor'].map(id =>
+      `<button data-client="${id}">${agentIcon(id)}${actor(id)}</button>`).join('')}</div>
+    <div id="clientSetup"></div><div class="error" id="setupError" role="alert"></div>`;
+}
+
+function setupClients(contextOnly) {
+  const alert = $('setupError');
+  const error = err => { alert.textContent = err.message; };
+  const tool = contextOnly ? 'code.task' : 'memory.list';
+  const server = contextOnly ? 'memora_context' : 'memora';
   async function configure(client, install = false) {
     const panel = $('clientSetup');
     $('setupError').textContent = '';
     for (const b of $('clients').children) b.setAttribute('aria-pressed', b.dataset.client === client);
     panel.textContent = '正在检查项目配置…';
-    const info = await api('connection', { client, install });
+    const info = await api('connection', { client, install, context_only: contextOnly });
     if (!panel.isConnected || document.querySelector('#clients [aria-pressed=true]')?.dataset.client !== client) return;
     const matching = info.state === 'matching', existing = info.state === 'existing';
     panel.innerHTML = `<div class="setupHead"><code>${esc(info.file)}</code><small>${matching ? '配置匹配' : existing ? '已有配置' : '未创建'}</small></div>
-      <p>${matching ? '重新加载 Agent 并调用 memory.list，随后刷新查看调用时间。'
-        : existing ? '已有文件不会被覆盖。请将下方 memora 服务合并到现有配置。'
-        : '仅在当前项目创建配置。Agent 可读取已采纳的记忆，写入的建议需要人工审核。'}</p>
+      ${matching ? `<p>重载 Agent 后调用 ${tool}。</p>`
+        : existing ? `<p>已有文件不会被覆盖。请手动合并 ${server}。</p>` : ''}
+      <p>${contextOnly ? '可检索代码、提交、知识与已采纳记忆。Agent 可能将结果发给模型服务商。'
+        : 'Agent 可读取已采纳记忆，写入的建议需审核。'}</p>
       <details><summary>查看配置</summary><pre tabindex="0">${esc(info.config)}</pre></details>
-      <small>配置含本机绝对路径，请勿提交。仅连接可信的 Agent。</small>
-      <div class="setupHead"><small role="status">${info.last_call ? '最近调用 · ' + time(info.last_call) : '尚未收到工具调用'}</small><button id="checkClient">${icon('refresh')}刷新</button></div>
+      <small>仅连接可信 Agent。配置含本机路径，请勿提交。</small>
+      <div class="setupHead"><small role="status">${info.last_call ? '客户端最近调用 · ' + time(info.last_call) : '暂无调用'}</small><button id="checkClient">${icon('refresh')}刷新</button></div>
       <div class="buttons"><button class="secondary" id="copyConfig">复制配置</button>${info.state === 'missing' ? '<button class="primary" id="installClient">创建项目配置</button>' : ''}</div>`;
     $('copyConfig').onclick = () => copy(info.config);
     $('checkClient').onclick = () => configure(client).catch(error);
@@ -100,4 +113,4 @@ $('connections').onclick = () => {
     if (button) configure(button.dataset.client).catch(error);
   };
   configure('codex').catch(error);
-};
+}

@@ -33,7 +33,7 @@ jobs:
           cargo +stable fmt --all --check
           cargo +stable fmt --manifest-path desktop/Cargo.toml --check
           node --check desktop/cargo.mjs
-          cat web/app.js web/models.js web/brief.js web/connect.js web/settings.js web/library.js web/chat.js | node --check
+          cat web/app.js web/models.js web/brief.js web/connect.js web/settings.js web/discovery.js web/library.js web/code-search.js web/chat.js | node --check
       - run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo +stable test --workspace --locked
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6

@@ -154,12 +154,11 @@ let codeStatus, exampleBatch;
 function setupProjectSearch(current) {
   const card = $('pages').querySelector('.startCard');
   card.insertAdjacentHTML('afterbegin', `<section id="projectSearch" hidden>
-    <div class="projectScope">${icon('folder')}${esc(projectLabel(current))}</div>
-    <h1>在项目中查找代码</h1>
+    <h1 class="projectScope">${icon('folder')}${esc(projectLabel(current))}</h1>
     <div id="searchReadiness" role="status"></div>
     <form class="search" id="projectQueryForm">
       ${icon('search')}<input type="search" id="projectQuery" aria-label="搜索项目代码"
-        placeholder="输入函数名、类型或文件名" required maxlength="4096" autocomplete="off" spellcheck="false">
+        placeholder="搜索函数、类型或文件" required maxlength="4096" autocomplete="off" spellcheck="false">
       <button class="primary">搜索</button>
     </form>
     <div id="codeExamples" hidden></div>
@@ -180,13 +179,19 @@ function updateProjectSearch() {
   const panel = $('projectSearch'), s = codeStatus;
   if (!panel || !s) return;
   panel.hidden = !s.label || s.phase === 'failed' || (s.phase !== 'scanning' && !s.files);
-  if (panel.hidden) return;
   const scanning = s.phase === 'scanning';
-  const status = scanning ? s.label : `已索引 ${fmt(s.files)} 个文件 · 本机搜索，无需模型`;
+  const status = scanning ? s.label : `本地索引 · ${fmt(s.files)} 个文件`;
   if ($('searchReadiness').textContent !== status) $('searchReadiness').textContent = status;
   // The existing search can already match literal text during the initial scan.
   const box = $('codeExamples');
-  if (scanning || !s.symbols) {
+  if (panel.hidden || !s.symbols) {
+    exampleBatch = undefined;
+    box.replaceChildren();
+    delete box.dataset.generation;
+    box.hidden = true;
+    return;
+  }
+  if (scanning) {
     box.hidden = true;
     return;
   }
@@ -203,7 +208,7 @@ function updateProjectSearch() {
   box.dataset.generation = batch.generation;
   batch.request.then(items => {
     if (!box.isConnected || batch !== exampleBatch || !items.length) return;
-    box.innerHTML = '<small>试试这些问题</small>' + items.map(({name, path, kind}) =>
+    box.innerHTML = items.map(({name, path, kind}) =>
       `<button data-query="${esc(name)}">
         <span><b>${esc(name)}</b> 在哪里${kind === 'function' ? '实现' : '定义'}？</span>
         <small>${esc(path)}</small>${icon('right')}
@@ -230,6 +235,15 @@ async function watchCode(activate = false) {
       // Model startup and the initial catalog check can race on launch.
       if ((s.phase === 'embedding' || s.phase === 'ready') && (s.covered_symbols || s.module_vectors) &&
           modelStatus?.embedding?.error && !$('dialog').open) checkModels();
+    }
+    // Git discovery may finish after the first card was painted. In a folder
+    // without indexed code, restore the original model-aware import options.
+    if (!activate && $('projectSearch')?.hidden && !modelStatus && !checkingModels && s.phase !== 'inactive') {
+      await checkModels();
+      if (modelStatus && $('projectSearch')?.hidden && !busy) {
+        paintBook();
+        updateActions();
+      }
     }
     if (s.phase === 'inactive' || s.phase === 'unavailable') return;
     if (s.phase === 'loading_model' || s.phase === 'preparing') delay = 400;
@@ -275,7 +289,7 @@ async function startWorkspace() {
     if (saved) $('feed').scrollTop = saved.scroll;
     return;
   }
-  watchCode(true);
+  await watchCode(true);
   $('backHome').title = current.path;
   $('home').title = current.path + ' · 全部项目';
   $('project').textContent = projectLabel(current);
@@ -303,69 +317,3 @@ $('filterFolders').oninput = () => {
   const term = $('filterFolders').value.trim().toLowerCase();
   for (const b of $('folders').children) b.hidden = !b.title.toLowerCase().includes(term);
 };
-
-$('findCode').onclick = () => openCodeSearch();
-function openCodeSearch(query = '', example = false) {
-  const dialog = $('dialog');
-  if (dialog.open) return;
-  dialog.innerHTML = `<h2>查找代码</h2>
-    <p>搜索本项目已跟踪的源码，可输入符号名或描述行为。</p>
-    <form id="codeForm" class="line">
-      <label class="search">${icon('search')}<input type="search" aria-label="代码查询" id="codeQuery"
-        required maxlength="4096" spellcheck="false" autocomplete="off" placeholder="符号名、文件名或问题"></label>
-      <button type="submit" class="primary">查找</button>
-    </form>
-    <p id="codeFeedback" role="status"></p><div id="codeHits"></div>
-    <div class="buttons"><button id="closeCode">关闭</button></div>`;
-  const feedback = $('codeFeedback'), hits = $('codeHits'), input = $('codeQuery');
-  let generation = 0;
-  $('codeForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const query = input.value.trim();
-    if (!query) return;
-    const request = ++generation;
-    hits.replaceChildren();
-    feedback.textContent = '正在查找…';
-    try {
-      const show = (result) => {
-        if (generation !== request || !dialog.open || !hits.isConnected) return;
-        const mode = result.literal_only ? '字面匹配' : result.semantic ? '混合检索' : '词项检索';
-        const note = result.offline ? ' · 向量服务离线' : '';
-        const stale = result.stale.length ? ' · 已跳过变动文件' : '';
-        const hint = result.hits.length ? '' : '。试试源码中的函数名或文件名。';
-        feedback.textContent = `${mode}${result.expanded ? ' · 中英双路' : ''} · ${result.hits.length} 条结果${note}${stale}${hint}`;
-        hits.innerHTML = result.hits.map((hit, i) => `<details ${i ? '' : 'open'}>
-          <summary>${esc(hit.name)}<span>${esc(hit.path)}:${esc(hit.snippet_start)}</span></summary>
-          <pre>${esc(hit.snippet)}</pre></details>`).join('');
-      };
-      const lexical = example;
-      example = false;
-      const first = await api('code_search', { query, limit: 12, lexical, bilingual: !lexical });
-      show(first);
-      if (first.ticket && generation === request && dialog.open) {
-        const final = await api('code_expand', { ticket: first.ticket });
-        if (final.expanded && !hits.querySelector('details:not(:first-child)[open]')) show(final);
-      }
-    } catch (err) {
-      if (request === generation) feedback.textContent = err.message;
-    }
-  };
-  // Escape in a non-empty search input otherwise clears the query first.
-  input.onkeydown = (e) => {
-    if (e.key === 'Escape' && !e.isComposing) {
-      e.preventDefault();
-      dialog.close();
-    }
-  };
-  $('closeCode').onclick = () => dialog.close();
-  dialog.addEventListener('close', () => {
-    generation++;
-    if (hits.isConnected) dialog.replaceChildren();
-  }, { once: true });
-  dialog.showModal();
-  input.focus();
-  if (query) {
-    input.value = query;
-    $('codeForm').requestSubmit();
-  }
-}
