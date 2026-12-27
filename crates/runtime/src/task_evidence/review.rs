@@ -403,8 +403,10 @@ pub(super) fn relation_candidate(relation: Relation) -> Candidate {
         kind: "relation".into(),
         provenance,
         rank: 0,
-        excerpt: json!({"edge":relation.kind,"from":relation.from_id,"to":relation.to_id,
-            "modality":relation.provenance.modality,"confidence":relation.provenance.confidence}),
+        // Keep the wire anchor compact. Verification binds the relation ID,
+        // revision, source digest, and endpoints, so modality metadata does
+        // not need to consume the shared task budget.
+        excerpt: json!({"edge":relation.kind,"from":relation.from_id,"to":relation.to_id}),
         handle: None,
     }
 }

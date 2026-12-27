@@ -602,7 +602,7 @@ impl MemoraService {
                             kind: "approved_memory".into(),
                             provenance: "approved",
                             rank: items.len() + 1,
-                            excerpt: json!({"kind": hit.record.kind, "content": hit.content}),
+                            excerpt: json!({"content": hit.content}),
                             handle: None,
                         });
                         memory_versions.push(hit.record);

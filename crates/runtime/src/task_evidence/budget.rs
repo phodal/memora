@@ -218,54 +218,57 @@ impl BudgetAllocator {
             let Some((first, second)) = evidence_pair(source, &batches[index].items) else {
                 continue;
             };
-            // Pick the highest ranked individually affordable record of every
-            // other active, still uncovered source before pricing the pair.
-            let mut contenders = Vec::new();
-            for (j, batch) in batches.iter().enumerate() {
-                if j == index || output.providers[j].selected != 0 {
-                    continue;
-                }
-                for item in &batch.items {
-                    output.evidence.push(item.clone());
-                    output.providers[j].selected += 1;
-                    output.providers[j].budget_omitted -= 1;
-                    let fits = self.fits(output)?;
-                    output.evidence.pop();
-                    output.providers[j].selected -= 1;
-                    output.providers[j].budget_omitted += 1;
-                    if fits {
-                        contenders.push((j, item.clone()));
-                        break;
-                    }
-                }
-            }
             let items = &mut batches[index].items;
             let right = items.remove(second).expect("pair right index");
             let left = items.remove(first).expect("pair left index");
-            output.evidence.extend([left, right]);
+            output.evidence.extend([left.clone(), right.clone()]);
             output.providers[index].selected += 2;
             output.providers[index].budget_omitted -= 2;
-            let paired = output.evidence.len();
-            for (j, item) in &contenders {
-                output.evidence.push(item.clone());
-                output.providers[*j].selected += 1;
-                output.providers[*j].budget_omitted -= 1;
+
+            // Required proof pairs take precedence over incidental candidates.
+            // If the pair cannot fit alongside earlier required pairs, evict
+            // only non-required candidates before giving up on the pair.
+            while !self.fits(output)? {
+                let removable = output
+                    .evidence
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(i, item)| {
+                        let required = match item.reference.provider {
+                            EvidenceSource::Code => {
+                                matches!(item.kind.as_str(), "changed_symbol" | "test_call")
+                            }
+                            EvidenceSource::Knowledge => {
+                                matches!(item.kind.as_str(), "rule" | "relation")
+                            }
+                            _ => false,
+                        };
+                        (!required).then_some(i)
+                    });
+                let Some(position) = removable else {
+                    break;
+                };
+                let removed = output.evidence.remove(position);
+                let provider = output
+                    .providers
+                    .iter_mut()
+                    .find(|coverage| coverage.source == removed.reference.provider)
+                    .expect("candidate provider coverage");
+                provider.selected -= 1;
+                provider.budget_omitted += 1;
             }
-            let pair_fits = self.fits(output)?;
-            output.evidence.truncate(paired);
-            for (j, _) in contenders {
-                output.providers[j].selected -= 1;
-                output.providers[j].budget_omitted += 1;
-            }
-            if pair_fits {
+
+            if self.fits(output)? {
                 output.protected_pairs += 1;
             } else {
                 let right = output.evidence.pop().expect("pair right item");
                 let left = output.evidence.pop().expect("pair left item");
+                let provider = &mut output.providers[index];
+                provider.selected -= 2;
+                provider.budget_omitted += 2;
                 items.insert(first, left);
                 items.insert(second, right);
-                output.providers[index].selected -= 2;
-                output.providers[index].budget_omitted += 2;
             }
         }
         Ok(())
@@ -302,16 +305,28 @@ impl BudgetAllocator {
             output.providers.push(coverage.clone());
         }
         ensure!(self.fits(output)?, "task evidence metadata exceeds budget");
+        // At most one candidate per source per round. During review, history
+        // is promoted ahead of incidental code tail records so the changed
+        // revision remains paired with its live implementation evidence.
+        let mut order: Vec<usize> = (0..batches.len()).collect();
+        if output.review.is_some() {
+            order.sort_by_key(|index| match batches[*index].coverage.source {
+                EvidenceSource::History => 0,
+                EvidenceSource::ApprovedMemory => 1,
+                EvidenceSource::Code => 2,
+                EvidenceSource::Knowledge => 3,
+            });
+        }
         if output.review.is_some() {
             self.protect_pairs(output, batches)?;
             if output.protected_pairs > 0 {
                 // Give sources priced into reservations their first record
                 // before adding a third record to an already covered source.
-                for (i, batch) in batches.iter_mut().enumerate() {
+                for i in order.iter().copied() {
                     if output.providers[i].selected != 0 {
                         continue;
                     }
-                    while let Some(item) = batch.items.pop_front() {
+                    while let Some(item) = batches[i].items.pop_front() {
                         if self.select(output, i, item)? {
                             break;
                         }
@@ -319,14 +334,12 @@ impl BudgetAllocator {
                 }
             }
         }
-        // At most one candidate per source per round. This preserves each
-        // provider's ranking without pretending raw source scores are comparable.
         while batches.iter().any(|batch| !batch.items.is_empty()) {
-            for (index, batch) in batches.iter_mut().enumerate() {
-                let Some(item) = batch.items.pop_front() else {
+            for index in &order {
+                let Some(item) = batches[*index].items.pop_front() else {
                     continue;
                 };
-                self.select(output, index, item)?;
+                self.select(output, *index, item)?;
             }
         }
         ensure!(self.fits(output)?, "task evidence exceeds budget");
