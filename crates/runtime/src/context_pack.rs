@@ -642,14 +642,18 @@ impl MemoraService {
 }
 
 fn progress_value(progress: &ProgressInput) -> serde_json::Value {
-    json!({
+    let mut value = json!({
         "completed": labeled(&progress.completed),
         "in_progress": labeled(&progress.in_progress),
         "next_steps": labeled(&progress.next_steps),
         "blockers": labeled(&progress.blockers),
         "open_questions": labeled(&progress.open_questions),
         "provenance": "declared",
-    })
+    });
+    if !progress.failed_approaches.is_empty() {
+        value["failed_approaches"] = json!(progress.failed_approaches);
+    }
+    value
 }
 
 fn labeled(items: &[String]) -> Vec<serde_json::Value> {

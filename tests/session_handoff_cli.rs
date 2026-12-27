@@ -223,6 +223,69 @@ fn cli_handoff_context_pages_with_cursor_and_max_bytes() {
 }
 
 #[test]
+fn work_handoff_preserves_abandoned_approaches_across_sessions_and_refresh() {
+    let Some(bin) = memora_bin() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    fs::create_dir(&project).unwrap();
+    init_repo(&project);
+    let db = root.path().join("memora.db");
+    let attempts = json!([
+        {"approach": "Rerun import with the existing manifest", "reason": "The file list was stale"},
+        {"approach": "Rebuild the cache entry in place"},
+    ]);
+    let mut request = json!({
+        "work_item": {"title": "Resume an import", "goal": "Recover the remaining work"},
+        "reason": "agent_switch",
+        "progress": {"completed": ["Reproduced the error"]},
+        "context_request": {"include_memory": false},
+        "idempotency_key": "resume-import"
+    });
+    let mut writer = McpClient::start(&bin, &project, &db, Some("codex"), Some("writer-1"));
+    let legacy = writer.call("handoff.prepare", request.clone());
+    request["progress"]["failed_approaches"] = json!([]);
+    let repeated = writer.call("handoff.prepare", request.clone());
+    assert_eq!(legacy["handoff_id"], repeated["handoff_id"]);
+
+    request["idempotency_key"] = json!("resume-import-with-attempts");
+    request["progress"]["failed_approaches"] = attempts.clone();
+    let prepared = writer.call("handoff.prepare", request.clone());
+    request["progress"]["failed_approaches"][0]["reason"] = json!("Different reason");
+    let conflict = writer.rpc(
+        "tools/call",
+        json!({
+            "name": "handoff.prepare", "arguments": request
+        }),
+    );
+    assert_eq!(conflict["isError"], true);
+    writer.close();
+
+    let mut reader = McpClient::start(&bin, &project, &db, Some("codex"), Some("reader-2"));
+    let prior = reader.call(
+        "handoff.context",
+        json!({
+            "handoff_id": legacy["handoff_id"], "section": "progress"
+        }),
+    );
+    assert!(prior["content"].get("failed_approaches").is_none());
+    let arguments = json!({"handoff_id": prepared["handoff_id"], "section": "progress"});
+    let before = reader.call("handoff.context", arguments.clone());
+    assert_eq!(before["content"]["failed_approaches"], attempts);
+    assert_eq!(before["content"]["provenance"], "declared");
+    reader.call(
+        "handoff.refresh",
+        json!({
+            "handoff_id": prepared["handoff_id"], "expected_version": prepared["version"]
+        }),
+    );
+    let after = reader.call("handoff.context", arguments);
+    assert_eq!(after["content"], before["content"]);
+    reader.close();
+}
+
+#[test]
 fn mcp_session_flag_rejects_invalid_ids_and_treats_blank_as_unset() {
     let Some(bin) = memora_bin() else {
         return;

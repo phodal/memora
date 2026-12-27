@@ -523,6 +523,12 @@ The server does not scan or approve records.
 | `graph.backfill`, `graph.traverse` | Rebuild and walk persisted cross-domain edges from a symbol, file, checkpoint, or other typed node. `graph.traverse` stays inside the bound project unless `cross_repo` is set |
 | `graph.build`, `graph.query`, `graph.path`, `graph.chain`, `graph.communities` | With `--code`, refresh working-tree evidence, explore multiple hops, follow directed calls, find paths and inspect communities |
 
+Use `handoff.prepare` with `progress.failed_approaches` to record an approach
+and an optional reason it was abandoned. The successor can read those fields
+in the `progress` section of `handoff.context`. These are statements from the
+originating session. Record prior checks separately with `historical_validation`
+so their inputs can be compared against the successor's workspace.
+
 `knowledge.recall` with `compact: true` returns `memora.context-pack-compact/v1`.
 Use `findings` for both domain and code findings. Each Markdown line reference is an
 object with a project-relative `path` and a one-based `line`. Other source references

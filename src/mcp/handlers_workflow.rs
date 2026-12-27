@@ -3,9 +3,9 @@
 use super::{Reply, Server, schemas::*};
 use crate::MemoraService;
 use memora_handoff::{
-    DecisionInput, HandoffDraft, HandoffResult, HandoffStatus, HistoricalSourceRead,
-    HistoricalValidation, PrepareRequest, ProgressInput, TargetConstraints, TargetInput,
-    VerificationItem, WorkHandoffStatus, WorkItemInput, WorkspaceInput,
+    DecisionInput, FailedApproachInput, HandoffDraft, HandoffResult, HandoffStatus,
+    HistoricalSourceRead, HistoricalValidation, PrepareRequest, ProgressInput, TargetConstraints,
+    TargetInput, VerificationItem, WorkHandoffStatus, WorkItemInput, WorkspaceInput,
 };
 use rmcp::{handler::server::wrapper::Parameters, tool, tool_router};
 
@@ -262,6 +262,15 @@ impl Server {
                         next_steps: p.progress.next_steps,
                         blockers: p.progress.blockers,
                         open_questions: p.progress.open_questions,
+                        failed_approaches: p
+                            .progress
+                            .failed_approaches
+                            .into_iter()
+                            .map(|item| FailedApproachInput {
+                                approach: item.approach,
+                                reason: item.reason,
+                            })
+                            .collect(),
                     },
                     decisions: p
                         .decisions

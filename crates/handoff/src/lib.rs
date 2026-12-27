@@ -53,13 +53,13 @@ pub use checkpoint_sync::{
 pub use domain::{
     CONTEXT_SCHEMA, CaptureSource, CaptureStatus, ContextPack, ContextPackContent,
     ContextPackSummary, ContextPage, ContextRequestInput, DEFAULT_BUDGET_BYTES, DEFAULT_LEASE_SECS,
-    DecisionInput, EvidenceFreshness, EvidenceRef, ExternalRef, HandoffEvent, HandoffReason,
-    HandoffResult, IdentityConfidence, MAX_BUDGET_BYTES, PackBudget, PackCoverage, PackFreshness,
-    PackRevision, PackSafety, PrepareRequest, PrepareResult, ProgressInput, RefreshDiff,
-    SessionRef, SessionRefInput, TargetInput, ValidationSourcesOmitted, VerificationItem,
-    WorkHandoff, WorkHandoffStatus, WorkHandoffView, WorkItem, WorkItemInput, WorkItemStatus,
-    WorkSessionLink, WorkspaceInput, bound_budget, canonical_digest, pack_summary, request_digest,
-    validate_prepare, validate_session_input,
+    DecisionInput, EvidenceFreshness, EvidenceRef, ExternalRef, FailedApproachInput, HandoffEvent,
+    HandoffReason, HandoffResult, IdentityConfidence, MAX_BUDGET_BYTES, PackBudget, PackCoverage,
+    PackFreshness, PackRevision, PackSafety, PrepareRequest, PrepareResult, ProgressInput,
+    RefreshDiff, SessionRef, SessionRefInput, TargetInput, ValidationSourcesOmitted,
+    VerificationItem, WorkHandoff, WorkHandoffStatus, WorkHandoffView, WorkItem, WorkItemInput,
+    WorkItemStatus, WorkSessionLink, WorkspaceInput, bound_budget, canonical_digest, pack_summary,
+    request_digest, validate_prepare, validate_session_input,
 };
 pub use envelope::{
     export_envelope, parse_envelope, read_envelope_file, verify_envelope, write_envelope_file,

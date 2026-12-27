@@ -607,6 +607,16 @@ pub(super) struct ProgressArg {
     pub(super) blockers: Vec<String>,
     #[serde(default)]
     pub(super) open_questions: Vec<String>,
+    /// Previous approaches and why the originating session stopped pursuing them.
+    #[serde(default)]
+    pub(super) failed_approaches: Vec<FailedApproachArg>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FailedApproachArg {
+    pub(super) approach: String,
+    pub(super) reason: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]

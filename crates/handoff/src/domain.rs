@@ -340,6 +340,16 @@ pub struct ProgressInput {
     pub blockers: Vec<String>,
     #[serde(default)]
     pub open_questions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_approaches: Vec<FailedApproachInput>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FailedApproachInput {
+    pub approach: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -846,6 +856,14 @@ pub fn validate_progress(progress: &ProgressInput) -> Result<()> {
     validate::items(&progress.next_steps, "next steps", 30)?;
     validate::items(&progress.blockers, "blockers", 30)?;
     validate::items(&progress.open_questions, "open questions", 30)?;
+    ensure!(
+        progress.failed_approaches.len() <= 30,
+        "too many failed approaches"
+    );
+    for item in &progress.failed_approaches {
+        validate::text(&item.approach, "failed approach", 2_000, true)?;
+        validate::optional_text(item.reason.as_deref(), "failed approach reason", 2_000)?;
+    }
     Ok(())
 }
 

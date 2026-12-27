@@ -357,7 +357,7 @@ impl MemoraService {
                     imported_session_ref: session.imported_session_ref.clone(),
                     previous_native_session_id: None,
                 }),
-            progress: progress_from_pack(&previous.content.progress),
+            progress: progress_from_pack(&previous.content.progress)?,
             decisions: decisions_from_pack(&previous.content.decisions),
             historical_validation: previous
                 .content
@@ -701,14 +701,20 @@ fn digest_matches(expected: &str, live: &str) -> bool {
             .is_some_and(|hex| live.ends_with(hex))
 }
 
-fn progress_from_pack(progress: &serde_json::Value) -> memora_handoff::ProgressInput {
-    memora_handoff::ProgressInput {
+fn progress_from_pack(progress: &serde_json::Value) -> Result<memora_handoff::ProgressInput> {
+    Ok(memora_handoff::ProgressInput {
         completed: labeled_texts(progress.get("completed")),
         in_progress: labeled_texts(progress.get("in_progress")),
         next_steps: labeled_texts(progress.get("next_steps")),
         blockers: labeled_texts(progress.get("blockers")),
         open_questions: labeled_texts(progress.get("open_questions")),
-    }
+        failed_approaches: progress
+            .get("failed_approaches")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default(),
+    })
 }
 
 fn labeled_texts(value: Option<&serde_json::Value>) -> Vec<String> {
