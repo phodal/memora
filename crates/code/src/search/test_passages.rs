@@ -21,15 +21,40 @@ impl CodeIndex<'_> {
         {
             return Ok(Vec::new());
         }
-        let terms = query(&request.retrieval);
-        if terms.is_empty() {
+        let fts_terms = query(&request.retrieval);
+        if fts_terms.is_empty() {
             return Ok(Vec::new());
         }
+        // A test request often contains a concrete API name in otherwise
+        // descriptive prose. Give passages whose body contains an indexed
+        // symbol from the request a deterministic tie-break ahead of generic
+        // English matches such as "before" or "results".
+        let identifier_terms = request
+            .retrieval
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|word| word.len() >= 3)
+            .filter_map(|word| {
+                self.db
+                    .query_row(
+                        "SELECT EXISTS (SELECT 1 FROM code_symbol s JOIN code_file f ON f.id=s.file
+                         WHERE f.project=?1 AND lower(s.name)=lower(?2))",
+                        params![self.project, word],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .ok()
+                    .filter(|exists| *exists != 0)
+                    .map(|_| word.to_ascii_lowercase())
+            })
+            .collect::<BTreeSet<_>>();
+        let behavior_terms = query_terms(&terms(&request.retrieval))
+            .filter(|word| word.len() >= 3)
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
         // Use the same field weights as general passage retrieval. The
         // passage index has several chunks per test, so scan ranked pages and
         // deduplicate symbols before applying the candidate limit.
         let mut passages_stmt = self.db.prepare_cached(
-            "SELECT s.id,f.path,f.digest,s.first_line,s.last_line,c.first_line,c.last_line
+            "SELECT s.id,f.path,f.digest,s.first_line,s.last_line,c.first_line,c.last_line,c.body
              FROM code_passages
              CROSS JOIN code_chunk c
                ON c.project=?1 AND coalesce(c.fts,c.id)=+code_passages.rowid
@@ -42,33 +67,66 @@ impl CodeIndex<'_> {
         let direct_path = request.source.files.values().any(|direct| *direct);
         let mut seen = BTreeSet::new();
         let mut tests = Vec::new();
-        // Consume one ranked cursor. Re-running OFFSET pages re-ranks every
-        // earlier match whenever filters reject a dense prefix.
-        let mut rows = passages_stmt.query(params![self.project, terms, i64::MAX, 0])?;
-        while let Some(row) = rows.next()? {
-            let path: String = row.get(1)?;
-            if !request.excludes(&path)
-                && request.source.preferred_with_tests(&path, true, true)
-                && (!direct_path || request.source.files.get(&path) == Some(&true))
-                && seen.insert(row.get::<_, i64>(0)?)
-            {
-                tests.push(TestPassage {
-                    path,
-                    digest: row.get(2)?,
-                    declaration: (
-                        row.get::<_, u32>(3)? as usize,
-                        row.get::<_, u32>(4)? as usize,
-                    ),
-                    passage: (
-                        row.get::<_, u32>(5)? as usize,
-                        row.get::<_, u32>(6)? as usize,
-                    ),
-                });
-                if tests.len() == limit {
-                    break;
+        let mut direct = Vec::new();
+        let page_size = limit.saturating_mul(4).clamp(1, 128) as i64;
+        let mut offset = 0_i64;
+        loop {
+            let mut rows =
+                passages_stmt.query(params![self.project, fts_terms, page_size, offset])?;
+            let mut fetched = 0_i64;
+            let Some(mut row) = rows.next()? else {
+                break;
+            };
+            loop {
+                fetched += 1;
+                let path: String = row.get(1)?;
+                if !request.excludes(&path)
+                    && request.source.preferred_with_tests(&path, true, true)
+                    && (!direct_path || request.source.files.get(&path) == Some(&true))
+                    && seen.insert(row.get::<_, i64>(0)?)
+                {
+                    let passage = TestPassage {
+                        path,
+                        digest: row.get(2)?,
+                        declaration: (
+                            row.get::<_, u32>(3)? as usize,
+                            row.get::<_, u32>(4)? as usize,
+                        ),
+                        passage: (
+                            row.get::<_, u32>(5)? as usize,
+                            row.get::<_, u32>(6)? as usize,
+                        ),
+                    };
+                    let body: String = row.get(7)?;
+                    let body = body.to_ascii_lowercase();
+                    let identifier_hits = identifier_terms
+                        .iter()
+                        .filter(|term| body.contains(term.as_str()))
+                        .count();
+                    let behavior_hits = behavior_terms
+                        .iter()
+                        .filter(|term| body.contains(term.as_str()))
+                        .count();
+                    direct.push((identifier_hits * 4 + behavior_hits, direct.len(), passage));
                 }
+                let Some(next) = rows.next()? else {
+                    break;
+                };
+                row = next;
             }
+            if fetched < page_size {
+                break;
+            }
+            offset += fetched;
         }
+
+        direct.sort_by_key(|(score, order, _)| (std::cmp::Reverse(*score), *order));
+        tests.extend(
+            direct
+                .into_iter()
+                .take(limit)
+                .map(|(_, _, passage)| passage),
+        );
 
         // A test question often describes the production behavior rather than
         // the test function's own name. If the indexed graph has a resolved
@@ -116,8 +174,7 @@ impl CodeIndex<'_> {
                           coalesce(c.confidence,0.0) DESC,ts.id
                  LIMIT ?4",
             )?;
-            let fetch = (limit as i64).saturating_add(found.len() as i64);
-            let mut rows = stmt.query(params![self.project, word, pattern, fetch])?;
+            let mut rows = stmt.query(params![self.project, word, pattern, limit as i64])?;
             while let Some(row) = rows.next()? {
                 let id: i64 = row.get(0)?;
                 let path: String = row.get(1)?;
@@ -271,6 +328,38 @@ mod tests {
             anchored.iter().any(|m| m.path == "test_transform.py"),
             "{anchored:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn indexed_symbol_in_test_body_breaks_generic_passage_ties() -> anyhow::Result<()> {
+        use std::{fs, process::Command};
+
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        fs::write(
+            root.join("transform.py"),
+            "def normalize(values):\n    return values\n",
+        )?;
+        fs::write(
+            root.join("test_transform.py"),
+            "from transform import normalize\n\ndef test_before():\n    assert 'before'\n\ndef test_normalize_values():\n    assert normalize(['value']) == ['value']\n",
+        )?;
+        for args in [["init", "-q"], ["add", "."]] {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .status()?
+                    .success()
+            );
+        }
+        let db = rusqlite::Connection::open_in_memory()?;
+        let index = CodeIndex::new(&db, root.to_str().expect("project path"));
+        index.refresh()?;
+        let matches =
+            index.test_passages("Find the test for the before case that calls normalize.", 8)?;
+        assert_eq!(matches.first().map(|m| m.declaration.0), Some(6));
         Ok(())
     }
 }

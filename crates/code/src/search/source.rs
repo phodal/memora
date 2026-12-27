@@ -123,7 +123,7 @@ impl SourcePreference {
         self.preferred_with_tests(path, is_test, self.tests)
     }
 
-    /// Test-passage retrieval is gated on explicit test scope, even when the
+    /// Test-passage retrieval can use an explicit test scope even when the
     /// final intent of an anchored question is implementation.
     pub(super) fn preferred_with_tests(&self, path: &str, is_test: bool, tests: bool) -> bool {
         if self.files.get(path) == Some(&true) {
