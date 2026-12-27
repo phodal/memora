@@ -160,11 +160,7 @@ pub fn render_brief(handoff: &Handoff, workspace: &WorkspaceReport, memory_text:
 /// Surface a predecessor's source observation separately from the free-form
 /// summary. The observation is historical evidence. It never supplies the
 /// current source line, which must be read again when the workspace moved.
-fn render_source_observation(
-    brief: &mut String,
-    handoff: &Handoff,
-    workspace: &WorkspaceReport,
-) {
+fn render_source_observation(brief: &mut String, handoff: &Handoff, workspace: &WorkspaceReport) {
     let observed = handoff
         .summary
         .lines()
@@ -186,7 +182,9 @@ fn render_source_observation(
             "Current source status: needs_revalidation\nRead the path above before treating the observation as current.\n",
         );
     } else {
-        brief.push_str("Current source status: unknown\nVerify the path before relying on the observation.\n");
+        brief.push_str(
+            "Current source status: unknown\nVerify the path before relying on the observation.\n",
+        );
     }
     brief.push('\n');
 }
