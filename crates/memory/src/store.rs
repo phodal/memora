@@ -67,9 +67,13 @@ fn get(db: &Connection, project: &str, id: i64, now: i64) -> Result<Memory> {
 }
 fn owner(db: &Connection, project: &str, m: &Memory, now: i64) -> Result<Option<i64>> {
     if let Some(topic) = &m.topic {
+        // Future-effective approvals still own the topic so a second write
+        // cannot land without `replaces` before `valid_from`.
         return Ok(db
             .query_row(
-                &format!("{SCOPED}{READ} WHERE topic=?3 AND status='active'"),
+                &format!(
+                    "{SCOPED}{READ} WHERE topic=?3 AND (status='active' OR (status='future' AND state='active'))"
+                ),
                 params![project, now, topic],
                 memory,
             )
@@ -77,7 +81,10 @@ fn owner(db: &Connection, project: &str, m: &Memory, now: i64) -> Result<Option<
             .map(|m| m.id));
     }
     if let Some(id) = m.replaces
-        && get(db, project, id, now)?.state == State::Active
+        && matches!(
+            get(db, project, id, now)?.state,
+            State::Active | State::Future
+        )
     {
         return Ok(Some(id));
     }
@@ -914,6 +921,94 @@ mod migrate_tests {
                 r.get(0)
             })?;
         assert_eq!(backend, "llama.cpp");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod future_status_tests {
+    use super::*;
+    use crate::{Kind, Proposal, Review};
+
+    fn propose_topic(store: &mut MemoryStore, content: &str, topic: &str, now: i64) -> i64 {
+        store
+            .propose(
+                "local",
+                Proposal {
+                    kind: Kind::Decision,
+                    content: content.into(),
+                    topic: Some(topic.into()),
+                    valid_until: None,
+                    replaces: None,
+                },
+                now,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn unfiltered_search_decodes_future_status_before_valid_from() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = MemoryStore::open(":memory:", dir.path())?;
+        let id = propose_topic(
+            &mut store,
+            "Queue uses PostgreSQL after cutover",
+            "queue.store",
+            1,
+        );
+        store.review(id, Review::Approve, "local", 200)?;
+        let before = store.search(None, None, 8, 100)?;
+        let row = before
+            .iter()
+            .find(|m| m.id == id)
+            .expect("future memory is readable");
+        assert_eq!(row.state, State::Future);
+        assert!(
+            store
+                .search(None, Some(State::Active), 8, 100)?
+                .iter()
+                .all(|m| m.id != id)
+        );
+        let after = store.search(None, Some(State::Active), 8, 200)?;
+        assert!(after.iter().any(|m| m.id == id && m.state == State::Active));
+        Ok(())
+    }
+
+    #[test]
+    fn future_approval_still_owns_the_topic() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = MemoryStore::open(":memory:", dir.path())?;
+        let first = propose_topic(
+            &mut store,
+            "Queue uses PostgreSQL after cutover",
+            "queue.store",
+            1,
+        );
+        store.review(first, Review::Approve, "local", 200)?;
+        let second = propose_topic(
+            &mut store,
+            "Queue uses Redis after cutover",
+            "queue.store",
+            50,
+        );
+        let err = store
+            .review(second, Review::Approve, "local", 100)
+            .expect_err("future owner must block a second approval");
+        assert!(
+            err.to_string().contains("topic conflict") || err.to_string().contains("obsolete"),
+            "{err}"
+        );
+        store
+            .connection()
+            .execute("UPDATE memory SET valid_from=100 WHERE id=?", [first])?;
+        let active = store.search(None, Some(State::Active), 8, 200)?;
+        assert_eq!(
+            active
+                .iter()
+                .filter(|m| m.topic.as_deref() == Some("queue.store"))
+                .count(),
+            1
+        );
         Ok(())
     }
 }

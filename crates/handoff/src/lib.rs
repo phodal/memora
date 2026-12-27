@@ -160,6 +160,14 @@ pub fn render_brief(handoff: &Handoff, workspace: &WorkspaceReport, memory_text:
 /// Surface a predecessor's source observation separately from the free-form
 /// summary. The observation is historical evidence. It never supplies the
 /// current source line, which must be read again when the workspace moved.
+fn observation_path(handoff: &Handoff) -> Option<&str> {
+    handoff
+        .summary
+        .lines()
+        .find_map(|line| line.strip_prefix("observed_path:").map(str::trim))
+        .filter(|path| !path.is_empty())
+}
+
 fn render_source_observation(brief: &mut String, handoff: &Handoff, workspace: &WorkspaceReport) {
     let observed = handoff
         .summary
@@ -171,9 +179,10 @@ fn render_source_observation(brief: &mut String, handoff: &Handoff, workspace: &
     }
     brief.push_str("## Historical source observation\n\n");
     brief.push_str("Provenance: predecessor_reported\n");
-    if let Some(path) = handoff.changed_files.first() {
-        brief.push_str(&format!("Path to verify: {path}\n"));
-    }
+    brief.push_str(&format!(
+        "Path to verify: {}\n",
+        observation_path(handoff).unwrap_or("unknown")
+    ));
     if let Some(observed) = observed {
         brief.push_str(&format!("Observed line at handoff: {observed}\n"));
     }
@@ -353,7 +362,7 @@ mod tests {
         let db = open_in_memory()?;
         let store = HandoffStore::new(&db, "/tmp/project")?;
         let mut draft = draft();
-        draft.summary = "progress: parser is covered\nobserved_line: return old_value".into();
+        draft.summary = "progress: parser is covered\nobserved_path: src/lib.rs\nobserved_line: return old_value".into();
         let handoff = store.create(draft, 100)?;
         let workspace = WorkspaceReport {
             status: FreshnessStatus::Ahead,
@@ -372,6 +381,31 @@ mod tests {
         assert!(brief.contains("Path to verify: src/lib.rs"));
         assert!(brief.contains("Observed line at handoff: return old_value"));
         assert!(brief.contains("Current source status: needs_revalidation"));
+        Ok(())
+    }
+
+    #[test]
+    fn unbound_observation_does_not_infer_path_from_changed_file_order() -> Result<()> {
+        let db = open_in_memory()?;
+        let store = HandoffStore::new(&db, "/tmp/project")?;
+        let mut draft = draft();
+        draft.changed_files = vec!["src/a.rs".into(), "src/b.rs".into()];
+        draft.summary = "progress: parser is covered\nobserved_line: return old_value".into();
+        let handoff = store.create(draft, 100)?;
+        let workspace = WorkspaceReport {
+            status: FreshnessStatus::Aligned,
+            local_branch: Some("main".into()),
+            local_head: Some("a".repeat(40)),
+            expected_branch: Some("main".into()),
+            expected_head: Some("a".repeat(40)),
+            expected_base: None,
+            dirty_files: Vec::new(),
+            notes: Vec::new(),
+            committed_delta: None,
+        };
+        let brief = render_brief(&handoff, &workspace, "");
+        assert!(brief.contains("Path to verify: unknown"), "{brief}");
+        assert!(!brief.contains("Path to verify: src/a.rs"), "{brief}");
         Ok(())
     }
 }

@@ -107,21 +107,27 @@ impl<'a> KnowledgeStore<'a> {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
-        let review = match existing {
-            Some((digest, state)) if digest == node.digest => ReviewState::parse(&state)?,
-            Some((_, state)) => {
-                let previous = ReviewState::parse(&state)?;
-                if node.provenance.modality == Modality::Observed
-                    && node.provenance.origin == Origin::StaticAnalysis
-                {
-                    ReviewState::Approved
-                } else if previous == ReviewState::Approved {
-                    ReviewState::Pending
-                } else {
-                    previous
+        let review = if node.provenance.origin == Origin::Memory {
+            // Memory approval is derived from the memory store, including the
+            // time gate. Rebuilds must re-evaluate it even when content is unchanged.
+            node.provenance.review_state
+        } else {
+            match existing {
+                Some((digest, state)) if digest == node.digest => ReviewState::parse(&state)?,
+                Some((_, state)) => {
+                    let previous = ReviewState::parse(&state)?;
+                    if node.provenance.modality == Modality::Observed
+                        && node.provenance.origin == Origin::StaticAnalysis
+                    {
+                        ReviewState::Approved
+                    } else if previous == ReviewState::Approved {
+                        ReviewState::Pending
+                    } else {
+                        previous
+                    }
                 }
+                None => node.provenance.review_state,
             }
-            None => node.provenance.review_state,
         };
         self.db.prepare_cached(
             "INSERT INTO knowledge_node(

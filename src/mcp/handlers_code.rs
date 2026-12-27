@@ -111,6 +111,20 @@ impl Server {
                     p.locations_only.unwrap_or(false),
                 )?));
             }
+            ensure!(
+                p.expected_head.is_none() && p.review_base.is_none(),
+                "expected_head and review_base require sources"
+            );
+            if alias == "default" {
+                return Ok(TaskReply::Legacy(db.task_for_with_source_format(
+                    crate::runtime::Channel::Mcp,
+                    request,
+                    &mut nav,
+                    now(),
+                    p.budget_tokens,
+                    p.locations_only.unwrap_or(false),
+                )?));
+            }
             if p.locations_only.unwrap_or(false) {
                 return Ok(TaskReply::Legacy(db.task_context_with_source_format(
                     request,
@@ -118,19 +132,6 @@ impl Server {
                     now(),
                     p.budget_tokens,
                     true,
-                )?));
-            }
-            ensure!(
-                p.expected_head.is_none() && p.review_base.is_none(),
-                "expected_head and review_base require sources"
-            );
-            if alias == "default" {
-                return Ok(TaskReply::Legacy(db.task_for(
-                    crate::runtime::Channel::Mcp,
-                    request,
-                    &mut nav,
-                    now(),
-                    p.budget_tokens,
                 )?));
             }
             Ok(TaskReply::Legacy(db.task_context_with_tokens(

@@ -6,7 +6,7 @@
 
 ### 可复现实验
 
-在仓库根目录执行 `python3 eval/project_context/probe.py`。脚本需要已构建的 release CLI，也可指定 `--binary`。临时 Git 仓库中有一份 ADR、两个 Rust 函数、一条审批后绑定到符号的决策和一项交接。各次 CLI 调用使用独立进程和同一临时数据库。修改函数后没有提交，HEAD 保持不变。
+评测脚本已迁到 companion 仓库 [phodal/memora-benchmarks](https://github.com/phodal/memora-benchmarks)。在该仓库检出后执行 `python3 project_context/probe.py --binary /path/to/memora/target/release/memora`。脚本需要已构建的 release CLI，也可指定 `--binary`。临时 Git 仓库中有一份 ADR、两个 Rust 函数、一条审批后绑定到符号的决策和一项交接。各次 CLI 调用使用独立进程和同一临时数据库。修改函数后没有提交，HEAD 保持不变。
 
 | 查询 | 修改前 | 修改后 |
 | --- | --- | --- |
@@ -42,9 +42,9 @@
 - `memory.anchored` 和 `graph.anchored` 通过同一条代码锚点精确反查。MCP 只交付仍获批准且代码锚点已验证的记录。文件中有多个同名声明时，按文件摘要校验名称锚点。调用方已经确认具体声明时，可以只传稳定符号 ID 建立更精确的绑定。项目知识查询继续支持历史和待审核记录的检查。
 - `session_handoff.resume` 的 `brief_only` 交付当前工作区状态和上次任务状态，省略附加对话。当前分支延续交接提交时，列出其后净变化的提交路径。完整恢复也会排除时间无法确认的对话事件。
 
-见[复现步骤和验收状态](../eval/project_context/README.md)。以下切片仍包含后续工作。
+见[复现步骤和验收状态](https://github.com/phodal/memora-benchmarks/blob/main/project_context/README.md)。以下切片仍包含后续工作。
 
-最新[对照实验](../eval/project_context/follow-up.md)把问题定位得更具体。导航可以在已解析的测试体中补查候选，五个仓库的离线 Top‑3 从 10/15 升到 12/15，两轮真实 Agent 都未达到严格通过标准。项目知识把决策背景留在检索索引中，交付时保留决策本身和来源。状态段追加废止的真实案例已修复。交接完成了 100 条公开 Git 时间线和 300 个独立本地模型会话。显式标注旧验证的适用性消除了 16 次误报，但严格通过从 1/100 降到 0/100，因此保留原有默认回复。
+最新[对照实验](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md)把问题定位得更具体。导航可以在已解析的测试体中补查候选，五个仓库的离线 Top‑3 从 10/15 升到 12/15，两轮真实 Agent 都未达到严格通过标准。项目知识把决策背景留在检索索引中，交付时保留决策本身和来源。状态段追加废止的真实案例已修复。交接完成了 100 条公开 Git 时间线和 300 个独立本地模型会话。显式标注旧验证的适用性消除了 16 次误报，但严格通过从 1/100 降到 0/100，因此保留原有默认回复。
 
 ## 实验之后的实现顺序
 
@@ -65,28 +65,28 @@
 WorkItem 的验证段已支持显式提交历史报告，并在恢复时单独返回 Git 源码比较。
 原报告的结果与出处保留在不可变 Pack 中。比较针对声明的文件或 Git 树，
 有变化时指出复验范围，匹配时仍保留复验当前结果的义务。普通
-`session_handoff.resume` 的默认内容保持原样。见[源码重放和同条件 Agent 对照](../eval/project_context/follow-up.md#workitem-validation-receipts)。
+`session_handoff.resume` 的默认内容保持原样。见[源码重放和同条件 Agent 对照](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#workitem-validation-receipts)。
 
 总工具字节、模型报告的输入 token、成功率分别计量。缩小 Memora 的回复后，宿主可能进行更多有效核验。只有在任务成功率守住的同时，端到端工具字节下降才算达到效率目标。
 
-[知识索引的分段实测](../eval/project_context/follow-up.md#batch-full-text-index-writes-and-measure-decision-coverage-separately)确认了两个独立问题。批量写入消除了每个节点触发一次全文索引扫描的开销，已保留。扩大 ADR 覆盖后，主要成本来自重新扫描和解析 Markdown。两仓库验证找回 10/11 条当前来源，宿主对照严格通过仍为 0/12。建议按文件内容和解析版本缓存决策记录，将完整目录与较小的关系图分开，并在交付时用同样的当前文件和审核检查。编号靠后的文档不应因路径排序被丢弃。这项覆盖改造仍需独立验证。
+[知识索引的分段实测](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#batch-full-text-index-writes-and-measure-decision-coverage-separately)确认了两个独立问题。批量写入消除了每个节点触发一次全文索引扫描的开销，已保留。扩大 ADR 覆盖后，主要成本来自重新扫描和解析 Markdown。两仓库验证找回 10/11 条当前来源，宿主对照严格通过仍为 0/12。建议按文件内容和解析版本缓存决策记录，将完整目录与较小的关系图分开，并在交付时用同样的当前文件和审核检查。编号靠后的文档不应因路径排序被丢弃。这项覆盖改造仍需独立验证。
 
-[决策目录复测](../eval/project_context/follow-up.md#catalog-coverage-with-digest-checked-reuse)验证了检索与关系图分开后可以找回 ObjectStack 的五条漏录决定。四个任务随后通过原生工具读到了当前状态和决定段，但最终仍未给出可核验的完整原文行。两组严格通过均为 1/13，候选总工具字节增加 22.8%。目录与缓存保留为评测补丁，生产代码只保留独立验证的 SQLite 语句复用。下一轮分别验证文档格式和证据粒度。前者需理解结构化生命周期及中文决策段，后者需把检索命中定位到能回答问题的原文范围，同时仍允许宿主自行核对。
+[决策目录复测](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#catalog-coverage-with-digest-checked-reuse)验证了检索与关系图分开后可以找回 ObjectStack 的五条漏录决定。四个任务随后通过原生工具读到了当前状态和决定段，但最终仍未给出可核验的完整原文行。两组严格通过均为 1/13，候选总工具字节增加 22.8%。目录与缓存保留为评测补丁，生产代码只保留独立验证的 SQLite 语句复用。下一轮分别验证文档格式和证据粒度。前者需理解结构化生命周期及中文决策段，后者需把检索命中定位到能回答问题的原文范围，同时仍允许宿主自行核对。
 
-[本地化决策评测](../eval/project_context/follow-up.md#localized-decision-status-and-index-coverage)已验证两类文档格式。默认解析支持常见中文决策标题和状态标签，也区分 YAML 中的决策状态和交付进度。两仓库离线交付从 1/7 增至 5/7。扩大目录后交付 7/7，但两组 Agent 都没有给出通过严格核验的答案。结构化替代应优先用可核对的源文件路径和条款范围，遇到重复编号须消歧。索引扩容和更宽的状态词表仍只用于评测。
+[本地化决策评测](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#localized-decision-status-and-index-coverage)已验证两类文档格式。默认解析支持常见中文决策标题和状态标签，也区分 YAML 中的决策状态和交付进度。两仓库离线交付从 1/7 增至 5/7。扩大目录后交付 7/7，但两组 Agent 都没有给出通过严格核验的答案。结构化替代应优先用可核对的源文件路径和条款范围，遇到重复编号须消歧。索引扩容和更宽的状态词表仍只用于评测。
 
-[固定召回的引文对照](../eval/project_context/follow-up.md#exact-clause-citations-with-fixed-retrieval)没有提高宿主的证据核验质量。独立验证里，回复增加了候选原文，准确核验状态和条款的最终答案从 1/14 降为 0/14。另一个探针在同一源码行找到了仍有效的编码规定和被替换的刷盘规则。下一轮先验证如何分别交付这两个条款，并区分批准状态与实施声明。默认回复保持原样。
+[固定召回的引文对照](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#exact-clause-citations-with-fixed-retrieval)没有提高宿主的证据核验质量。独立验证里，回复增加了候选原文，准确核验状态和条款的最终答案从 1/14 降为 0/14。另一个探针在同一源码行找到了仍有效的编码规定和被替换的刷盘规则。下一轮先验证如何分别交付这两个条款，并区分批准状态与实施声明。默认回复保持原样。
 
 ### Memora 能控制的部分
 
 Memora 负责选择和标注证据。宿主可以独立读取和核验源码，读取次数只用于诊断。导航回复要说明路径和范围来自已解析的关系还是词法候选。知识回复要说明决定的批准状态、适用范围和所依据的版本，明确撤销的内容只留在历史中。交接回复要同时保住上次尝试及其结果，并指明当前需要复验的证据。三条路径共用项目、版本和可回查位置，继续使用已有索引与存储。
 
-在[已核对独立会话的交接实验](../eval/project_context/follow-up.md#verifying-a-changed-source-observation)中，正确的 Git 范围不一定促成源码核验。给出明确的待核验步骤后，正确核验从 0/10 升到 9/10，历史字段恢复却从 89/90 降到 79/90。单独列出失败尝试也没有修复该回归。目前这些回复仍留在评测中。下一轮应把历史恢复和当前核验设为同时成立的验收条件，并记录旧验证被错误当成当前结果的次数。
+在[已核对独立会话的交接实验](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#verifying-a-changed-source-observation)中，正确的 Git 范围不一定促成源码核验。给出明确的待核验步骤后，正确核验从 0/10 升到 9/10，历史字段恢复却从 89/90 降到 79/90。单独列出失败尝试也没有修复该回归。目前这些回复仍留在评测中。下一轮应把历史恢复和当前核验设为同时成立的验收条件，并记录旧验证被错误当成当前结果的次数。
 
 独立复测进一步明确了这三条路线的优先级。先解决候选是否能被检索到，再判断回复是否方便宿主核验。
 
 - **导航**先分开明确的符号关系和词法候选。新增的五仓库验证中，试验位置模式有 11/15 个 Top‑3 命中。两个漏掉的测试有符号记录，直接词法检索仍未取回。两种调用关系排序已完成独立复测。交替排序在首批问题上多命中一题，但在六题独立验证中丢掉了完整回复的唯一命中。保留分开的测试声明和命中片段也没有提高 Top‑3，三项试验都已撤回。下一轮要先查明测试名称、输入和断言能否区分同一入口下的不同场景，并单独衡量候选遗漏和预算淘汰。
-- **项目知识**先交付当前决定、适用范围和来源，再按需查看理由与历史。新的 ADR 验证中，compact 同选择下交付 15/16 条来源，Memora 字节少 57.7%。同一批问题的本地 Agent 对照仍无严格通过，compact 组还出现一条无依据的审批结论。继续保留显式选择，先判断模型能否引用并核验返回的决策。新的[部分替代验证](../eval/project_context/follow-up.md#partially-superseded-decisions)发现两个公开项目里有四条被部分替代的 ADR 仍作为当前来源返回。试验挡住了四条旧来源，但严格 Agent 通过从 2/4 降到 0/4，默认路径已恢复。四个问题中还有两个没有召回对应的新决定。下一轮应沿显式替代关系找到新决定，保留其决策段和状态的原文位置，遇到无法判定范围的旧条款时明确其适用性未知。
+- **项目知识**先交付当前决定、适用范围和来源，再按需查看理由与历史。新的 ADR 验证中，compact 同选择下交付 15/16 条来源，Memora 字节少 57.7%。同一批问题的本地 Agent 对照仍无严格通过，compact 组还出现一条无依据的审批结论。继续保留显式选择，先判断模型能否引用并核验返回的决策。新的[部分替代验证](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#partially-superseded-decisions)发现两个公开项目里有四条被部分替代的 ADR 仍作为当前来源返回。试验挡住了四条旧来源，但严格 Agent 通过从 2/4 降到 0/4，默认路径已恢复。四个问题中还有两个没有召回对应的新决定。下一轮应沿显式替代关系找到新决定，保留其决策段和状态的原文位置，遇到无法判定范围的旧条款时明确其适用性未知。
 - **跨会话记忆**从有权限的工具事件提取可验证历史，配合 WorkItem 保存待办、失败尝试和历史验证。试验把准确历史原文从 13/15 提到 15/15，接手者对当前源码的核验仍为 0/15。第一屏应优先给出旧事实、已知的工作区变化和待核验事项，历史原文按需展开。保持宿主独立检查当前源码，分开衡量历史复现和当前工作状态。
 
 ### 1. 代码导航
@@ -101,7 +101,7 @@ Memora 负责选择和标注证据。宿主可以独立读取和核验源码，�
 
 [knowledge_query 和 context_pack](../crates/runtime/src/lib.rs)用途不同。前者查记录，后者用于任务交付。继续允许历史查阅，任务交付统一走[适用性校验](../crates/runtime/src/applicability.rs)。结果区分当前实现、文档意图、已审批决定、已被替代的记录。出现冲突就给出两边的引用和待核对事项。没有可比的结构化约束时只提示证据变化。
 
-[编号条款试验](../eval/project_context/follow-up.md#numbered-clauses-in-an-amended-decision)说明评测需要同时核对文档和条款。候选找回了同一份公开 ADR 中两条仍适用的原文位置，并排除了被替代的条款，但两条仍适用的结果都未通过 Agent 核验。下一版应先把状态声明位置和决策段范围一起交付，让宿主有据可查。判断部分替代时只接受可定位的明确范围，无法定位的旧声明仍保留为历史。
+[编号条款试验](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#numbered-clauses-in-an-amended-decision)说明评测需要同时核对文档和条款。候选找回了同一份公开 ADR 中两条仍适用的原文位置，并排除了被替代的条款，但两条仍适用的结果都未通过 Agent 核验。下一版应先把状态声明位置和决策段范围一起交付，让宿主有据可查。判断部分替代时只接受可定位的明确范围，无法定位的旧声明仍保留为历史。
 
 ### 3. 跨会话记忆
 
@@ -125,7 +125,7 @@ Memora 负责选择和标注证据。宿主可以独立读取和核验源码，�
 
 ## 下一轮按证据选择和验证拆分
 
-本轮[替代决策试验](../eval/project_context/follow-up.md#following-declared-replacements)让模型收到正确 ADR 的比例从 7/10 升到 9/10，核对完整原文行的比例从 1/10 降到 0/10。优先展示替代关系还挤掉了两条低预算下原本能找到的决定。两种实现都已撤回。后续把候选召回、响应中保留的证据、宿主核验和最终答案分别计分。宿主保持原有读取权限和行为。
+本轮[替代决策试验](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#following-declared-replacements)让模型收到正确 ADR 的比例从 7/10 升到 9/10，核对完整原文行的比例从 1/10 降到 0/10。优先展示替代关系还挤掉了两条低预算下原本能找到的决定。两种实现都已撤回。后续把候选召回、响应中保留的证据、宿主核验和最终答案分别计分。宿主保持原有读取权限和行为。
 
 | 能力 | 实现切片 | 验证方式 |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ Memora 负责选择和标注证据。宿主可以独立读取和核验源码，�
 
 ### 先把历史封存、当前定位和核验结果分开
 
-最新的 [Read 坐标对照](../eval/project_context/follow-up.md#capture-historical-source-by-its-read-coordinate)
+最新的 [Read 坐标对照](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#capture-historical-source-by-its-read-coordinate)
 覆盖五个公开仓库的 15 条新时间线。前序会话已经读过目标行，按读取坐标
 回取原文后，正确封存从 12/15 提升到 15/15。接手会话在获得 15 条
 正确的当前定位后仍未打开源码，最终也没有报出正确的当前路径和内容。
@@ -150,7 +150,7 @@ Memora 负责选择和标注证据。宿主可以独立读取和核验源码，�
 
 ### 项目知识的适用范围精确到条款
 
-[状态历史试验](../eval/project_context/follow-up.md#restore-decision-clauses-explicitly-retained-in-status-history)
+[状态历史试验](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#restore-decision-clauses-explicitly-retained-in-status-history)
 覆盖一种明确的局部替代方式。旧 ADR 的状态历史标明被替代的编号条款，
 并且声明其余条款继续适用。试验只返回其余条款的可定位证据。一个公开
 开发仓库中，三个原先缺失的条款都成功召回，废止条款仍未作为当前证据
@@ -163,17 +163,17 @@ Memora 负责选择和标注证据。宿主可以独立读取和核验源码，�
 处理的 100 条 ADR 补录上限挡掉了两条现行决定。移除上限后，两条漏掉
 的决定都被检索到，同时增加了一条明确被部分替代的旧来源。补上声明检查
 后，4/4 个现行来源仍能返回，旧来源没有进入当前结果。建索引耗时中位数
-由 136 ms 升到 419 ms。[对照记录](../eval/project_context/follow-up.md#repository-validation-and-the-adr-index-cap)
+由 136 ms 升到 419 ms。[对照记录](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#repository-validation-and-the-adr-index-cap)
 支持先把文档覆盖和适用性一起验证，并控制索引成本。两组宿主均未打开
 源码，结果还无法证明端到端成功率或上下文收益。
 
 三个入口可以共享项目、版本、路径范围和符号标识。符号索引、已审批决策和任务交接各自保留生命周期。上下文预算优先留给可直接验证的证据，单看服务端回复大小不足以判断收益。
 
-交接的[顺序和布局对照](../eval/project_context/follow-up.md#pending-steps-before-workspace-details)把后续切片分清了。提前展示待办可以增加当前源码核验，但独立验证的历史事实恢复下降。把工作区和历史记录压缩成结构化交接，可以保留更多原有事实，却让全部十个后继会话在收到回复后直接结束。默认渲染已恢复。下一版应保留独立的历史记录和当前核验项。当前核验项从带来源的历史范围和新版 Git 差异推导，交付路径与范围供宿主核验。已有的失败尝试、目标和决策继续由历史记录交付。
+交接的[顺序和布局对照](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#pending-steps-before-workspace-details)把后续切片分清了。提前展示待办可以增加当前源码核验，但独立验证的历史事实恢复下降。把工作区和历史记录压缩成结构化交接，可以保留更多原有事实，却让全部十个后继会话在收到回复后直接结束。默认渲染已恢复。下一版应保留独立的历史记录和当前核验项。当前核验项从带来源的历史范围和新版 Git 差异推导，交付路径与范围供宿主核验。已有的失败尝试、目标和决策继续由历史记录交付。
 
-[原文范围试验](../eval/project_context/follow-up.md#status-and-decision-verification-windows)进一步区分了范围交付、宿主阅读和最终引用。五个验证仓库中，两组都召回了 9/10 份正确文档，也都在 2/10 个任务中读到状态和决策两处原文。两组均没有给出通过核验的完整决策引用。额外范围已留在评测中。继续改回复前，应先在单独的校准任务上验证宿主能够完成同一引用要求。
+[原文范围试验](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#status-and-decision-verification-windows)进一步区分了范围交付、宿主阅读和最终引用。五个验证仓库中，两组都召回了 9/10 份正确文档，也都在 2/10 个任务中读到状态和决策两处原文。两组均没有给出通过核验的完整决策引用。额外范围已留在评测中。继续改回复前，应先在单独的校准任务上验证宿主能够完成同一引用要求。
 
-[WorkItem 源码比较](../eval/project_context/follow-up.md#git-clean-checkouts-with-different-input-bytes)已经修复显式文件输入的一类误判。Git 转换换行后可以仍显示干净，实际文件字节却已不同。五个公开仓库都复现了这个情况，修复后均提示工作树内容变化。整个 Git 树比较仍用原有方式，历史报告也仍需由接手者独立复验。
+[WorkItem 源码比较](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#git-clean-checkouts-with-different-input-bytes)已经修复显式文件输入的一类误判。Git 转换换行后可以仍显示干净，实际文件字节却已不同。五个公开仓库都复现了这个情况，修复后均提示工作树内容变化。整个 Git 树比较仍用原有方式，历史报告也仍需由接手者独立复验。
 
 ### 结构化 ADR 替代元数据
 
@@ -182,7 +182,7 @@ Vultron 的 Markdown ADR 会同时声明 `accepted` 和入向替代关系。Memo
 部分替代的条款范围不明时，整份旧记录暂不作为当前证据，历史查询仍可找到它。
 新记录自身的 `supersedes` 声明不会影响其审批状态。
 
-[六题验证](../eval/project_context/follow-up.md#structured-adr-replacement-metadata)
+[六题验证](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#structured-adr-replacement-metadata)
 在 8 KiB 紧凑回复下把当前来源从 2/6 提升到 5/6，四份标注旧来源从 4/4 降到 0/4。
 五个其他项目的 85 个配对结果完全一致。配对 Agent 两边严格成功都是 0/6，候选工具
 字节多 9.3%，模型输入 token 多 8.5%。这项改动解决了一种旧知识误交付，尚未验证质量
@@ -195,14 +195,14 @@ Vultron 的 Markdown ADR 会同时声明 `accepted` 和入向替代关系。Memo
 ### 自动定位和原生核验的配对结果
 
 同一回复可用真实文件路径、起始行和行数给出核验位置。两组宿主继续使用相同的原生工具。
-[新仓库对照](../eval/project_context/follow-up.md#native-read-arguments-for-project-decisions)
+[新仓库对照](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#native-read-arguments-for-project-decisions)
 的严格通过从 2/6 到 3/6，工具字节增加 5.7%，模型输入 token 增加 14.8%。
 开发组少通过一题，五个旧验证仓库都未产生严格通过。原生参数只保留在评测。
 
 另一个索引试验把 ADR 的文档级引用从误取的最后一节改成决策正文。它提升了正文定位，
 但低预算下挤掉了正确文档，已撤回。下一次先固定候选集，再单测当前文件中能否找到真实
 决策位置。两仓库的导航回放在两种格式下都是 5/6，紧凑格式连同脚本核验共用少 31.8%
-的字节。[同批模型对照](../eval/project_context/follow-up.md#navigation-in-the-two-new-repositories)
+的字节。[同批模型对照](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#navigation-in-the-two-new-repositories)
 少传 24.9% 工具字节，模型报告的输入 token 增加 121.3%。原生读取覆盖了三个目标，
 两组严格通过仍为零。后续应分别修复候选遗漏、关系表达和引用落点，再判断是否适合缩小默认回复。
 
@@ -210,17 +210,17 @@ Vultron 的 Markdown ADR 会同时声明 `accepted` 和入向替代关系。Memo
 
 固定候选后，用已召回 ADR 中唯一的正文位置作为备用定位。开发组多一题严格通过，
 三个其他仓库没有新增正确范围，六题严格通过仍为零。备用定位留在评测，正文中的旧决策
-失效声明仍需覆盖。[对照数据](../eval/project_context/follow-up.md#locate-the-decision-after-document-retrieval)
+失效声明仍需覆盖。[对照数据](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#locate-the-decision-after-document-retrieval)
 
 交接时，目标源文件的完整内容若在前后 Git 树中各只出现一次，且确实移到了新路径，
 可从旧行推出一个需要宿主读取的新坐标。旧坐标需要独立保留，否则模型可能用新路径
 覆盖历史路径。七条时间线的开发组加入旧坐标后，关键状态从 77/84 到 82/84，
 严格通过从 0/7 到 3/7，工具字节增加 8.1%。额外一条独立时间线验证了这类失误，
-还需用不同任务族和工作区状态确认。[重命名试验](../eval/project_context/follow-up.md#resume-after-a-byte-identical-source-move)
+还需用不同任务族和工作区状态确认。[重命名试验](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#resume-after-a-byte-identical-source-move)
 
 ### 混合工作区时间线与实现优先级
 
-[13 条公开时间线](../eval/project_context/follow-up.md#workspace-transitions-with-edited-moves-and-divergence)
+[13 条公开时间线](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#workspace-transitions-with-edited-moves-and-divergence)
 包含改名并编辑、原文件字节未变和分支分歧。Git 提出的改名需要核对提交关系和工作树字节，
 通过后也只交付待核验的位置。离线定位覆盖 11/11，分歧时拒绝猜测 2/2。39 个独立模型会话中，
 关键状态从 126/156 到 130/156，严格通过从 4/13 到 5/13。改名并编辑的六条时间线仍没有严格通过。
@@ -239,8 +239,8 @@ Vultron 的 Markdown ADR 会同时声明 `accepted` 和入向替代关系。Memo
    文件身份。证据不足时回复待确认事项，并保存上一次的路径和版本。
 
 导航已补做两个区分召回和交付的对照。单独召回正文再合并排名，在四仓库验证上保持 5/8，
-混合回归从 12/15 降到 11/15，已撤回。[排名对照](../eval/project_context/follow-up.md#rank-test-bodies-separately-from-file-and-symbol-matches)
+混合回归从 12/15 降到 11/15，已撤回。[排名对照](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#rank-test-bodies-separately-from-file-and-symbol-matches)
 同一批已选范围改成原生 Read 参数后，独立验证的正确原生读取从 4/8 降到 3/8，严格通过仍为零。
-[交付对照](../eval/project_context/follow-up.md#deliver-the-same-navigation-ranges-as-native-read-arguments)
+[交付对照](https://github.com/phodal/memora-benchmarks/blob/main/project_context/follow-up.md#deliver-the-same-navigation-ranges-as-native-read-arguments)
 两条结果都支持把后续工作集中到更具体的范围选择。在有可信符号或调用关系时，把声明、
 调用点或断言的位置和宽范围候选分开交付。继续同时考查正确原生读取与最终引用。

@@ -27,6 +27,17 @@ fn value_status(value: &str) -> Status {
     let value = value
         .trim()
         .trim_start_matches(['*', '_', '`', '\'', '"', '[']);
+    let normalized = value
+        .split(|c: char| !c.is_ascii_alphabetic() && c != ' ')
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    if normalized == "in production" || normalized.starts_with("in production ") {
+        return Status::Implemented;
+    }
     match value
         .split(|c: char| !c.is_ascii_alphabetic())
         .next()
@@ -41,7 +52,7 @@ fn value_status(value: &str) -> Status {
                 Status::Accepted
             }
         }
-        "implemented" | "shipped" | "in production" => Status::Implemented,
+        "implemented" | "shipped" => Status::Implemented,
         "superseded" | "deprecated" | "rejected" | "withdrawn" | "obsolete" => Status::Inactive,
         _ => Status::Pending,
     }
@@ -510,6 +521,8 @@ mod tests {
             Status::Implemented
         );
         assert!(status("Status: shipped").allows_delivery());
+        assert_eq!(status("Status: in production"), Status::Implemented);
+        assert!(status("Status: in production").allows_delivery());
         assert_eq!(
             status(
                 &document("notes: |\n  ```md\n  Status: Active")

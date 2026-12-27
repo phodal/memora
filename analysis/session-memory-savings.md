@@ -2,7 +2,7 @@
 
 **2026-12-26 实测**。QoderCLI Explore + DeepSeek-Flash 在 100 对检索任务上完成了 200 次独立运行。要求先用 Memora 后，模型轮数减少 39.6%，工具文本增加 71.0%，最终上下文占比在全部 100 对中都更高。两组的 input_tokens 和 output_tokens 均返回 0，无法量化累计输入 token 差额。旧的百万 token 节省估算已撤回。
 
-[逐次运行](../eval/session_pairs/runs.tsv) · [预算复测](../eval/session_pairs/budgets.tsv) · [复现方法与评分](../eval/session_pairs/README.md)
+[逐次运行](https://github.com/phodal/memora-benchmarks/blob/main/session_pairs/runs.tsv) · [预算复测](https://github.com/phodal/memora-benchmarks/blob/main/session_pairs/budgets.tsv) · [复现方法与评分](https://github.com/phodal/memora-benchmarks/blob/main/session_pairs/README.md)
 
 ## 这次跑了什么
 
@@ -46,7 +46,7 @@
 
 ### 固定 Agent 行为后，哪部分值得压缩
 
-[离线拆分明细](../eval/session_pairs/projection.tsv)只取成功返回 code.task 的 97 对。保持 B 组其他工具文本 93,139 字节不变，A 组同题合计 167,769 字节。要在工具文本总量上持平，MCP 合计只能占 74,630 字节，平均约 769 字节。这个值是本样本的收支平衡点，未计 schema，不能作为通用预算。
+[离线拆分明细](https://github.com/phodal/memora-benchmarks/blob/main/session_pairs/projection.tsv)只取成功返回 code.task 的 97 对。保持 B 组其他工具文本 93,139 字节不变，A 组同题合计 167,769 字节。要在工具文本总量上持平，MCP 合计只能占 74,630 字节，平均约 769 字节。这个值是本样本的收支平衡点，未计 schema，不能作为通用预算。
 
 | 返回内容 | MCP 文本字节 | 加上原有其他工具字节 | 相对同题 A 组 | 低于 A 的任务 |
 | --- | ---: | ---: | ---: | ---: |
@@ -55,7 +55,7 @@
 | 路径、起始行、直接相关定义和返回语句 | 30,071 | 123,210 | −26.6% | 58/97 |
 | 路径、起始行、符号名 | 21,260 | 114,399 | −31.8% | 63/97 |
 
-后三行是对已记录文本重新编码的反事实测算，没有让模型重新作答。[脚本](../eval/session_pairs/projection.py)仅根据查询里的入口符号和已返回的片段追踪无参直接调用，完成后才用答案校验。97 条路径链和终点值均匹配。最后一行只提供导航，未返回终点值。两种精简格式保留不可信标记，省去了原协议的句柄、版本和诊断等字段，尚不能直接替代生产协议。无法推断实际 token、credits 或准确率会同幅变化。
+后三行是对已记录文本重新编码的反事实测算，没有让模型重新作答。[脚本](https://github.com/phodal/memora-benchmarks/blob/main/session_pairs/projection.py)仅根据查询里的入口符号和已返回的片段追踪无参直接调用，完成后才用答案校验。97 条路径链和终点值均匹配。最后一行只提供导航，未返回终点值。两种精简格式保留不可信标记，省去了原协议的句柄、版本和诊断等字段，尚不能直接替代生产协议。无法推断实际 token、credits 或准确率会同幅变化。
 
 ### 优先级
 

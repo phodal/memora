@@ -206,7 +206,24 @@ impl ContextEngine<'_> {
     /// Shared, ranked domain seeds. Filter before expansion and preserve
     /// ranking when truncating rather than ordering by the hash of the id.
     pub fn domain_matches(&self, request: &PackRequest, now: i64) -> Result<Vec<Node>> {
+        self.domain_matches_filtered(request, now, false)
+    }
+
+    /// Current-only domain seeds share the default search lifecycle filters.
+    /// Stale Markdown ADRs are dropped before the 12-slot limit so they cannot
+    /// crowd out live guidance.
+    pub fn domain_matches_current(&self, request: &PackRequest, now: i64) -> Result<Vec<Node>> {
+        self.domain_matches_filtered(request, now, true)
+    }
+
+    fn domain_matches_filtered(
+        &self,
+        request: &PackRequest,
+        now: i64,
+        current_only: bool,
+    ) -> Result<Vec<Node>> {
         let store = self.knowledge_store()?;
+        let root = Path::new(self.project);
         let mut hits = Vec::new();
         for q in std::iter::once(&request.query)
             .chain(&request.concepts)
@@ -219,6 +236,7 @@ impl ContextEngine<'_> {
                 if (request.include_memory || node.memory_id.is_none())
                     && (request.include_code || node.kind != NodeKind::CodeSymbol)
                     && !hits.iter().any(|n: &Node| n.id == node.id)
+                    && (!current_only || memora_knowledge::markdown_adr_current(root, &node))
                 {
                     hits.push(node);
                 }
@@ -227,14 +245,6 @@ impl ContextEngine<'_> {
         hits.sort_by_key(|n| !n.is_code_claim());
         hits.truncate(12);
         Ok(hits)
-    }
-
-    /// Current-only domain seeds share the default search lifecycle filters.
-    pub fn domain_matches_current(&self, request: &PackRequest, now: i64) -> Result<Vec<Node>> {
-        let mut nodes = self.domain_matches(request, now)?;
-        let root = Path::new(self.project);
-        nodes.retain(|node| memora_knowledge::markdown_adr_current(root, node));
-        Ok(nodes)
     }
 
     pub fn context_pack(&self, request: &PackRequest, now: i64) -> Result<ContextPack> {
@@ -463,7 +473,7 @@ pub fn assemble_with_filter(
     };
     classify_coverage(&mut pack, mode);
     let covered_before = pack.coverage.covered.clone();
-    apply_budget(&mut pack, budget)?;
+    apply_budget(&mut pack, budget, PackFormat::Full)?;
     classify_coverage(&mut pack, mode);
     if pack.budget.truncated {
         for facet in covered_before {
@@ -486,7 +496,7 @@ pub fn assemble_with_filter(
         }
         pack.coverage.budget_truncated = true;
     }
-    apply_budget(&mut pack, budget)?;
+    apply_budget(&mut pack, budget, PackFormat::Full)?;
 
     ensure!(
         pack.budget.used_bytes <= budget,
@@ -753,8 +763,12 @@ impl ContextPack {
     /// truncation (which may drop memory anchors themselves), and keep
     /// used_bytes, coverage and grounding consistent with what remains.
     pub fn rebudget_after_injection(&mut self) -> Result<()> {
+        self.rebudget_after_injection_with_format(PackFormat::Full)
+    }
+
+    pub fn rebudget_after_injection_with_format(&mut self, format: PackFormat) -> Result<()> {
         let budget = self.budget.limit_bytes;
-        let mut size = self.measure_bytes()?;
+        let mut size = self.measure_wire_bytes(format)?;
         if size <= budget {
             return Ok(());
         }
@@ -762,12 +776,12 @@ impl ContextPack {
         self.coverage.budget_truncated = true;
         while size > budget && !self.drift.is_empty() {
             self.drift.pop();
-            size = self.measure_bytes()?;
+            size = self.measure_wire_bytes(format)?;
         }
         for index in (0..self.memory_context.len()).rev() {
             while size > budget && !self.memory_context[index].drift.is_empty() {
                 self.memory_context[index].drift.pop();
-                size = self.measure_bytes()?;
+                size = self.measure_wire_bytes(format)?;
             }
         }
         // Truncation and metadata reconciliation iterate to a fixed point:
@@ -776,10 +790,10 @@ impl ContextPack {
         // removals must be reconciled again.
         loop {
             if size > budget {
-                apply_budget(self, budget)?;
+                apply_budget(self, budget, format)?;
             }
             self.reconcile_metadata();
-            let next = self.measure_bytes()?;
+            let next = self.measure_wire_bytes(format)?;
             if next <= budget || next >= size && size <= budget {
                 size = next;
                 break;
@@ -804,7 +818,7 @@ impl ContextPack {
             });
             self.coverage.covered.clear();
             self.next_queries.clear();
-            size = self.measure_bytes()?;
+            size = self.measure_wire_bytes(format)?;
         }
         ensure!(size <= budget, "context pack exceeds byte budget");
         Ok(())
@@ -835,8 +849,8 @@ fn project_source_location(reference: &mut serde_json::Value) {
     }
 }
 
-fn apply_budget(pack: &mut ContextPack, budget: usize) -> Result<()> {
-    let mut size = pack.measure_bytes()?;
+fn apply_budget(pack: &mut ContextPack, budget: usize, format: PackFormat) -> Result<()> {
+    let mut size = pack.measure_wire_bytes(format)?;
     if size <= budget {
         if !pack.budget.truncated {
             pack.coverage.budget_truncated = false;
@@ -850,7 +864,7 @@ fn apply_budget(pack: &mut ContextPack, budget: usize) -> Result<()> {
             truncate_utf8(&mut step.evidence, 80);
         }
     }
-    size = pack.measure_bytes()?;
+    size = pack.measure_wire_bytes(format)?;
     // A reviewed rule and its evidence travel together. The rule evidence
     // comes first, followed by ordinary node and path excerpts.
     let protected = pack
@@ -860,11 +874,11 @@ fn apply_budget(pack: &mut ContextPack, budget: usize) -> Result<()> {
         .count();
     while size > budget && pack.evidence.len() > protected {
         pack.evidence.pop();
-        size = pack.measure_bytes()?;
+        size = pack.measure_wire_bytes(format)?;
     }
     while size > budget && !pack.paths.is_empty() {
         pack.paths.pop();
-        size = pack.measure_bytes()?;
+        size = pack.measure_wire_bytes(format)?;
     }
     while size > budget && !pack.findings.is_empty() {
         if pack.findings.len() <= protected {
@@ -877,19 +891,19 @@ fn apply_budget(pack: &mut ContextPack, budget: usize) -> Result<()> {
             .filter(|f| f.kind != "code_symbol")
             .cloned()
             .collect();
-        size = pack.measure_bytes()?;
+        size = pack.measure_wire_bytes(format)?;
     }
     while size > budget && !pack.memory_context.is_empty() {
         pack.memory_context.pop();
-        size = pack.measure_bytes()?;
+        size = pack.measure_wire_bytes(format)?;
     }
     while size > budget && !pack.code_context.is_empty() {
         pack.code_context.pop();
-        size = pack.measure_bytes()?;
+        size = pack.measure_wire_bytes(format)?;
     }
     while size > budget && !pack.next_queries.is_empty() {
         pack.next_queries.pop();
-        size = pack.measure_bytes()?;
+        size = pack.measure_wire_bytes(format)?;
     }
 
     pack.budget.truncated = true;
@@ -1073,5 +1087,15 @@ mod memory_anchor_serde_tests {
         // Drift hints yield before the memory anchor itself.
         assert!(pack.drift.is_empty() || pack.memory_context[0].drift.is_empty());
         assert!(pack.coverage.covered.contains(&"rationale".to_string()));
+    }
+
+    #[test]
+    fn compact_rebudget_truncates_content_instead_of_failing() {
+        let mut pack = injected_pack(1500, 6, 600);
+        pack.rebudget_after_injection_with_format(PackFormat::Compact)
+            .unwrap();
+        assert!(pack.budget.used_bytes <= 1500, "{}", pack.budget.used_bytes);
+        assert!(pack.budget.truncated);
+        assert!(pack.coverage.budget_truncated);
     }
 }

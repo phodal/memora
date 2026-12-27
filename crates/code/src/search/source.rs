@@ -120,6 +120,12 @@ impl SourcePreference {
     /// A test marker and a test path describe the same role. Never
     /// accumulate separate penalties for these correlated signals.
     pub(super) fn preferred(&self, path: &str, is_test: bool) -> bool {
+        self.preferred_with_tests(path, is_test, self.tests)
+    }
+
+    /// Test-passage retrieval is gated on explicit test scope, even when the
+    /// final intent of an anchored question is implementation.
+    pub(super) fn preferred_with_tests(&self, path: &str, is_test: bool, tests: bool) -> bool {
         if self.files.get(path) == Some(&true) {
             return true;
         }
@@ -127,7 +133,7 @@ impl SourcePreference {
         !(ROLES
             .iter()
             .any(|role| !self.roles.contains(role.label) && role.matches(path))
-            || (!self.tests || self.excluded_test_path(path))
+            || (!tests || self.excluded_test_path(path))
                 && (is_test
                     || test_path(path)
                     || directory(&["__snapshots__", "fixtures", "testdata"])))

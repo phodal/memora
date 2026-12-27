@@ -1275,8 +1275,34 @@ fn component_node(project: &str, name: &str, path: &str, digest: &str, summary: 
     }
 }
 
+fn rejected_or_context_heading(heading: &str) -> bool {
+    let lower = heading.to_ascii_lowercase();
+    lower.contains("rejected")
+        || lower.contains("alternative")
+        || lower.contains("context")
+        || heading.contains("备选")
+        || heading.contains("替代方案")
+        || heading.contains("否决")
+        || heading.contains("背景")
+        || heading.contains("上下文")
+        || heading.contains("问题")
+}
+
+fn decision_heading(heading: &str) -> bool {
+    let lower = heading.to_ascii_lowercase();
+    lower.contains("decision")
+        || heading.contains("决策")
+        || heading.contains("决定")
+        || heading.contains("裁决")
+        || heading.contains("裁決")
+        || lower.contains("adr")
+}
+
 fn classify_heading(heading: &str, adr: bool) -> (NodeKind, Modality, ReviewState) {
-    if adr {
+    if rejected_or_context_heading(heading) {
+        return (NodeKind::Concept, Modality::Intended, ReviewState::Pending);
+    }
+    if adr && decision_heading(heading) {
         return (
             NodeKind::Decision,
             Modality::Declared,

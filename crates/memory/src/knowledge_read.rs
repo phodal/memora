@@ -53,6 +53,10 @@ impl KnowledgeMemory {
             "expired"
         } else if self.stale() && matches!(self.state, State::Active | State::Pending) {
             "stale"
+        } else if matches!(self.state, State::Active | State::Pending | State::Source)
+            && self.valid_from.is_some_and(|from| from > now)
+        {
+            "future"
         } else {
             match self.state {
                 State::Source => "source",
@@ -63,6 +67,7 @@ impl KnowledgeMemory {
                 State::Revoked => "revoked",
                 State::Stale => "stale",
                 State::Expired => "expired",
+                State::Future => "future",
             }
         }
     }
@@ -293,6 +298,8 @@ mod tests {
             expired,
             10
         )?);
+        assert_eq!(approved_row.effective_state(1), "future");
+        assert_eq!(approved_row.effective_state(3), "active");
         Ok(())
     }
 

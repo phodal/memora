@@ -2,6 +2,7 @@
 //! implementation, caller and test evidence, which can crowd out the tests.
 use super::*;
 
+#[derive(Debug)]
 pub(crate) struct TestPassage {
     pub path: String,
     pub digest: String,
@@ -41,47 +42,32 @@ impl CodeIndex<'_> {
         let direct_path = request.source.files.values().any(|direct| *direct);
         let mut seen = BTreeSet::new();
         let mut tests = Vec::new();
-        let page_size = limit.max(1) as i64;
-        let mut offset = 0_i64;
-        loop {
-            let mut rows = passages_stmt.query(params![self.project, terms, page_size, offset])?;
-            let mut fetched = 0_i64;
-            let Some(mut row) = rows.next()? else {
-                break;
-            };
-            loop {
-                fetched += 1;
-                let path: String = row.get(1)?;
-                if !request.excludes(&path)
-                    && request.source.preferred(&path, true)
-                    && (!direct_path || request.source.files.get(&path) == Some(&true))
-                    && seen.insert(row.get::<_, i64>(0)?)
-                {
-                    tests.push(TestPassage {
-                        path,
-                        digest: row.get(2)?,
-                        declaration: (
-                            row.get::<_, u32>(3)? as usize,
-                            row.get::<_, u32>(4)? as usize,
-                        ),
-                        passage: (
-                            row.get::<_, u32>(5)? as usize,
-                            row.get::<_, u32>(6)? as usize,
-                        ),
-                    });
-                    if tests.len() == limit {
-                        break;
-                    }
-                }
-                let Some(next) = rows.next()? else {
+        // Consume one ranked cursor. Re-running OFFSET pages re-ranks every
+        // earlier match whenever filters reject a dense prefix.
+        let mut rows = passages_stmt.query(params![self.project, terms, i64::MAX, 0])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(1)?;
+            if !request.excludes(&path)
+                && request.source.preferred_with_tests(&path, true, true)
+                && (!direct_path || request.source.files.get(&path) == Some(&true))
+                && seen.insert(row.get::<_, i64>(0)?)
+            {
+                tests.push(TestPassage {
+                    path,
+                    digest: row.get(2)?,
+                    declaration: (
+                        row.get::<_, u32>(3)? as usize,
+                        row.get::<_, u32>(4)? as usize,
+                    ),
+                    passage: (
+                        row.get::<_, u32>(5)? as usize,
+                        row.get::<_, u32>(6)? as usize,
+                    ),
+                });
+                if tests.len() == limit {
                     break;
-                };
-                row = next;
+                }
             }
-            if tests.len() == limit || fetched < page_size {
-                break;
-            }
-            offset += fetched;
         }
 
         // A test question often describes the production behavior rather than
@@ -130,14 +116,21 @@ impl CodeIndex<'_> {
                           coalesce(c.confidence,0.0) DESC,ts.id
                  LIMIT ?4",
             )?;
-            let mut rows = stmt.query(params![self.project, word, pattern, limit as i64])?;
+            let fetch = (limit as i64).saturating_add(found.len() as i64);
+            let mut rows = stmt.query(params![self.project, word, pattern, fetch])?;
             while let Some(row) = rows.next()? {
                 let id: i64 = row.get(0)?;
-                if !found.insert(id) {
+                let path: String = row.get(1)?;
+                if !found.insert(id)
+                    || request.excludes(&path)
+                    || !request.source.preferred_with_tests(&path, true, true)
+                    || (request.source.files.values().any(|direct| *direct)
+                        && request.source.files.get(&path) != Some(&true))
+                {
                     continue;
                 }
                 passages.push(TestPassage {
-                    path: row.get(1)?,
+                    path,
                     digest: row.get(2)?,
                     declaration: (
                         row.get::<_, u32>(3)? as usize,
@@ -230,6 +223,53 @@ mod tests {
             matches
                 .windows(2)
                 .all(|pair| pair[0].declaration != pair[1].declaration)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn graph_fallback_honors_language_exclusions_and_anchored_questions() -> anyhow::Result<()> {
+        use std::{fs, process::Command};
+
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        fs::write(
+            root.join("transform.py"),
+            "def normalize(values):\n    return [value.strip() for value in values]\n",
+        )?;
+        fs::write(
+            root.join("test_transform.py"),
+            "from transform import normalize\n\ndef test_keeps_trimmed_values():\n    assert normalize([' a ']) == ['a']\n",
+        )?;
+        fs::create_dir_all(root.join("tests"))?;
+        fs::write(
+            root.join("tests/transform.rs"),
+            "fn normalize(values: Vec<&str>) -> Vec<&str> { values }\n#[test]\nfn keeps_trimmed_values() { assert_eq!(normalize(vec![\" a \"]), vec![\" a \"]); }\n",
+        )?;
+        for args in [["init", "-q"], ["add", "."]] {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .status()?
+                    .success()
+            );
+        }
+        let db = rusqlite::Connection::open_in_memory()?;
+        let index = CodeIndex::new(&db, root.to_str().expect("project path"));
+        index.refresh()?;
+        let excluded = index.test_passages("Which tests exercise normalize without Python?", 8)?;
+        assert!(
+            excluded.iter().all(|m| !m.path.ends_with(".py")),
+            "{excluded:?}"
+        );
+        let anchored = index.test_passages(
+            "In the journal test where does normalize trim surrounding whitespace?",
+            8,
+        )?;
+        assert!(
+            anchored.iter().any(|m| m.path == "test_transform.py"),
+            "{anchored:?}"
         );
         Ok(())
     }

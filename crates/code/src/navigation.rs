@@ -338,7 +338,7 @@ fn find_outside_quotes(value: &str, needle: &str) -> Option<usize> {
             at += 1;
             continue;
         }
-        if value[at..].starts_with(needle) {
+        if bytes[at..].starts_with(needle.as_bytes()) {
             return Some(at);
         }
         if matches!(bytes[at], b'\'' | b'"' | b'`') {
@@ -1206,5 +1206,13 @@ flag: bool = True"#,
             redact_source("fn connect_remote(password: String) {}"),
             "fn connect_remote(password: String) {}"
         );
+    }
+
+    #[test]
+    fn redact_source_scans_unicode_assignments_without_panicking() {
+        let src = "// safe\nfn f() { let password = 获取(); }\n";
+        let out = redact_source(src);
+        assert!(out.contains("// safe"), "{out}");
+        assert!(!out.contains("获取"), "{out}");
     }
 }

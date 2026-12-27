@@ -58,6 +58,27 @@ static GRAMMAR: std::sync::LazyLock<std::collections::HashMap<&str, &str>> =
             .collect()
     });
 
+/// Relative clauses keep a descriptive test phrase. Skip adverbs so
+/// `where exactly does` remains an implementation question.
+fn relative_clause_after(rest: &str) -> bool {
+    let mut rest = rest.trim_start();
+    if !rest.chars().next().is_some_and(char::is_alphabetic) {
+        return false;
+    }
+    loop {
+        let (len, tag) = token(rest);
+        if tag == "aux" {
+            return false;
+        }
+        let next = rest[len..].trim_start();
+        if next.chars().next().is_some_and(char::is_alphabetic) && token(next).1 == "aux" {
+            rest = next;
+            continue;
+        }
+        return rest.chars().next().is_some_and(char::is_alphabetic);
+    }
+}
+
 pub(super) fn token(text: &str) -> (usize, &'static str) {
     let first = text.chars().next().unwrap();
     if super::han(first) {
@@ -115,12 +136,7 @@ impl Analysis {
             // An auxiliary before the subject instead starts an interrogative.
             let attached_test_relative = matches!(part, "where" | "wherein" | "when")
                 && test_end.is_some_and(|stop| text[stop..i].chars().all(char::is_whitespace))
-                && text[end..]
-                    .trim_start()
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_alphabetic)
-                && token(text[end..].trim_start()).1 != "aux";
+                && relative_clause_after(text[end..].trim_start());
             if tag == "cc"
                 || (tag == "relative" && !modal)
                 || part.starts_with([
@@ -855,6 +871,7 @@ mod tests {
         }
         for text in [
             "In the journal test where does the worker flush?",
+            "In the journal test where exactly does the worker flush?",
             "Journal tests, when is the clock initialized?",
             "In the journal test which method flushes the batch?",
         ] {

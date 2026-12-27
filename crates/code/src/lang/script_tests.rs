@@ -233,12 +233,43 @@ pub(crate) fn registrations<'tree>(
             };
             output.insert(call.id(), name);
             if let Some(param) = first_parameter(callback)
-                && !mutations.contains(text(param, src))
                 && let Some(body) = field(callback, "body", "statement_block")
+                && !mutation_names(body, src).contains(text(param, src))
             {
                 candidates.push((body, Some(text(param, src))));
             }
         }
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::registrations;
+    use crate::imports::Import;
+    use tree_sitter::Parser;
+
+    #[test]
+    fn callback_mutation_is_scoped_to_its_own_binding() {
+        let src = "import { test } from 'node:test';\ntest('a', t => { t.test('child', () => normalize()); });\ntest('b', t => { t = other; });\n";
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_javascript::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(src, None).unwrap();
+        let found = registrations(
+            tree.root_node(),
+            src,
+            &[Import {
+                local: "test".into(),
+                original: "test".into(),
+                module: "node:test".into(),
+                line: 1,
+            }],
+        );
+        let titles: Vec<_> = found.values().map(|node| &src[node.byte_range()]).collect();
+        assert!(titles.contains(&"a"), "{titles:?}");
+        assert!(titles.contains(&"child"), "{titles:?}");
+        assert!(titles.contains(&"b"), "{titles:?}");
+    }
 }

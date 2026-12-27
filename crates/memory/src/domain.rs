@@ -89,6 +89,8 @@ pub enum State {
     Revoked,
     Stale,
     Expired,
+    /// Approved, but `valid_from` is still after the query time.
+    Future,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

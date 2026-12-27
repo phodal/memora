@@ -604,7 +604,25 @@ impl MemoraService {
         now: i64,
         limit_tokens: Option<usize>,
     ) -> Result<TaskContext> {
-        let (mut page, delivery) = self.prepare_task_context(request, nav, now, limit_tokens)?;
+        self.task_for_with_source_format(channel, request, nav, now, limit_tokens, false)
+    }
+
+    pub fn task_for_with_source_format(
+        &self,
+        channel: crate::Channel,
+        request: TaskRequest<'_>,
+        nav: &mut NavigationSession,
+        now: i64,
+        limit_tokens: Option<usize>,
+        locations_only: bool,
+    ) -> Result<TaskContext> {
+        let (mut page, delivery) = self.prepare_task_context_with_source_format(
+            request,
+            nav,
+            now,
+            limit_tokens,
+            locations_only,
+        )?;
         if request.workspace == "default"
             && !delivery.has_local_candidate
             && let Some(plan) = self.shared_selection(channel, request.query, now, request.semantic)

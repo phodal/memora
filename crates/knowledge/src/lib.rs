@@ -576,4 +576,80 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn non_adr_decision_docs_do_not_approve_rejected_or_context_headings() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::create_dir_all(root.join("docs/design"))?;
+        fs::write(
+            root.join("docs/design/queue.md"),
+            "# Queue storage\n\nStatus: Accepted\n\n## Context\n\nThe queue needs durable writes.\n\n## Decision\n\nUse PostgreSQL.\n\n## Rejected alternatives\n\nUse Redis.\n\n## Alternatives\n\nUse SQLite.\n",
+        )?;
+        let memory = MemoryStore::open(":memory:", root)?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 1)?;
+        let nodes = store.nodes(true, 1)?;
+        let decision = nodes
+            .iter()
+            .find(|n| n.path.as_deref() == Some("docs/design/queue.md") && n.name == "Decision")
+            .expect("decision heading");
+        assert_eq!(decision.kind, NodeKind::Decision);
+        assert_eq!(decision.provenance.review_state, ReviewState::Approved);
+        for heading in ["Context", "Rejected alternatives", "Alternatives"] {
+            let node = nodes
+                .iter()
+                .find(|n| n.path.as_deref() == Some("docs/design/queue.md") && n.name == heading)
+                .unwrap_or_else(|| panic!("{heading}"));
+            assert_ne!(node.kind, NodeKind::Decision, "{heading}");
+            assert_ne!(
+                node.provenance.review_state,
+                ReviewState::Approved,
+                "{heading}"
+            );
+        }
+        assert!(
+            store
+                .search("Use Redis", false, 8, 1)?
+                .iter()
+                .all(|n| n.summary.contains("Use Redis") == false
+                    || n.provenance.review_state != ReviewState::Approved)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_promotes_memory_nodes_once_the_time_gate_opens() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        write_project(dir.path());
+        let mut memory = MemoryStore::open(":memory:", dir.path())?;
+        let id = memory.propose(
+            "local",
+            Proposal {
+                kind: Kind::Decision,
+                content: "Future ledger retry identity waits for its gate".into(),
+                topic: None,
+                valid_until: None,
+                replaces: None,
+            },
+            1,
+        )?;
+        memory.review(id, Review::Approve, "local", 200)?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 100)?;
+        let pending = store
+            .nodes(true, 100)?
+            .into_iter()
+            .find(|n| n.memory_id == Some(id))
+            .expect("extracted before valid_from");
+        assert_ne!(pending.provenance.review_state, ReviewState::Approved);
+        build(&store, 200)?;
+        let live = store
+            .search("Future ledger retry identity", false, 8, 200)?
+            .into_iter()
+            .find(|n| n.memory_id == Some(id))
+            .expect("gate opened");
+        assert_eq!(live.provenance.review_state, ReviewState::Approved);
+        Ok(())
+    }
 }
