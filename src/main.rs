@@ -800,6 +800,26 @@ fn main() -> Result<()> {
             )?;
             output(service.loci(id)?)
         }
+        Command::RecommendDependencies {
+            id,
+            path,
+            stable_id,
+            symbol,
+            limit,
+        } => {
+            let limit = limit.clamp(1, 3);
+            let report = match (id, path.as_deref()) {
+                (Some(id), None) => service.recommend_memory_dependencies(id, limit)?,
+                (None, Some(path)) => service.recommend_locus_dependencies(
+                    path,
+                    stable_id.as_deref(),
+                    symbol.as_deref(),
+                    limit,
+                )?,
+                _ => anyhow::bail!("provide exactly one of --id or --path"),
+            };
+            output(report)
+        }
         Command::Hook { .. } => Ok(()),
     }
 }

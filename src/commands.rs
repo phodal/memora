@@ -516,6 +516,19 @@ pub(super) enum Command {
         #[arg(long)]
         signature: Option<String>,
     },
+    /// Preview resolved code dependencies for a memory or explicit locus.
+    RecommendDependencies {
+        #[arg(long, conflicts_with = "path")]
+        id: Option<i64>,
+        #[arg(long, conflicts_with = "id")]
+        path: Option<String>,
+        #[arg(long)]
+        stable_id: Option<String>,
+        #[arg(long)]
+        symbol: Option<String>,
+        #[arg(long, default_value_t = 3)]
+        limit: usize,
+    },
     /// Silent harness hooks for coding agents.
     Hook {
         /// Opt this hook into matching rules granted to its project and channel.

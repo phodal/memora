@@ -48,6 +48,37 @@ mod catalog {
     }
 
     #[test]
+    fn common_tool_actions_get_deterministic_chinese_aliases() {
+        let index = Index::new(vec![
+            tool(
+                "memory.search",
+                "Search memories",
+                "Find approved memories",
+                true,
+            ),
+            tool(
+                "memory.recall",
+                "Recall memories",
+                "Recall approved memories",
+                true,
+            ),
+            tool("memory.store", "Store memory", "Propose a memory", false),
+        ]);
+        assert_eq!(
+            index.search("搜索记忆").names.first(),
+            Some(&"memory.search")
+        );
+        assert_eq!(
+            index.search("召回记忆").names.first(),
+            Some(&"memory.recall")
+        );
+        assert_eq!(
+            index.search("保存记忆").names.first(),
+            Some(&"memory.store")
+        );
+    }
+
+    #[test]
     fn only_supplied_metadata_can_link_a_phrase_to_a_name() {
         for (first, second) in [
             ("memory.verify", "delta.scan"),

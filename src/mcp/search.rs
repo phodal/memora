@@ -139,6 +139,50 @@ fn schema_text(schema: &serde_json::Map<String, Value>) -> String {
     words.join(" ")
 }
 
+fn bilingual_aliases(name: &str, read_only: bool) -> Vec<String> {
+    let mut action = Vec::new();
+    let mut object = Vec::new();
+    for part in name.split(['.', '_', '-']) {
+        match part.to_ascii_lowercase().as_str() {
+            "search" => action.push("搜索"),
+            "recall" => action.push("召回"),
+            "list" => action.push("列出"),
+            "get" | "show" | "inspect" | "read" => action.push("查看"),
+            "query" => action.push("查询"),
+            "verify" => action.push("验证"),
+            "explain" => action.push("解释"),
+            "neighbors" | "callers" => action.push("查找调用关系"),
+            "history" => action.push("历史"),
+            "store" | "save" => action.push("保存"),
+            "update" => action.push("更新"),
+            "create" | "record" => action.push("创建"),
+            "bind" => action.push("绑定"),
+            "approve" | "accept" => action.push("批准"),
+            "reject" | "dismiss" => action.push("拒绝"),
+            "delete" | "remove" => action.push("删除"),
+            "memory" => object.push("记忆"),
+            "knowledge" | "domain" => object.push("知识"),
+            "code" => object.push("代码"),
+            "tool" => object.push("工具"),
+            "session" | "handoff" => object.push("会话"),
+            "checkpoint" => object.push("检查点"),
+            "project" | "workspace" => object.push("项目"),
+            "dependency" | "dependencies" => object.push("依赖"),
+            "graph" => object.push("关系图"),
+            _ => {}
+        }
+    }
+    let mut aliases = Vec::new();
+    if !action.is_empty() || !object.is_empty() {
+        aliases.push(format!("{}{}", action.join(""), object.join("")));
+        aliases.push(format!("{}{}", object.join(""), action.join("")));
+    }
+    let _ = read_only;
+    aliases.sort();
+    aliases.dedup();
+    aliases
+}
+
 impl Index {
     pub fn new(tools: Vec<Tool>) -> Self {
         Self::build(tools, None, None, None, None)
@@ -195,7 +239,13 @@ impl Index {
                     .as_deref()
                     .map(schema_text)
                     .unwrap_or_default(),
-                queries: vec![],
+                queries: bilingual_aliases(
+                    &tool.name,
+                    tool.annotations
+                        .as_ref()
+                        .and_then(|a| a.read_only_hint)
+                        .unwrap_or(false),
+                ),
             };
             if let Some(generator) = &mut expansion {
                 doc.queries = generator.queries(&doc)?;

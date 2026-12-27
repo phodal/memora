@@ -10,6 +10,8 @@ pub(super) struct Definition {
     consensus: bool,
     scoped: bool,
     test_passage: bool,
+    lexical_rank: Option<usize>,
+    owner_score: i8,
     start: usize,
     end: usize,
 }
@@ -30,10 +32,37 @@ impl Definition {
             consensus: false,
             scoped: false,
             test_passage: true,
+            lexical_rank: None,
+            owner_score: 0,
             start,
             end,
         }
     }
+}
+
+fn owner_role_score(query: &str, name: &str) -> i8 {
+    let Some((owner, _)) = name.rsplit_once("::") else {
+        return 0;
+    };
+    let owner = owner
+        .rsplit("::")
+        .next()
+        .unwrap_or(owner)
+        .to_ascii_lowercase();
+    let query = query.to_ascii_lowercase();
+    let mut score = 0;
+    for (start, _) in query.match_indices(&owner) {
+        let from = start.saturating_sub(32);
+        let to = (start + owner.len() + 32).min(query.len());
+        let context = &query[from..to];
+        if context.contains("receiver") {
+            score += 3;
+        }
+        if context.contains("wrapper") {
+            score -= 3;
+        }
+    }
+    score
 }
 
 pub(super) fn ranked(
@@ -94,6 +123,8 @@ pub(super) fn ranked(
                     consensus: false,
                     scoped: false,
                     test_passage: false,
+                    lexical_rank: hit.lexical_rank,
+                    owner_score: owner_role_score(q, &loc.name),
                     start,
                     end,
                 });
@@ -104,6 +135,8 @@ pub(super) fn ranked(
                 consensus: index == 0 && consensus,
                 scoped: false,
                 test_passage: false,
+                lexical_rank: hit.lexical_rank,
+                owner_score: owner_role_score(q, &loc.name),
                 start: loc.start,
                 end: loc.end,
             })
@@ -160,6 +193,24 @@ pub(super) fn ranked(
         for (next, i) in (1..).zip(peers.into_iter().filter(|&i| i != 0)) {
             ranked[next..=i].rotate_right(1);
         }
+    }
+    // Preserve a first-place lexical definition when graph expansion has
+    // interleaved lower-confidence companions ahead of it. The lexical rank
+    // is already computed from the verified current-source index, so this is
+    // a general evidence tie-break rather than a repository-specific rule.
+    if let Some(index) = ranked
+        .iter()
+        .position(|definition| definition.lexical_rank == Some(1))
+        .filter(|index| *index > 0)
+    {
+        ranked[0..=index].rotate_right(1);
+    }
+    if let Some(index) = ranked
+        .iter()
+        .position(|definition| definition.owner_score > 0)
+        .filter(|index| *index > 0)
+    {
+        ranked[0..=index].rotate_right(1);
     }
     // A type can win retrieval before any of its methods. Carry that
     // scope into source packing so sibling implementations from other
@@ -599,6 +650,8 @@ mod tests {
                     consensus: false,
                     scoped: false,
                     test_passage: false,
+                    lexical_rank: None,
+                    owner_score: 0,
                     start,
                     end,
                 })

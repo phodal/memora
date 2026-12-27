@@ -350,6 +350,34 @@ pub(super) struct Id {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct DependencyQuery {
+    /// Existing memory whose bound code loci should be used as entries.
+    pub(super) id: Option<i64>,
+    /// Project-relative entry path when recommending before a memory is bound.
+    pub(super) path: Option<String>,
+    pub(super) stable_id: Option<String>,
+    pub(super) symbol: Option<String>,
+    pub(super) limit: Option<usize>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DependencyBinding {
+    pub(super) path: String,
+    pub(super) stable_id: Option<String>,
+    pub(super) symbol: Option<String>,
+    pub(super) body_hash: Option<String>,
+    pub(super) file_digest: Option<String>,
+    pub(super) signature: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BindDependencies {
+    pub(super) id: i64,
+    #[serde(default)]
+    pub(super) dependencies: Vec<DependencyBinding>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Update {
     pub(super) id: i64,
     pub(super) content: String,

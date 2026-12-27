@@ -7,6 +7,10 @@ pub(super) fn trace_enabled() -> bool {
     std::env::var("MEMORA_TASK_TRACE").as_deref() == Ok("1")
 }
 
+fn task_switch(name: &str) -> bool {
+    std::env::var(name).as_deref() != Ok("0")
+}
+
 struct Snapshot {
     tree: TrackedTree,
     allowed: HashSet<String>,
@@ -117,6 +121,33 @@ impl TaskPlan {
             self.files.len(),
             self.order.len(),
         )
+    }
+
+    /// Bounded planner diagnostics used by offline evaluations. The values are
+    /// counts only and never include source text or query contents.
+    pub fn diagnostics(&self) -> serde_json::Value {
+        let mut origins = std::collections::BTreeMap::<&'static str, usize>::new();
+        for evidence in self.plan.items.iter().chain(self.plan.trace_items.iter()) {
+            let name = match evidence.origin {
+                Origin::Search => "search",
+                Origin::Companion => "companion",
+                Origin::Graph => "graph",
+                Origin::Supplement => "supplement",
+                Origin::Explicit => "explicit",
+            };
+            *origins.entry(name).or_default() += 1;
+        }
+        serde_json::json!({
+            "candidate_files": self.source_counts().0,
+            "candidate_intervals": self.source_counts().1,
+            "selected_files": self.files.len(),
+            "selected_lines": self.order.len(),
+            "origins": origins,
+            "abstained": self.abstained,
+            "candidate_expansion": task_switch("MEMORA_TASK_CANDIDATE_EXPANSION"),
+            "cross_file_evidence": task_switch("MEMORA_TASK_CROSS_FILE_EVIDENCE"),
+            "low_confidence_abstention": task_switch("MEMORA_TASK_ABSTAIN"),
+        })
     }
 
     /// Prefer a complete final block. A single oversized block still admits
@@ -239,6 +270,7 @@ impl TaskPlan {
             page.entries.iter().map(|f| f.ranges.len()).sum::<usize>() <= 256,
             "too many source intervals"
         );
+        let diagnostics = self.diagnostics();
         let report = if let Some(snapshot) = self.snapshot {
             snapshot.verify(&self.plan.project, self.plan.head.as_deref())?;
             session.task_checks = snapshot.checks;
@@ -260,7 +292,8 @@ impl TaskPlan {
             let trace = serde_json::json!({
                 "paths": paths, "candidates": candidates,
                 "definitions": self.functions.iter().map(definitions::Definition::coordinates).collect::<Vec<_>>(),
-                "packed": self.order, "selected": [selection.start,selection.end]
+                "packed": self.order, "selected": [selection.start,selection.end],
+                "diagnostics": diagnostics
             });
             use std::io::Write;
             let _ = writeln!(std::io::stderr().lock(), "memora.task {trace}");
@@ -384,7 +417,11 @@ impl NavigationSession {
         let mut abstained = false;
         let result = if allowed.iter().any(|p| TrackedTree::supports(Path::new(p))) {
             let mut result = index.search(q, 32, semantic, &[])?;
-            if !structural && history_path.is_none() && relevance::abstain(q, &result, allowed) {
+            if task_switch("MEMORA_TASK_ABSTAIN")
+                && !structural
+                && history_path.is_none()
+                && relevance::abstain(q, &result, allowed)
+            {
                 result.hits.clear();
                 abstained = true;
             } else {
@@ -451,7 +488,16 @@ impl NavigationSession {
                 &mut boundaries,
             )
         } else {
-            let seeds = plan.collect(&index, &prompt, q, allowed, result.as_ref(), true)?;
+            let seeds = plan.collect(
+                &index,
+                &prompt,
+                q,
+                allowed,
+                result.as_ref(),
+                true,
+                task_switch("MEMORA_TASK_CANDIDATE_EXPANSION"),
+                task_switch("MEMORA_TASK_CROSS_FILE_EVIDENCE"),
+            )?;
             if !source_first {
                 plan.focus(&prompt);
                 if result.as_ref().is_some_and(|r| !r.literal_only) {
@@ -562,6 +608,9 @@ mod tests {
         };
         let counts = task.source_counts();
         assert_eq!(counts.1, 0);
+        let diagnostics = task.diagnostics();
+        assert_eq!(diagnostics["candidate_intervals"], 0);
+        assert!(diagnostics["candidate_expansion"].as_bool().unwrap());
         task.plan.trace_items.push(Evidence {
             file: 0,
             start: 1,

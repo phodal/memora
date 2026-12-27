@@ -66,6 +66,7 @@ fn read_handler(name: &str) -> Option<ReadHandler> {
     }
     Some(match name {
         "memory.list" => |s, a| s.list(parse(a)?),
+        "memory.recommend_dependencies" => |s, a| s.recommend_dependencies(parse(a)?),
         "code.def" => |s, a| s.code_def(parse(a)?),
         "code.explain" => |s, a| s.code_explain(parse(a)?),
         "code.neighbors" => |s, a| s.code_neighbors(parse(a)?),

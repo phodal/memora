@@ -54,6 +54,7 @@ mod applicability;
 mod checkpoint_ops;
 mod context_pack;
 mod continue_ops;
+mod dependencies;
 mod distill;
 mod drift;
 mod graph;
@@ -91,6 +92,7 @@ use std::path::Path;
 
 pub use checkpoint_ops::{CheckpointCreate, CheckpointExport, CheckpointExportOutput};
 pub use continue_ops::{ContinuePack, ContinueRequest, ContinueSource};
+pub use dependencies::{DependencyRecommendation, DependencySuggestion};
 pub use distill::{
     DistillCandidate, DistillEvidence, DistillReport, redact_pending as redact_pending_candidates,
 };
@@ -536,7 +538,11 @@ impl MemoraService {
                 })?;
         pack.note_memory_conflicts(conflicts);
         self.attach_pack_drift(&mut pack, now)?;
-        pack.rebudget_after_injection_with_format(format)?;
+        if matches!(format, PackFormat::Full) {
+            pack.rebudget_after_injection()?;
+        } else {
+            rebudget_pack(&mut pack, format)?;
+        }
         let head = hook::head_commit(self.project());
         for item in &pack.memory_context {
             let m = self.store.explain(item.id, now)?.memory;
@@ -646,6 +652,24 @@ impl MemoraService {
         let _ = self.graph_sync(now);
         let _ = lifecycle::refresh(&self.store, now);
         Ok(())
+    }
+
+    pub fn recommend_memory_dependencies(
+        &self,
+        memory_id: i64,
+        limit: usize,
+    ) -> Result<DependencyRecommendation> {
+        dependencies::recommend_for_memory(self, memory_id, limit)
+    }
+
+    pub fn recommend_locus_dependencies(
+        &self,
+        path: &str,
+        stable_id: Option<&str>,
+        symbol_name: Option<&str>,
+        limit: usize,
+    ) -> Result<DependencyRecommendation> {
+        dependencies::recommend_for_locus(self, path, stable_id, symbol_name, limit)
     }
 
     pub fn verify(&self, actor: &str, now: i64) -> Result<VerifyReport> {
@@ -905,6 +929,31 @@ impl MemoraService {
     pub fn code_capabilities(&self) -> memora_context::code::Capabilities {
         memora_code::CodeIndex::capabilities()
     }
+}
+
+fn rebudget_pack(pack: &mut ContextPack, format: PackFormat) -> Result<()> {
+    let budget = pack.budget.limit_bytes;
+    let mut size = pack.measure_wire_bytes(format)?;
+    if size <= budget {
+        return Ok(());
+    }
+    pack.budget.truncated = true;
+    pack.coverage.budget_truncated = true;
+    while size > budget && !pack.drift.is_empty() {
+        pack.drift.pop();
+        size = pack.measure_wire_bytes(format)?;
+    }
+    for index in 0..pack.memory_context.len() {
+        while size > budget && !pack.memory_context[index].drift.is_empty() {
+            pack.memory_context[index].drift.pop();
+            size = pack.measure_wire_bytes(format)?;
+        }
+    }
+    anyhow::ensure!(
+        pack.budget.used_bytes <= budget,
+        "context pack exceeds byte budget"
+    );
+    Ok(())
 }
 
 fn redact_reason(reason: &str) -> String {

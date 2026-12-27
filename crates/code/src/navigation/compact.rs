@@ -309,6 +309,8 @@ impl NavigationSession {
             &allowed,
             result.as_ref(),
             o.supplement,
+            std::env::var("MEMORA_TASK_CANDIDATE_EXPANSION").as_deref() != Ok("0"),
+            std::env::var("MEMORA_TASK_CROSS_FILE_EVIDENCE").as_deref() != Ok("0"),
         )?;
         let mut pair = vec![];
         let order = if test_query && result.as_ref().is_some_and(|r| !r.literal_only) {

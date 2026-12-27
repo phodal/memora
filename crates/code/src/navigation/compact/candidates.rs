@@ -25,6 +25,8 @@ impl Plan {
         allowed: &HashSet<String>,
         result: Option<&Results>,
         supplement: bool,
+        expand_candidates: bool,
+        assemble_cross_file: bool,
     ) -> Result<Vec<Seed>> {
         let lower = q.to_ascii_lowercase();
         let tests = ["test", "assert", "测试", "断言"]
@@ -125,10 +127,12 @@ impl Plan {
                 });
             }
             if supplement && !r.literal_only {
-                if index.evidence_pool {
+                if assemble_cross_file && index.evidence_pool {
                     self.related(index, allowed, q, &mut seeds)?;
                 }
-                self.expand(index, allowed, &mut seeds)?;
+                if expand_candidates {
+                    self.expand(index, allowed, &mut seeds)?;
+                }
             }
         }
         if supplement {
@@ -159,7 +163,7 @@ impl Plan {
         if supplement {
             self.pairs(&seeds, &terms, tests);
             self.chains(&seeds, &lower, tests);
-            if result.is_some_and(|r| !r.literal_only) {
+            if expand_candidates && result.is_some_and(|r| !r.literal_only) {
                 self.repair(index, q, report, &seeds, allowed)?;
                 if focus::test_intent(&lower) {
                     self.assertion_paths(index, allowed, &lower)?;

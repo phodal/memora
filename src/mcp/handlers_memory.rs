@@ -187,6 +187,53 @@ impl Server {
             )
         })
     }
+    #[tool(
+        name = "memory.recommend_dependencies",
+        annotations(read_only_hint = true),
+        description = "Preview up to three resolved code dependencies for a memory locus or explicit entry. Suggestions are read-only and must be explicitly bound before recall uses them."
+    )]
+    pub(super) fn recommend_dependencies(
+        &self,
+        Parameters(p): Parameters<DependencyQuery>,
+    ) -> Reply {
+        self.call(|db: &mut MemoraService| {
+            let limit = p.limit.unwrap_or(3).clamp(1, 3);
+            match (p.id, p.path.as_deref()) {
+                (Some(id), None) => db.recommend_memory_dependencies(id, limit),
+                (None, Some(path)) => db.recommend_locus_dependencies(
+                    path,
+                    p.stable_id.as_deref(),
+                    p.symbol.as_deref(),
+                    limit,
+                ),
+                _ => Err(anyhow::anyhow!("provide exactly one of id or path")),
+            }
+        })
+    }
+    #[tool(
+        name = "memory.bind_dependencies",
+        annotations(read_only_hint = false),
+        description = "Bind explicitly confirmed dependency loci to a memory. This is a human-confirmed write and immediately participates in recall-time drift checks."
+    )]
+    fn bind_dependencies(&self, Parameters(p): Parameters<BindDependencies>) -> Reply {
+        self.call(|db: &mut MemoraService| {
+            ensure!(!p.dependencies.is_empty(), "dependencies cannot be empty");
+            for dependency in p.dependencies {
+                db.bind_locus(
+                    p.id,
+                    &memora_memory::CodeLocus {
+                        path: dependency.path,
+                        stable_id: dependency.stable_id.unwrap_or_default(),
+                        symbol_name: dependency.symbol.unwrap_or_default(),
+                        body_hash: dependency.body_hash.unwrap_or_default(),
+                        file_digest: dependency.file_digest.unwrap_or_default(),
+                        signature: dependency.signature.unwrap_or_default(),
+                    },
+                )?;
+            }
+            Ok(db.loci(p.id)?)
+        })
+    }
 
     #[tool(
         name = "memory.verify",
