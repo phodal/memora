@@ -76,7 +76,9 @@ pub fn current_source_ranges(
     task_paths: &[String],
 ) -> Result<Vec<CurrentSourceRange>> {
     const MAX_RANGES: usize = 32;
+    const MAX_RANGE_BYTES: usize = 1024;
     let mut ranges = Vec::new();
+    let mut used_bytes = 0;
     for path in task_paths {
         let patch = git_stdout(
             repo,
@@ -120,6 +122,11 @@ pub fn current_source_ranges(
             let Some(end) = start.checked_add(count - 1) else {
                 continue;
             };
+            let cost = path.len() + 16;
+            if used_bytes + cost > MAX_RANGE_BYTES {
+                return Ok(ranges);
+            }
+            used_bytes += cost;
             ranges.push(CurrentSourceRange {
                 path: path.clone(),
                 start,
