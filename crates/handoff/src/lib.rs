@@ -143,6 +143,7 @@ pub fn render_brief(handoff: &Handoff, workspace: &WorkspaceReport, memory_text:
     brief.push_str("\n## At handoff\n\n");
     brief.push_str("The summary and task state below describe the previous session. Check them against the current workspace.\n\n");
     brief.push_str(&format!("Summary: {}\n\n", handoff.summary));
+    render_source_observation(&mut brief, handoff, workspace);
     push_list(&mut brief, "Decisions", &handoff.decisions);
     push_list(&mut brief, "Pending steps", &handoff.pending_steps);
     push_list(&mut brief, "Blockers", &handoff.blockers);
@@ -154,6 +155,40 @@ pub fn render_brief(handoff: &Handoff, workspace: &WorkspaceReport, memory_text:
         brief.push('\n');
     }
     brief
+}
+
+/// Surface a predecessor's source observation separately from the free-form
+/// summary. The observation is historical evidence. It never supplies the
+/// current source line, which must be read again when the workspace moved.
+fn render_source_observation(
+    brief: &mut String,
+    handoff: &Handoff,
+    workspace: &WorkspaceReport,
+) {
+    let observed = handoff
+        .summary
+        .lines()
+        .find_map(|line| line.strip_prefix("observed_line:").map(str::trim))
+        .filter(|line| !line.is_empty());
+    if observed.is_none() && handoff.changed_files.is_empty() {
+        return;
+    }
+    brief.push_str("## Historical source observation\n\n");
+    brief.push_str("Provenance: predecessor_reported\n");
+    if let Some(path) = handoff.changed_files.first() {
+        brief.push_str(&format!("Path to verify: {path}\n"));
+    }
+    if let Some(observed) = observed {
+        brief.push_str(&format!("Observed line at handoff: {observed}\n"));
+    }
+    if workspace.status != FreshnessStatus::Aligned {
+        brief.push_str(
+            "Current source status: needs_revalidation\nRead the path above before treating the observation as current.\n",
+        );
+    } else {
+        brief.push_str("Current source status: unknown\nVerify the path before relying on the observation.\n");
+    }
+    brief.push('\n');
 }
 
 fn push_list(brief: &mut String, title: &str, items: &[String]) {
@@ -312,6 +347,33 @@ mod tests {
         let created = store.create(padded, 100)?;
         let envelope = export_envelope(&created)?;
         parse_envelope(&serde_json::to_vec(&envelope)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn brief_separates_historical_source_observation_from_current_status() -> Result<()> {
+        let db = open_in_memory()?;
+        let store = HandoffStore::new(&db, "/tmp/project")?;
+        let mut draft = draft();
+        draft.summary = "progress: parser is covered\nobserved_line: return old_value".into();
+        let handoff = store.create(draft, 100)?;
+        let workspace = WorkspaceReport {
+            status: FreshnessStatus::Ahead,
+            local_branch: Some("main".into()),
+            local_head: Some("b".repeat(40)),
+            expected_branch: Some("main".into()),
+            expected_head: Some("a".repeat(40)),
+            expected_base: None,
+            dirty_files: Vec::new(),
+            notes: Vec::new(),
+            committed_delta: None,
+        };
+        let brief = render_brief(&handoff, &workspace, "");
+        assert!(brief.contains("## Historical source observation"));
+        assert!(brief.contains("Provenance: predecessor_reported"));
+        assert!(brief.contains("Path to verify: src/lib.rs"));
+        assert!(brief.contains("Observed line at handoff: return old_value"));
+        assert!(brief.contains("Current source status: needs_revalidation"));
         Ok(())
     }
 }
