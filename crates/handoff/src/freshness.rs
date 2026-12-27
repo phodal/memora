@@ -42,6 +42,97 @@ pub struct CommittedDelta {
     pub omitted_paths: usize,
 }
 
+/// A current-revision line range for a path that changed after the handoff.
+///
+/// This is a locator for the successor's verification read. It carries no
+/// source text and never upgrades a predecessor observation to a current fact.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CurrentSourceRange {
+    pub path: String,
+    pub start: u32,
+    pub end: u32,
+}
+
+impl CurrentSourceRange {
+    pub(crate) fn brief_line(&self) -> String {
+        if self.start == self.end {
+            format!("- {}:{}\n", self.path, self.start)
+        } else {
+            format!("- {}:{}-{}\n", self.path, self.start, self.end)
+        }
+    }
+}
+
+/// Locate added lines for the handoff's changed paths at the current HEAD.
+///
+/// Git's zero-context hunk headers provide stable coordinates without
+/// copying source text into the handoff. Only added or modified files are
+/// considered, and the result is bounded so a large change cannot consume the
+/// resume budget.
+pub fn current_source_ranges(
+    repo: &Path,
+    before: &str,
+    after: &str,
+    task_paths: &[String],
+) -> Result<Vec<CurrentSourceRange>> {
+    const MAX_RANGES: usize = 32;
+    let mut ranges = Vec::new();
+    for path in task_paths {
+        let patch = git_stdout(
+            repo,
+            &[
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--no-color",
+                "--diff-filter=AM",
+                "--unified=0",
+                before,
+                after,
+                "--",
+                path,
+            ],
+        )?;
+        let text = String::from_utf8_lossy(&patch);
+        for line in text.lines() {
+            let Some(rest) = line.strip_prefix("@@ ") else {
+                continue;
+            };
+            let Some((_, current)) = rest.split_once(" +") else {
+                continue;
+            };
+            let Some(spec) = current.split_whitespace().next() else {
+                continue;
+            };
+            let spec = spec.trim_start_matches('+');
+            let (start, count) = spec.split_once(',').unwrap_or((spec, "1"));
+            let Ok(start) = start.parse::<u32>() else {
+                continue;
+            };
+            let Ok(count) = count.parse::<u32>() else {
+                continue;
+            };
+            if start == 0 || count == 0 {
+                continue;
+            }
+            let Some(end) = start.checked_add(count - 1) else {
+                continue;
+            };
+            ranges.push(CurrentSourceRange {
+                path: path.clone(),
+                start,
+                end,
+            });
+            if ranges.len() >= MAX_RANGES {
+                return Ok(ranges);
+            }
+        }
+    }
+    Ok(ranges)
+}
+
 fn committed_delta(
     repo: &Path,
     before: &str,
@@ -292,5 +383,53 @@ fn report(
         dirty_files,
         notes,
         committed_delta: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+
+    fn git(repo: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .output()
+            .expect("git should start");
+        assert!(
+            output.status.success(),
+            "git {:?}: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn current_ranges_follow_added_lines_at_the_successor_head() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["config", "user.email", "memora@example.com"]);
+        git(repo, &["config", "user.name", "Memora"]);
+        fs::write(repo.join("work.rs"), "fn work() {\n    old();\n}\n")?;
+        git(repo, &["add", "--", "work.rs"]);
+        git(repo, &["commit", "-qm", "seed"]);
+        let before = detect_head(repo)?.expect("seed head");
+        fs::write(repo.join("work.rs"), "fn work() {\n    current();\n}\n")?;
+        git(repo, &["add", "--", "work.rs"]);
+        git(repo, &["commit", "-qm", "change"]);
+        let after = detect_head(repo)?.expect("successor head");
+        let ranges = current_source_ranges(repo, &before, &after, &["work.rs".into()])?;
+        assert_eq!(
+            ranges,
+            vec![CurrentSourceRange {
+                path: "work.rs".into(),
+                start: 2,
+                end: 2,
+            }]
+        );
+        Ok(())
     }
 }
