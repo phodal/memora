@@ -9,6 +9,7 @@ pub(super) struct Definition {
     declaration: (usize, usize),
     consensus: bool,
     scoped: bool,
+    test_passage: bool,
     start: usize,
     end: usize,
 }
@@ -28,6 +29,7 @@ impl Definition {
             declaration,
             consensus: false,
             scoped: false,
+            test_passage: true,
             start,
             end,
         }
@@ -91,6 +93,7 @@ pub(super) fn ranked(
                     declaration: (loc.start, loc.end),
                     consensus: false,
                     scoped: false,
+                    test_passage: false,
                     start,
                     end,
                 });
@@ -100,6 +103,7 @@ pub(super) fn ranked(
                 declaration: (loc.start, loc.end),
                 consensus: index == 0 && consensus,
                 scoped: false,
+                test_passage: false,
                 start: loc.start,
                 end: loc.end,
             })
@@ -438,7 +442,11 @@ impl TaskPlan {
             }
             let candidate = &self.functions[index];
             let Definition {
-                file, start, end, ..
+                file,
+                start,
+                end,
+                test_passage,
+                ..
             } = *candidate;
             if start >= end || !(start..=end).all(|n| available.contains(&(file, n))) {
                 continue;
@@ -450,7 +458,12 @@ impl TaskPlan {
             } else {
                 index + 1 + usize::from(promoted.is_some_and(|i| index < i))
             };
-            let byte_cap = remaining_bytes.min(bytes / rank);
+            // Test passages are an independent, query-specific evidence
+            // source. Keep their share bounded without making a late
+            // relevant passage pay an ever-smaller fraction of the budget.
+            // The cap still prevents a long tail from taking the whole page.
+            let share_rank = if test_passage { rank.min(4) } else { rank };
+            let byte_cap = remaining_bytes.min(bytes / share_rank);
             let f = &self.plan.files[file];
             let lines = &f.lines[start - 1..end];
             if includes_source && lines.iter().map(String::len).sum::<usize>() > byte_cap {
@@ -458,7 +471,7 @@ impl TaskPlan {
             }
             let block: Vec<_> = (start..=end).map(|n| (file, n)).collect();
             let (size, cost) = charge(self.plan.render(&block)?)?;
-            if size > byte_cap || tokens.is_some_and(|n| cost > n / rank) {
+            if size > byte_cap || tokens.is_some_and(|n| cost > n / share_rank) {
                 continue;
             }
             if remaining_tokens.is_some_and(|limit| cost > limit) {
@@ -585,6 +598,7 @@ mod tests {
                     declaration: (start, end),
                     consensus: false,
                     scoped: false,
+                    test_passage: false,
                     start,
                     end,
                 })
