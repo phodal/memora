@@ -66,6 +66,21 @@ pub fn intent(hint: &str, q: &str, roles: &str) -> Result<TaskIntent> {
             if kind == "noun" && !TaskPlan::task_head(tail) {
                 continue;
             }
+            // Technical phrases such as "abort reason when ..." describe
+            // behavior in the requested source. Treat a reason/cause as
+            // project history only when its complement is a rationale phrase
+            // ("for ...", "of ...") or the noun closes the request.
+            if role == "why"
+                && kind == "noun"
+                && matches!(form, "reason" | "reasons" | "cause" | "causes")
+                && !tail.trim_start().is_empty()
+                && !matches!(
+                    tail.trim_start().split_whitespace().next(),
+                    Some("for" | "of")
+                )
+            {
+                continue;
+            }
             history |= role == "why";
             rules |= role == "should";
         }
