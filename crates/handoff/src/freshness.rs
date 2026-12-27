@@ -83,6 +83,8 @@ pub fn current_source_ranges(
         let patch = git_stdout(
             repo,
             &[
+                "-c",
+                "core.quotePath=false",
                 "--literal-pathspecs",
                 "diff",
                 "--no-ext-diff",
@@ -101,9 +103,8 @@ pub fn current_source_ranges(
         let mut hunk_path = path.clone();
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("+++ ") {
-                let file = rest.strip_prefix("b/").unwrap_or(rest);
-                if file != "/dev/null" {
-                    hunk_path = file.to_string();
+                if let Some(file) = diff_new_path(rest) {
+                    hunk_path = file;
                 }
                 continue;
             }
@@ -146,6 +147,56 @@ pub fn current_source_ranges(
         }
     }
     Ok(ranges)
+}
+
+fn diff_new_path(header: &str) -> Option<String> {
+    let path = unquote_git_path(header)?;
+    if path == "/dev/null" {
+        return None;
+    }
+    Some(path.strip_prefix("b/").unwrap_or(path.as_str()).to_string())
+}
+
+fn unquote_git_path(raw: &str) -> Option<String> {
+    let raw = raw.strip_suffix('\t').unwrap_or(raw);
+    if !(raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2) {
+        return Some(raw.to_string());
+    }
+    let inner = &raw.as_bytes()[1..raw.len() - 1];
+    let mut out = Vec::with_capacity(inner.len());
+    let mut i = 0;
+    while i < inner.len() {
+        if inner[i] != b'\\' {
+            out.push(inner[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let esc = *inner.get(i)?;
+        i += 1;
+        match esc {
+            b'\\' => out.push(b'\\'),
+            b'"' => out.push(b'"'),
+            b't' => out.push(b'\t'),
+            b'n' => out.push(b'\n'),
+            b'r' => out.push(b'\r'),
+            b'0'..=b'7' => {
+                let mut value = u32::from(esc - b'0');
+                for _ in 0..2 {
+                    match inner.get(i) {
+                        Some(digit @ b'0'..=b'7') => {
+                            value = value * 8 + u32::from(digit - b'0');
+                            i += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                out.push(u8::try_from(value).ok()?);
+            }
+            other => out.push(other),
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 fn committed_delta(
@@ -480,5 +531,60 @@ mod tests {
             "{ranges:?}"
         );
         Ok(())
+    }
+
+    #[test]
+    fn diff_headers_keep_paths_with_spaces_and_quotes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["config", "user.email", "memora@example.com"]);
+        git(repo, &["config", "user.name", "Memora"]);
+        fs::create_dir(repo.join("src"))?;
+        fs::write(repo.join("src/a b.rs"), "fn a() {\n    old();\n}\n")?;
+        fs::write(repo.join("src/quo\"te.rs"), "fn q() {\n    old();\n}\n")?;
+        git(repo, &["add", "--", "src/a b.rs", "src/quo\"te.rs"]);
+        git(repo, &["commit", "-qm", "seed"]);
+        let before = detect_head(repo)?.expect("seed head");
+        fs::write(repo.join("src/a b.rs"), "fn a() {\n    current();\n}\n")?;
+        fs::write(repo.join("src/quo\"te.rs"), "fn q() {\n    current();\n}\n")?;
+        git(repo, &["add", "--", "src/a b.rs", "src/quo\"te.rs"]);
+        git(repo, &["commit", "-qm", "change"]);
+        let after = detect_head(repo)?.expect("successor head");
+        let spaced = current_source_ranges(repo, &before, &after, &["src/a b.rs".into()])?;
+        assert_eq!(
+            spaced,
+            vec![CurrentSourceRange {
+                path: "src/a b.rs".into(),
+                start: 2,
+                end: 2,
+            }]
+        );
+        let quoted = current_source_ranges(repo, &before, &after, &["src/quo\"te.rs".into()])?;
+        assert_eq!(
+            quoted,
+            vec![CurrentSourceRange {
+                path: "src/quo\"te.rs".into(),
+                start: 2,
+                end: 2,
+            }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unquote_git_path_strips_tabs_and_c_escapes() {
+        assert_eq!(
+            unquote_git_path("b/src/a b.rs\t").as_deref(),
+            Some("b/src/a b.rs")
+        );
+        assert_eq!(
+            unquote_git_path("\"b/src/quo\\\"te.rs\"").as_deref(),
+            Some("b/src/quo\"te.rs")
+        );
+        assert_eq!(
+            diff_new_path("\"b/src/quo\\\"te.rs\"").as_deref(),
+            Some("src/quo\"te.rs")
+        );
     }
 }
