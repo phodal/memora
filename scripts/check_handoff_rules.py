@@ -102,7 +102,7 @@ def run(tmp):
             LEFT JOIN code_symbol t ON t.id=c.target
             WHERE f.path='src/mcp/handlers_workflow.rs' AND c.name LIKE '%handoff%' AND c.receiver='db'
         """).fetchall()
-        assert len(calls) == 21 and all(
+        assert len(calls) == 22 and all(
             (target, how, owner) == ("MemoraService::" + name, "imported_impl", "MemoraService")
             for name, target, how, owner in calls), calls
     initial = claims()
