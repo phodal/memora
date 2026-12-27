@@ -1,9 +1,0 @@
-repo	case	mode	strict_pass	source_recalled	relevant_native_read	labeled_path_in_answer	quote_matches_native_response	quote_matches_full_native_line	read_contains_clipped_line	scoped_decision_line_read	labeled_status_line_read	both_scopes_read
-agents	agents-automatic-context-opt-in	baseline	0	0	1	1	0	0	0	1	0	0
-agents	agents-automatic-context-opt-in	candidate	0	1	0	1	0	0	0	0	0	0
-agents	agents-knowledge-provider-budget	candidate	0	1	1	1	0	0	0	1	1	1
-agents	agents-knowledge-provider-budget	baseline	0	0	0	0	0	0	0	0	0	0
-agents	agents-knowledge-admission-order	baseline	0	0	0	0	0	0	0	0	0	0
-agents	agents-knowledge-admission-order	candidate	0	1	1	1	0	0	0	1	1	1
-agents	agents-knowledge-empty-result	candidate	0	1	1	1	0	0	0	0	1	0
-agents	agents-knowledge-empty-result	baseline	0	1	0	1	0	0	0	0	0	0

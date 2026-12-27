@@ -29,16 +29,13 @@ def copy_database(source, destination):
         src.backup(dst)
 
 
-def task_server(binary, project, database, home, extra_options=(),
-                *, env=None, stderr=subprocess.DEVNULL, code=True):
-    code_options = ["--code", "--pin-tool", "code.task"] if code else []
+def task_server(binary, project, database, home):
     process = subprocess.Popen(
         [str(binary), "--project", str(project), "--db", str(database), "--home", str(home),
-         "mcp", *code_options, *extra_options],
+         "mcp", "--code", "--pin-tool", "code.task"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=stderr,
-        env=env,
+        stderr=subprocess.DEVNULL,
         text=True,
     )
     sequence = 0

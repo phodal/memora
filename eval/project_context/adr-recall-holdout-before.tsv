@@ -1,5 +1,0 @@
-repo	language	head	manifest_sha256	case	indexed_current	found_current	expected_current	delivered_inactive	labeled_inactive	other_files	bytes	sources	build_status	duplicate_bytes
-osmates	Swift	f076deecb1f3b0c6fa3a55bc13408d5f41b104f1	dc6f4f50ae30284b938c284d80eccdd251dfd3ef3ab8086bfae381a2bd141932	osmates-reconnect	1	1	1	0	0	2	6753	docs/adr/0007-ipc-contracts-and-wire-format.md,docs/adr/0010-workers-rejoin-a-restarted-daemon.md,docs/adr/0014-machine-bundles.md	ok	2628
-osmates	Swift	f076deecb1f3b0c6fa3a55bc13408d5f41b104f1	dc6f4f50ae30284b938c284d80eccdd251dfd3ef3ab8086bfae381a2bd141932	osmates-save	1	1	1	0	0	1	7407	docs/adr/0011-display-capture-and-input.md,docs/adr/0013-live-snapshots.md	ok	2990
-hatos	C	c107f96592f88ef5c77d3f21891d28759a7c99cd	dc6f4f50ae30284b938c284d80eccdd251dfd3ef3ab8086bfae381a2bd141932	hatos-proposed-browser			0		1				failed	
-hatos	C	c107f96592f88ef5c77d3f21891d28759a7c99cd	dc6f4f50ae30284b938c284d80eccdd251dfd3ef3ab8086bfae381a2bd141932	hatos-proposed-launcher			0		1				failed	

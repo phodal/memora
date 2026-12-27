@@ -1,9 +1,0 @@
-repo	case	mode	strict_pass	source_recalled	relevant_native_read	labeled_path_in_answer	quote_matches_native_response	quote_matches_full_native_line	read_contains_clipped_line
-qianning-agent	qianning-multi-folder-project-group	baseline	0	0	0	0	0	0	0
-qianning-agent	qianning-multi-folder-project-group	candidate	0	1	0	0	0	0	0
-qianning-agent	qianning-bundled-fonts	candidate	0	1	0	1	0	0	0
-qianning-agent	qianning-bundled-fonts	baseline	0	0	0	0	0	0	0
-qianning-agent	qianning-settings-destination-count	baseline	0	1	0	1	0	0	0
-qianning-agent	qianning-settings-destination-count	candidate	0	1	0	1	0	0	0
-qianning-agent	qianning-in-window-menu	candidate	0	1	0	1	0	0	0
-qianning-agent	qianning-in-window-menu	baseline	0	1	0	1	0	0	0

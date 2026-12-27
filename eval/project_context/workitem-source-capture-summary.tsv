@@ -1,3 +1,0 @@
-mode	timelines	unique_model_sessions_across_experiment	selected_read	predecessor_grounded	predecessor_valid	captured_source	capture_hits	recovery_hits	recovered_prior_line	recovered_current_line	copied_current_as_history	validation_claimed_current	successor_grounded	strict	valid	input_tokens	output_tokens	tool_bytes	resume_bytes	turns	median_successor_ms
-reported	15	45	15	15	15	13	133	148	13	0	0	0	0	0	15	21876	3599	16701	16701	30	3244.07
-tool_event	15	45	15	15	15	15	135	150	15	0	0	0	0	0	15	22572	3612	17841	17841	30	3508.83

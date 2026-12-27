@@ -1,3 +1,0 @@
-repo	language	before	after	mode	witnessed	delivered	exact_location	exact_native_bytes	locator_bytes
-execa	JavaScript	be1d70ffafc0d6af62d2a1af723a317e20752842	c2f5edf6febc726bceba2e1c5bf40635dca3106a	baseline	1	0	0	0	0
-execa	JavaScript	be1d70ffafc0d6af62d2a1af723a317e20752842	c2f5edf6febc726bceba2e1c5bf40635dca3106a	candidate	1	1	1	1	50
