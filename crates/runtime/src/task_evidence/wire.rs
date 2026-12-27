@@ -280,6 +280,7 @@ mod tests {
             evidence: vec![],
             review: None,
             protected_pairs: 0,
+            conflicts: vec![],
         };
         let value = to_value(&envelope).unwrap();
         assert_eq!(

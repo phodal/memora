@@ -835,6 +835,8 @@ mod tests {
             omitted_lines: 0,
             omitted: 0,
             coverage: "evidence".into(),
+            shared_context: vec![],
+            conflicts: vec![],
             evidence: vec![
                 json!({"source":"code","path":"a.py","start":30,"end":31,"handle":"a-low"}),
                 json!({"source":"approved_memory","id":7}),
