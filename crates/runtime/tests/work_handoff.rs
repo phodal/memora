@@ -1,7 +1,9 @@
 use anyhow::Result;
+#[cfg(feature = "code")]
+use memora_handoff::HistoricalSourceRead;
 use memora_handoff::{
-    ContextRequestInput, HandoffResult, HistoricalSourceRead, HistoricalValidation, PrepareRequest,
-    ProgressInput, SessionRefInput, TargetInput, ValidationSourceState, ValidationSourcesOmitted,
+    ContextRequestInput, HandoffResult, HistoricalValidation, PrepareRequest, ProgressInput,
+    SessionRefInput, TargetInput, ValidationSourceState, ValidationSourcesOmitted,
     WorkHandoffStatus, WorkItemInput,
 };
 use memora_memory::{Kind, Proposal, Review, State};
@@ -34,6 +36,7 @@ fn init_repo(dir: &Path) {
     git(dir, &["commit", "-q", "-m", "seed"]);
 }
 
+#[cfg(feature = "code")]
 #[test]
 fn source_reads_seal_only_exact_historical_ranges_and_survive_refresh() -> Result<()> {
     let dir = tempfile::tempdir()?;
