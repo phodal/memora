@@ -8,6 +8,15 @@ use memora_knowledge::{
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path};
 
+#[derive(Clone, Copy, Debug, Default)]
+pub enum PackFormat {
+    #[default]
+    Full,
+    Compact,
+}
+
+pub const COMPACT_PACK_SCHEMA: &str = "memora.context-pack-compact/v1";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PackRequest {
     pub query: String,
@@ -218,6 +227,11 @@ impl ContextEngine<'_> {
         hits.sort_by_key(|n| !n.is_code_claim());
         hits.truncate(12);
         Ok(hits)
+    }
+
+    /// Current-only domain seeds share the default search lifecycle filters.
+    pub fn domain_matches_current(&self, request: &PackRequest, now: i64) -> Result<Vec<Node>> {
+        self.domain_matches(request, now)
     }
 
     pub fn context_pack(&self, request: &PackRequest, now: i64) -> Result<ContextPack> {

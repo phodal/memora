@@ -110,6 +110,7 @@ impl Server {
                     .and_then(|pack| pack.compact_wire())
             } else {
                 db.context_pack(&request, now())
+                    .and_then(|pack| serde_json::to_value(pack).map_err(Into::into))
             }
         })
     }
