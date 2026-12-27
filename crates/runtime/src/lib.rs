@@ -462,6 +462,28 @@ impl MemoraService {
         )
     }
 
+    /// Compatibility wrapper for callers that only want currently applicable
+    /// memory anchors. The explicit `active_only` argument on [`Self::anchored`]
+    /// remains the canonical API.
+    pub fn current_anchored(
+        &self,
+        path: Option<&str>,
+        stable_id: Option<&str>,
+        symbol: Option<&str>,
+        now: i64,
+    ) -> Result<Vec<AnchoredMemory>> {
+        let anchors = self.anchored(path, stable_id, symbol, true, now)?;
+        let mut current = Vec::with_capacity(anchors.len());
+        for anchor in anchors {
+            if applicability::evaluate(self, anchor.memory_id, now)?.applicability
+                != memora_memory::Applicability::Stale
+            {
+                current.push(anchor);
+            }
+        }
+        Ok(current)
+    }
+
     pub fn knowledge_query(
         &self,
         query: &str,
