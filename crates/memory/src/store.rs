@@ -28,6 +28,7 @@ macro_rules! scope {
         concat!(
             "WITH scoped AS (
  SELECT *,CASE
+ WHEN state IN ('active','pending','source') AND valid_from IS NOT NULL AND valid_from>?2 THEN 'future'
  WHEN state IN ('active','pending','source') AND (sources=0 OR missing_support) THEN 'stale'
  WHEN state IN ('active','pending') AND valid_until<=?2 THEN 'expired'
  ELSE state END AS status FROM ",
