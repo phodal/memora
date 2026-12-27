@@ -95,6 +95,7 @@ impl Analysis {
         let mut negated = false;
         let mut test_end = None;
         let mut test_target = false;
+        let mut test_relative = false;
         let mut nominal = false;
         let mut adposition = false;
         let mut modal = false;
@@ -133,6 +134,7 @@ impl Analysis {
                 modal = true;
             } else if matches!(tag, "wh" | "wh-det")
                 && !attached_test_relative
+                && !test_relative
                 && !negated
                 && result.question.is_none()
             {
@@ -146,6 +148,31 @@ impl Analysis {
             }
             if !part.trim().is_empty() {
                 adposition = tag == "adp";
+            }
+            // A phrase such as “the test that checks ...” names the test
+            // itself. The compact grammar table does not annotate every
+            // relative marker, so preserve the test intent explicitly.
+            let immediately_after_test =
+                test_end.is_some_and(|stop| text[stop..i].trim().is_empty());
+            let next = text[end..].trim_start();
+            let next_end = next.find(char::is_whitespace).unwrap_or(next.len());
+            let next_word = next[..next_end]
+                .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’')
+                .to_ascii_lowercase();
+            let which_relative = part.eq_ignore_ascii_case("which")
+                && immediately_after_test
+                && (next_word.ends_with('s')
+                    || next_word.ends_with("ed")
+                    || next_word.ends_with("ing"));
+            let participial_relative =
+                immediately_after_test && part.to_ascii_lowercase().ends_with("ing");
+            if test_end.is_some()
+                && (attached_test_relative
+                    || part.eq_ignore_ascii_case("that")
+                    || which_relative
+                    || participial_relative)
+            {
+                test_relative = true;
             }
             let role = match tag {
                 "test" => {
@@ -203,6 +230,7 @@ impl Analysis {
         if let (Some(stop), Some((pivot, _))) = (test_end, result.question)
             && stop <= pivot
             && !test_target
+            && !test_relative
             && !result.intent.has(Intent::CALLERS)
         {
             result.anchor_end = Some(stop);
@@ -842,6 +870,26 @@ mod tests {
             assert_eq!(query.intent, Intent::IMPLEMENTATION, "{text}");
             assert!(query.anchor_end.is_some(), "{text}");
         }
+    }
+
+    #[test]
+    fn test_relative_clauses_keep_test_intent() {
+        for text in [
+            "Find the test that checks a weak entity tag yields a complete response even when the requested If-Range tag text matches.",
+            "Find the test which checks a weak entity tag yields a complete response even when the requested If-Range tag text matches.",
+            "Find the test checking that a read-only filesystem wrapper rejects renaming and recursively removing an existing directory.",
+            "Find the test showing a custom content-type parser is visible to a grandchild plugin without becoming visible to the root.",
+            "Find the incremental ignore test showing that explicitly unignored dotfiles and dot-directories are allowed despite hidden filtering.",
+            "Find the test where map rejects as soon as iteration throws but already queued mapping functions still run to completion.",
+        ] {
+            let query = Query::parse(text);
+            assert_eq!(query.intent, Intent::TESTS, "{text}");
+            assert_eq!(query.anchor_end, None, "{text}");
+        }
+        assert_eq!(
+            Query::parse("Which test calls the invoice backend?").intent,
+            Intent::TESTS
+        );
     }
 
     #[test]
