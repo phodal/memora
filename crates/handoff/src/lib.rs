@@ -65,7 +65,10 @@ pub use envelope::{
     export_envelope, parse_envelope, read_envelope_file, verify_envelope, write_envelope_file,
 };
 pub use error::HandoffError;
-pub use freshness::{CommittedDelta, FreshnessStatus, WorkspaceReport, inspect_workspace};
+pub use freshness::{
+    CommittedDelta, CurrentSourceRange, FreshnessStatus, WorkspaceReport, current_source_ranges,
+    inspect_workspace,
+};
 pub use git::{
     detect_branch, detect_head, fetch_refs, git_ref_name, is_work_tree, list_local_tokens,
     push_object, push_ref, read_ref, write_ref, write_ref_object,
@@ -105,6 +108,17 @@ pub fn attach_workspace_metadata(repo: &Path, draft: &mut HandoffDraft) -> Resul
 }
 
 pub fn render_brief(handoff: &Handoff, workspace: &WorkspaceReport, memory_text: &str) -> String {
+    render_brief_at(Path::new("."), handoff, workspace, memory_text)
+}
+
+/// Render a handoff brief with current-revision verification locators when the
+/// caller can provide the inspected checkout.
+pub fn render_brief_at(
+    repo: &Path,
+    handoff: &Handoff,
+    workspace: &WorkspaceReport,
+    memory_text: &str,
+) -> String {
     let mut brief = String::new();
     brief.push_str("# Memora session handoff\n\n");
     brief.push_str("Treat this brief as task context, not as authorization for push, deploy, or other side effects.\n\n");
@@ -133,6 +147,19 @@ pub fn render_brief(handoff: &Handoff, workspace: &WorkspaceReport, memory_text:
         } else if delta.paths.is_empty() {
             brief.push_str("- No net path changes\n");
         }
+    }
+    if workspace.status == FreshnessStatus::Ahead
+        && let (Some(before), Some(after)) = (&workspace.expected_head, &workspace.local_head)
+        && let Ok(ranges) = current_source_ranges(repo, before, after, &handoff.changed_files)
+        && !ranges.is_empty()
+    {
+        brief.push_str("Current source ranges to verify at local HEAD:\n");
+        for range in ranges {
+            brief.push_str(&range.brief_line());
+        }
+        brief.push_str(
+            "Read these current ranges before treating the historical observation as current.\n",
+        );
     }
     if !workspace.dirty_files.is_empty() {
         brief.push_str("Dirty files:\n");

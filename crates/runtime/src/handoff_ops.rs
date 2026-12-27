@@ -5,7 +5,7 @@ use memora_handoff::{
     ContinueTarget, Handoff, HandoffDraft, HandoffEnvelope, HandoffStatus, LandingReport,
     LandingRequest, WorkspaceReport, attach_workspace_metadata, detect_branch, detect_head,
     export_envelope, fetch_refs, inspect_workspace, land_workspace, parse_envelope, push_object,
-    read_envelope_file, read_ref, render_brief, write_envelope_file, write_ref_object,
+    read_envelope_file, read_ref, render_brief_at, write_envelope_file, write_ref_object,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -291,7 +291,7 @@ impl MemoraService {
             .as_ref()
             .map(|context| context.text.as_str())
             .unwrap_or("");
-        let mut brief = render_brief(&handoff, &workspace, memory_text);
+        let mut brief = render_brief_at(&inspect_root, &handoff, &workspace, memory_text);
         let attached = attach_conversation
             .then(|| self.conversation_at_handoff(&handoff.source_session_id, handoff.created_at))
             .flatten();
