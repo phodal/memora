@@ -231,7 +231,10 @@ impl ContextEngine<'_> {
 
     /// Current-only domain seeds share the default search lifecycle filters.
     pub fn domain_matches_current(&self, request: &PackRequest, now: i64) -> Result<Vec<Node>> {
-        self.domain_matches(request, now)
+        let mut nodes = self.domain_matches(request, now)?;
+        let root = Path::new(self.project);
+        nodes.retain(|node| memora_knowledge::markdown_adr_current(root, node));
+        Ok(nodes)
     }
 
     pub fn context_pack(&self, request: &PackRequest, now: i64) -> Result<ContextPack> {
@@ -287,7 +290,7 @@ pub fn assemble_with_filter(
         seeds.extend(
             engine
                 // Approved memory has its own passage selection and applicability gate.
-                .domain_matches(
+                .domain_matches_current(
                     &PackRequest {
                         include_memory: false,
                         ..request.clone()
