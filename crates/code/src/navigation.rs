@@ -293,6 +293,12 @@ fn assignment_value(line: &str) -> Option<&str> {
                     at += 1;
                 }
             }
+            if line.as_bytes().get(at) == Some(&b']') {
+                at += 1;
+                while line.as_bytes().get(at).is_some_and(u8::is_ascii_whitespace) {
+                    at += 1;
+                }
+            }
             match line.as_bytes().get(at) {
                 Some(b'=') => return Some(&line[at + 1..]),
                 Some(b':') => {
@@ -1232,6 +1238,14 @@ flag: bool = True"#,
     #[test]
     fn redact_source_skips_block_comments_before_credential_values() {
         let src = "password: /* note */ \"example-value\",\nsafe_call();\n";
+        let out = redact_source(src);
+        assert!(!out.contains("example-value"), "{out}");
+        assert!(out.contains("safe_call"), "{out}");
+    }
+
+    #[test]
+    fn redact_source_covers_static_computed_credential_keys() {
+        let src = "const cfg = { [\"password\"]: \"example-value\" };\nsafe_call();\n";
         let out = redact_source(src);
         assert!(!out.contains("example-value"), "{out}");
         assert!(out.contains("safe_call"), "{out}");

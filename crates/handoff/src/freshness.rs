@@ -101,8 +101,13 @@ pub fn current_source_ranges(
         )?;
         let text = String::from_utf8_lossy(&patch);
         let mut hunk_path = path.clone();
+        let mut in_hunk = false;
         for line in text.lines() {
-            if let Some(rest) = line.strip_prefix("+++ ") {
+            if line.starts_with("diff --git ") {
+                in_hunk = false;
+                continue;
+            }
+            if !in_hunk && let Some(rest) = line.strip_prefix("+++ ") {
                 if let Some(file) = diff_new_path(rest) {
                     hunk_path = file;
                 }
@@ -111,6 +116,7 @@ pub fn current_source_ranges(
             let Some(rest) = line.strip_prefix("@@ ") else {
                 continue;
             };
+            in_hunk = true;
             let Some((_, current)) = rest.split_once(" +") else {
                 continue;
             };
@@ -586,5 +592,40 @@ mod tests {
             diff_new_path("\"b/src/quo\\\"te.rs\"").as_deref(),
             Some("src/quo\"te.rs")
         );
+        assert_eq!(
+            diff_new_path("\"b/\\346\\250\\241\\345\\235\\227.rs\"").as_deref(),
+            Some("模块.rs")
+        );
+    }
+
+    #[test]
+    fn added_plusplus_lines_do_not_replace_the_hunk_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["config", "user.email", "memora@example.com"]);
+        git(repo, &["config", "user.name", "Memora"]);
+        fs::write(
+            repo.join("work.cpp"),
+            "int work() {\n    int counter = 0;\n    return counter;\n}\n",
+        )?;
+        git(repo, &["add", "--", "work.cpp"]);
+        git(repo, &["commit", "-qm", "seed"]);
+        let before = detect_head(repo)?.expect("seed head");
+        fs::write(
+            repo.join("work.cpp"),
+            "int work() {\n    int counter = 0;\n    ++ counter;\n    return counter;\n}\n\nint later() {\n    return 1;\n}\n",
+        )?;
+        git(repo, &["add", "--", "work.cpp"]);
+        git(repo, &["commit", "-qm", "change"]);
+        let after = detect_head(repo)?.expect("successor head");
+        let ranges = current_source_ranges(repo, &before, &after, &["work.cpp".into()])?;
+        assert!(
+            ranges.iter().all(|range| range.path == "work.cpp"),
+            "{ranges:?}"
+        );
+        assert!(ranges.iter().any(|range| range.start == 3), "{ranges:?}");
+        assert!(ranges.iter().any(|range| range.start >= 6), "{ranges:?}");
+        Ok(())
     }
 }

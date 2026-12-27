@@ -29,23 +29,29 @@ impl CodeIndex<'_> {
         // descriptive prose. Give passages whose body contains an indexed
         // symbol from the request a deterministic tie-break ahead of generic
         // English matches such as "before" or "results".
-        let identifier_terms = request
+        let mut identifier_terms = BTreeSet::new();
+        let mut seen_words = BTreeSet::new();
+        let mut symbol_exists = self.db.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM code_symbol s JOIN code_file f ON f.id=s.file
+             WHERE f.project=?1 AND s.name=?2 COLLATE NOCASE)",
+        )?;
+        for word in request
             .retrieval
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
             .filter(|word| word.len() >= 3)
-            .filter_map(|word| {
-                self.db
-                    .query_row(
-                        "SELECT EXISTS (SELECT 1 FROM code_symbol s JOIN code_file f ON f.id=s.file
-                         WHERE f.project=?1 AND lower(s.name)=lower(?2))",
-                        params![self.project, word],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .ok()
-                    .filter(|exists| *exists != 0)
-                    .map(|_| word.to_ascii_lowercase())
-            })
-            .collect::<BTreeSet<_>>();
+        {
+            let folded = word.to_ascii_lowercase();
+            if !seen_words.insert(folded.clone()) {
+                continue;
+            }
+            if symbol_exists
+                .query_row(params![self.project, word], |row| row.get::<_, i64>(0))
+                .ok()
+                == Some(1)
+            {
+                identifier_terms.insert(folded);
+            }
+        }
         let behavior_terms = query_terms(&terms(&request.retrieval))
             .filter(|word| word.len() >= 3)
             .map(str::to_owned)

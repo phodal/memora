@@ -155,9 +155,8 @@ fn read_adr_records(
         let Some(record) = crate::adr::decision_record(&text) else {
             continue;
         };
-        if !is_adr(&rel)
-            && (!matches!(status, Status::Accepted | Status::Implemented) || !record.has_decision)
-            || status == Status::Unspecified && !record.has_decision
+        if !record.has_decision
+            || !is_adr(&rel) && !matches!(status, Status::Accepted | Status::Implemented)
         {
             continue;
         }
