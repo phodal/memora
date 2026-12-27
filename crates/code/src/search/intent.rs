@@ -59,12 +59,38 @@ static GRAMMAR: std::sync::LazyLock<std::collections::HashMap<&str, &str>> =
     });
 
 fn is_clause_modifier(word: &str) -> bool {
-    let lower = word.to_ascii_lowercase();
-    lower.ends_with("ly")
-        || matches!(
-            lower.as_str(),
-            "just" | "even" | "still" | "already" | "also" | "only" | "quite" | "rather"
-        )
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "exactly"
+            | "precisely"
+            | "actually"
+            | "specifically"
+            | "currently"
+            | "really"
+            | "usually"
+            | "typically"
+            | "normally"
+            | "originally"
+            | "eventually"
+            | "finally"
+            | "recently"
+            | "previously"
+            | "generally"
+            | "simply"
+            | "merely"
+            | "clearly"
+            | "directly"
+            | "immediately"
+            | "just"
+            | "even"
+            | "still"
+            | "already"
+            | "also"
+            | "only"
+            | "quite"
+            | "rather"
+            | "else"
+    )
 }
 
 /// Relative clauses keep a descriptive test phrase. Skip adverbs so
@@ -876,6 +902,9 @@ mod tests {
         for text in [
             "Show the test where a warm cache uses the same clock.",
             "Find the test where cache is warm.",
+            "Find the test where family is warm.",
+            "Find the test where reply is empty.",
+            "Find the test where assembly is built.",
             "Find tests wherein blank inputs produce an empty range.",
             "Look up the test when the journal becomes idle.",
         ] {
