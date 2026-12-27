@@ -127,6 +127,8 @@ pub enum Command {
         client: connect::Client,
         install: bool,
         #[serde(default)]
+        context_only: bool,
+        #[serde(default)]
         hooks: bool,
     },
     SyncSettings {
@@ -1100,7 +1102,8 @@ impl Workbench {
                 client,
                 install,
                 hooks,
-            } => client.setup(&self.library, &project, install, hooks),
+                context_only,
+            } => client.setup(&self.library, &project, install, hooks, context_only),
             Command::Progress => Ok(serde_json::to_value(progress.lock().unwrap().clone())?),
             Command::AutoOrganize
             | Command::Embed

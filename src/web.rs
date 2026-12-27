@@ -143,6 +143,8 @@ impl Workbench {
                     "\n",
                     include_str!("../web/library.js"),
                     "\n",
+                    include_str!("../web/code-search.js"),
+                    "\n",
                     include_str!("../web/chat.js")
                 )
                 .into(),

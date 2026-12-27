@@ -58,7 +58,11 @@ Run the following command to start the browser workbench.
 memora web
 ```
 
-Open the private local URL printed by the command. With a current source build, the workbench opens the root of the current Git worktree. For a new project, try a suggested question or enter a symbol name in **在项目中查找代码**. Each example has already returned a matching definition in local lexical search. Select one to run the search again and inspect the source. Projects with fewer matches show fewer examples.
+Open the private local URL printed by the command. With a current source build, the workbench opens the root of the current Git worktree. Search for a symbol or pick a suggested question. Each suggestion has already returned a matching definition in local lexical search.
+
+- **实现与测试** previews source and related tests by file and line range. It does not run tests.
+- **决策依据** looks up related Git commits and approved memories on demand.
+- **接入 Agent** appears after a hit. Preview the `memora_context` server (`mcp --context-only`), then choose **创建项目配置** to create a missing file. Merge existing files manually. Reload the trusted client, authorize the server and try the displayed `code.task` query. The client may send retrieved code and memories to its model provider.
 
 Use `memora --project /path/to/project web` to choose a folder explicitly. Outside Git or with `memora web --all-projects`, choose **打开文件夹** to register one folder, or **发现本机会话** to find conversations across projects. From an existing library, choose **发现会话**.
 
@@ -84,7 +88,7 @@ This workbench feature adds no cross-project Agent access. A shared item is show
 | 上下文 | Preview the context that a task would receive within a byte budget |
 | 问 Memora | Ask a local agent question and turn a cited answer into a proposal |
 
-Opening a Git project also starts local indexing of tracked source files. Import session history with **导入项目记录**. If a trusted local chat model is available, **开始整理** proposes summaries and keeps conflicts separate for review.
+Import project rules and session history with **导入规则与本机会话**. Use **浏览资料库** to review records manually or **开始整理** to propose summaries with a trusted local model.
 
 Sync is disabled by default. In **项目记忆 → 同步与接入**, choose a 1, 5, 15 or 60 minute interval. Sync imports changes while Memora is running. **有变化时自动整理** also queues model review. Suggestions remain pending until you approve them.
 

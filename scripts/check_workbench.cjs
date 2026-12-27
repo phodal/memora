@@ -52,6 +52,25 @@ async function checkEvidenceViews(browser, home) {
   console.log('Offline graph inspection, evidence filters and source isolation passed');
 }
 
+// Exercise the generated stdio config against the same synthetic project.
+function checkContextServer(config, args) {
+  const messages = [
+    { id: 1, method: 'initialize', params: {protocolVersion:'2025-06-18', capabilities:{}, clientInfo:{name:'workbench',version:'1'}} },
+    { method: 'notifications/initialized' },
+    { id: 2, method: 'tools/list' },
+    { id: 3, method: 'tools/call', params: {name:'code.task', arguments:args} },
+  ];
+  const output = execFileSync(config.command, config.args, {
+    input: messages.map(msg => JSON.stringify({jsonrpc:'2.0', ...msg})).join('\n') + '\n',
+    encoding: 'utf8', timeout: 15000,
+  });
+  const responses = output.trim().split('\n').map(line => JSON.parse(line));
+  const tools = responses.find(r => r.id === 2).result.tools;
+  assert.deepEqual(tools.map(t => t.name).sort(), ['code.read','code.task','knowledge.recall','memory.recall']);
+  const evidence = JSON.parse(responses.find(r => r.id === 3).result.content[0].text);
+  assert(evidence.code_sources.some(file => file.path === 'src/shippingFee.ts'));
+}
+
 async function checkFirstSearch(browser, home) {
   const root = join(home, 'Storefront');
   const nested = join(root, 'src');
@@ -59,8 +78,16 @@ async function checkFirstSearch(browser, home) {
   const names = ['shippingFee', 'validateAddress', 'calculateTotal'];
   const source = name => `export function ${name}() { return 99; }\n`;
   for (const name of names) fs.writeFileSync(join(nested, name + '.ts'), source(name));
+  // A generated file early in path order must not displace real suggestions.
+  fs.mkdirSync(join(nested, '__generated__'));
+  fs.writeFileSync(join(nested, '__generated__', 'schema.ts'),
+    Array.from({length: 200}, (_, i) => source('generatedType' + i)).join(''));
+  fs.writeFileSync(join(nested, 'shipping.test.ts'),
+    'import { shippingFee } from "./shippingFee";\ntest("shipping", () => expect(shippingFee()).toBe(99));\n');
   execFileSync('git', ['init', '-q'], { cwd: root });
   execFileSync('git', ['add', 'src'], { cwd: root });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false',
+    'commit', '-qm', 'Implement shippingFee <b>threshold</b>'], { cwd: root });
   fs.writeFileSync(join(root, 'private.ts'), source('untrackedExample'));
   const server = spawn(resolve('target/debug/memora'),
     ['--home', home, '--db', join(home, 'first.db'), 'web'], { cwd: nested });
@@ -81,14 +108,50 @@ async function checkFirstSearch(browser, home) {
       assert.match(await page.locator('#codeHits pre').first().textContent(), new RegExp(name));
       await page.keyboard.press('Escape');
     }
-    assert(!ops.some(op => ['scan', 'scan_and_organize', 'session_catalog', 'code_expand'].includes(op)));
-    await page.locator('#projectQuery').fill('shippingFee');
-    await page.locator('#projectQuery').press('Enter');
-    await page.locator('#codeHits pre').first().filter({ hasText: 'shippingFee' }).waitFor();
-    await page.keyboard.press('Escape');
+    assert(!ops.some(op => ['scan', 'scan_and_organize', 'session_catalog', 'code_expand', 'task_preview', 'model_status'].includes(op)));
+    assert(await page.locator('#modelSettings').isHidden());
     await page.locator('#import').click();
     await page.locator('#import').filter({ hasText: '重新导入' }).waitFor();
     assert(await page.locator('#projectQuery').isVisible());
+    await page.locator('#projectQuery').fill('shippingFee');
+    await page.locator('#projectQuery').press('Enter');
+    await page.locator('#codeHits pre').first().filter({ hasText: 'shippingFee' }).waitFor();
+    await page.click('#codeViews [data-view=code]');
+    await page.locator('#taskEvidence summary').filter({hasText:'src/shippingFee.ts:1'}).waitFor();
+    await page.locator('#taskEvidence summary').filter({hasText:'src/shipping.test.ts:1–2'}).waitFor();
+    assert.match(await page.locator('#taskEvidence').innerText(), /测试 · 未运行/);
+    const cli = (...args) => execFileSync(resolve('target/debug/memora'),
+      ['--db', join(home,'first.db'), '--home', home, '--project', root, ...args], {encoding:'utf8'}).trim();
+    const id = cli('store', 'Keep shippingFee at 99', '--kind', 'decision');
+    cli('review', id, 'approve');
+    cli('store', 'Change shippingFee to 55', '--kind', 'decision');
+    await page.click('#codeViews [data-view=decisions]');
+    await page.locator('#taskEvidence article').filter({hasText:'Keep shippingFee at 99'}).waitFor();
+    const decisions = await page.locator('#taskEvidence').innerText();
+    assert(!decisions.includes('Change shippingFee to 55'));
+    assert(decisions.includes('Implement shippingFee <b>threshold</b>'));
+    assert.equal(await page.locator('#taskEvidence b').count(), 0);
+    await page.click('#connectCode');
+    await page.locator('#clientSetup pre').filter({hasText:'[mcp_servers.memora_context]'}).waitFor({state:'attached'});
+    assert(!fs.existsSync(join(root, '.codex/config.toml')));
+    fs.writeFileSync(join(root, '.mcp.json'), 'existing private file');
+    await page.click('[data-client=claude]');
+    await page.locator('#clientSetup').filter({hasText:'不会被覆盖'}).waitFor();
+    assert.equal(await page.locator('#installClient').count(), 0);
+    assert(!(await page.locator('#clientSetup').textContent()).includes('existing private file'));
+    await page.click('[data-client=cursor]');
+    await page.click('#installClient');
+    await page.locator('#clientSetup').filter({hasText:'配置匹配'}).waitFor();
+    const config = JSON.parse(fs.readFileSync(join(root,'.cursor/mcp.json'))).mcpServers.memora_context;
+    assert(config.args.includes('--context-only'));
+    assert(!config.args.includes('shippingFee'));
+    checkContextServer(config, JSON.parse(await page.locator('#tryContext pre').textContent()));
+    await page.click('#returnToCode');
+    assert(await page.locator('#taskEvidence article').isVisible());
+    await page.fill('#codeQuery', 'validateAddress');
+    assert(await page.locator('#taskEvidence').isHidden());
+    assert(await page.locator('#connectCode').isHidden());
+    await page.keyboard.press('Escape');
     fs.writeFileSync(join(nested, 'shippingFee.ts'), source('replacementFee'));
     await page.locator('[data-query="replacementFee"]').waitFor();
     assert.equal(await page.locator('[data-query="shippingFee"]').count(), 0);
@@ -220,12 +283,12 @@ async function check() {
     await page.locator('#chooseFirst').click();
     await page.getByLabel('项目文件夹').fill(project);
     await click('打开');
-    await page.locator('#codeStatus').filter({ hasText: '代码可查 · 1 文件' }).waitFor();
+    await page.locator('#searchReadiness').filter({ hasText: '本地索引 · 1 个文件' }).waitFor();
     await page.locator('[data-query="start_atlas"]').waitFor();
     assert.equal(await page.locator('#codeExamples button').count(), 1);
-    await click('查找代码');
-    await page.getByLabel('代码查询').fill('start_atlas');
-    await page.getByLabel('代码查询').press('Enter');
+    assert(await page.locator('#findCode').isHidden());
+    await page.fill('#projectQuery', 'start_atlas');
+    await page.press('#projectQuery', 'Enter');
     await page.locator('#codeHits details').filter({ hasText: 'entry.rs:1' }).waitFor();
     assert.equal((await page.locator('#codeHits pre').textContent()).trim(), 'fn start_atlas() {}');
     await page.keyboard.press('Escape');
@@ -233,6 +296,12 @@ async function check() {
     assert.equal(embedded, false);
     await visible('#import');
     await page.locator('#import').click();
+    await visible('#browseImported');
+    await click('查找代码');
+    await visible('#codeQuery');
+    await page.keyboard.press('Escape');
+    assert(await page.locator('#firstRun').isHidden());
+    await page.click('.organizeOptions summary');
     await visible('#firstRun');
     await click('模型设置');
     await page.getByLabel('对话与整理端口').fill(port);

@@ -28,8 +28,14 @@ impl Client {
         }
     }
 
-    fn config(self, executable: &str, project: &str, db: &str) -> Result<String> {
-        let args = [
+    fn config(
+        self,
+        executable: &str,
+        project: &str,
+        db: &str,
+        context_only: bool,
+    ) -> Result<String> {
+        let mut args = vec![
             "--project",
             project,
             "--db",
@@ -38,14 +44,21 @@ impl Client {
             "--agent",
             self.target().0,
         ];
+        // Keep the original memory server usable when snippets are merged by hand.
+        let server = if context_only {
+            args.push("--context-only");
+            "memora_context"
+        } else {
+            "memora"
+        };
         let text = match self {
             Self::Codex => format!(
-                "[mcp_servers.memora]\ncommand = {}\nargs = {}",
+                "[mcp_servers.{server}]\ncommand = {}\nargs = {}",
                 serde_json::to_string(executable)?,
                 serde_json::to_string(&args)?
             ),
             _ => serde_json::to_string_pretty(
-                &json!({"mcpServers":{"memora":{"command":executable,"args":args}}}),
+                &json!({"mcpServers":{(server):{"command":executable,"args":args}}}),
             )?,
         };
         Ok(text + "\n")
@@ -97,7 +110,9 @@ impl Client {
         project: &str,
         install: bool,
         hooks: bool,
+        context_only: bool,
     ) -> Result<Value> {
+        ensure!(!(context_only && hooks), "上下文接入不包含写入 Hook");
         let (agent, relative) = self.target();
         let root = Path::new(project);
         ensure!(
@@ -120,6 +135,7 @@ impl Client {
             executable.to_str().context("无效的程序路径")?,
             project,
             db.to_str().context("无效的数据库路径")?,
+            context_only,
         )?;
         if install {
             fs::create_dir_all(parent)?;
@@ -171,10 +187,14 @@ fn configuration_is_project_scoped_and_preserves_existing_files() -> Result<()> 
     )?;
     for client in [Client::Codex, Client::Claude, Client::Cursor] {
         let (name, relative) = client.target();
-        let preview = client.setup(&lib, &project, false, false)?;
+        let context = client.setup(&lib, &project, false, false, true)?;
+        let snippet = context["config"].as_str().unwrap();
+        assert!(snippet.contains("memora_context") && snippet.contains("--context-only"));
+        assert!(client.setup(&lib, &project, true, true, true).is_err());
+        let preview = client.setup(&lib, &project, false, false, false)?;
         assert_eq!(preview["state"], "missing");
         assert!(!root.join(relative).exists());
-        let installed = client.setup(&lib, &project, true, false)?;
+        let installed = client.setup(&lib, &project, true, false, false)?;
         assert_eq!(installed["state"], "matching");
         let text = fs::read_to_string(root.join(relative))?;
         assert_eq!(preview["config"], text);
@@ -184,9 +204,10 @@ fn configuration_is_project_scoped_and_preserves_existing_files() -> Result<()> 
             assert_eq!(json["mcpServers"]["memora"]["args"][1], project);
         }
         fs::write(root.join(relative), "private settings")?;
-        assert!(client.setup(&lib, &project, true, false).is_err());
-        let info = client.setup(&lib, &project, false, false)?;
-        let hooked = client.setup(&lib, &project, false, true)?;
+        assert!(client.setup(&lib, &project, true, false, true).is_err());
+        assert!(client.setup(&lib, &project, true, false, false).is_err());
+        let info = client.setup(&lib, &project, false, false, false)?;
+        let hooked = client.setup(&lib, &project, false, true, false)?;
         assert!(hooked["hook_config"]["hooks"].is_object());
         let snippet = hooked["hook_config"].to_string();
         assert!(snippet.contains('\''), "{snippet}");

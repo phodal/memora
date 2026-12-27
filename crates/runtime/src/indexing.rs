@@ -563,9 +563,9 @@ fn watch(
         }
         let report = refresh?;
         job.update(|s| {
-            if report.updated + report.removed > 0 || s.code_generation == 0 {
-                s.code_generation += 1;
-            }
+            // A second connection may have indexed this tree change first.
+            // Publish every completed scan, even if all rows were reusable.
+            s.code_generation += 1;
             s.phase = Phase::Preparing;
             s.files = report.updated + report.reused;
             s.updated = report.updated;

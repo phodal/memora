@@ -30,26 +30,30 @@ function startProject(current) {
   const title = imported ? (localModel ? '整理项目记录' : '从资料库手动提炼') :
     lastScan === 0 ? '未找到可导入的记录' : esc(projectLabel(current));
   const description = imported
-    ? localModel ? '整理会合并重复经验，单独列出冲突。只有你采纳的内容才会进入 Agent 上下文。'
-      : '打开资料库，选择一条记录，点击「提炼」即可创建待审摘要。'
-    : lastScan === 0 ? '未发现项目规则或本机会话。添加 AGENTS.md 或 CLAUDE.md 后可重新导入。'
-    : localModel ? '导入项目规则和本机会话。请确认下方服务在本机离线运行，再将记录交给它整理。'
-    : '导入项目规则和本机会话，在资料库中查看和提炼原文。';
+    ? localModel ? '整理后由你审核，采纳后 Agent 才能读取。' : '选择一条原文，点击「提炼」。'
+    : lastScan === 0 ? '未发现规则或会话。可添加 AGENTS.md 或 CLAUDE.md。'
+    : localModel ? '导入规则与会话。整理前请确认模型在本机离线运行。'
+    : '';
+  const configure = !localModel && imported;
   return `<section class="startCard">
     <span class="badge">${icon(imported ? 'book' : 'folder')}${imported ? '项目记忆' : '本地项目'}</span>
     <h1>${title}</h1><small class="startPath">${esc(current.path)}</small>
-    <p>${description}</p>
+    ${description ? `<p class="${lastScan === 0 ? 'scanNotice' : ''}">${description}</p>` : ''}
     <div class="startActions">
-      ${imported || (localModel && lastScan !== 0) ? imported
-        ? `<button class="${localModel ? 'primary' : 'secondary'}" id="firstRun">开始整理</button>`
+      ${localModel && lastScan !== 0 ? imported
+        ? '<button class="primary" id="firstRun">开始整理</button>'
         : '<button class="primary" id="combined">导入并整理</button>' : ''}
       ${imported ? `<button id="browseImported" class="${localModel ? 'secondary' : 'primary'}">浏览资料库</button>`
-        : `<button class="${localModel && lastScan !== 0 ? 'secondary' : 'primary'}" id="import">${lastScan === 0 ? '重新导入' : localModel ? '仅导入' : '导入项目记录'}</button>`}
+        : `<button class="${localModel && lastScan !== 0 ? 'secondary' : 'primary'}" id="import">${lastScan === 0 ? '重新导入' : localModel ? '仅导入' : '导入规则与本机会话'}</button>`}
       ${!imported ? '<button id="changeProject">切换项目</button>' : ''}
     </div>
     <div id="startProgress" role="status"></div>
+    <details class="organizeOptions"><summary>${localModel ? '整理模型设置' : '用本机模型自动整理'}</summary>
+    <p>由本机模型生成待审摘要。手动提炼无需模型。</p>
     <div class="modelReady">${icon('lock')}<span>${localModel ? '127.0.0.1:' + modelStatus.settings.chat + ' · ' + esc(localModel) : '本机整理模型未连接'}</span><button id="probeModel">${icon('refresh')}重新检测</button></div>
     <button id="manageModels">管理本地模型</button>
+    ${configure ? '<button class="secondary" id="firstRun" disabled>开始整理</button>' : ''}
+    </details>
   </section>`;
 }
 
@@ -61,7 +65,10 @@ async function showBrief() {
   document.title = 'Memora · 项目记忆';
   if (window.memoraDesktop) window.ipc.postMessage('brief');
   try {
-    await checkModels();
+    // Code search can start before any chat or embedding service is configured.
+    const current = projects.find(p => p.id === projectId);
+    if (current?.records || !codeStatus?.label || codeStatus.phase === 'failed' ||
+        (codeStatus.phase !== 'scanning' && !codeStatus.files)) await checkModels();
     await readBrief();
     await progress('progress');
   } catch (e) {
@@ -369,7 +376,7 @@ async function progress(op, polling = false) {
       lastScan = p.error && p.scanning ? undefined : n;
       if (notebook.run && !p.error && p.scanning) toast('项目记录已更新，共 ' + fmt(n) + ' 条');
     }
-    if (p.error && !p.scanning) await checkModels();
+    if ((p.error && !p.scanning) || (lastScan && !modelStatus)) await checkModels();
     await readBrief();
     if (p.error) ($('startProgress') || $('progress')).textContent = p.error;
   }

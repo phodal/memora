@@ -773,20 +773,26 @@ impl CodeIndex<'_> {
              CROSS JOIN code_symbol s ON s.file=f.id
              WHERE f.project=? AND s.kind IN ('function','type','enum','interface','macro')
                AND length(s.name) BETWEEN 2 AND 64
-             ORDER BY f.path LIMIT 192",
+             ORDER BY f.path",
         )?;
-        let mut candidates = stmt
-            .query_map([self.project], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, bool>(2)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        candidates.retain(|(name, path, _)| {
-            !generated(path) && !memora_storage::sensitive(name) && literal::identifier(name)
-        });
+        // A generated directory can contain hundreds of definitions before
+        // the first hand-written file. Only eligible names consume the sample.
+        let mut candidates = Vec::new();
+        let mut rows = stmt.query([self.project])?;
+        while let Some(row) = rows.next()? {
+            let path = row.get_ref(1)?.as_str()?;
+            if generated(path) {
+                continue;
+            }
+            let name = row.get_ref(0)?.as_str()?;
+            if literal::identifier(name) && !memora_storage::sensitive(name) {
+                candidates.push((name.to_owned(), path.to_owned(), row.get::<_, bool>(2)?));
+                if candidates.len() == 192 {
+                    break;
+                }
+            }
+        }
+        drop(rows);
         candidates.sort_by_key(|(name, _, test)| (*test, name.len() < 6, name.len().abs_diff(16)));
         let mut files = BTreeSet::new();
         let mut names = BTreeSet::new();
