@@ -33,6 +33,13 @@ impl Intent {
     }
 }
 
+/// Whether the request explicitly scopes retrieval to a test, including a
+/// question about the implementation named by a preceding test phrase.
+pub(crate) fn explicit_test_scope(task: &str) -> bool {
+    let query = Query::parse(task);
+    query.intent == Intent::TESTS || query.anchor_end.is_some()
+}
+
 #[derive(Default)]
 struct Analysis {
     intent: Intent,
@@ -658,6 +665,19 @@ fn project_with_names(task: &str, mut name: impl FnMut(usize, &str)) -> Projecti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_test_scope_keeps_test_anchor_before_a_question() {
+        assert!(explicit_test_scope(
+            "Find the test that checks a weak entity tag yields a complete response even when the requested If-Range tag text matches."
+        ));
+        assert!(explicit_test_scope(
+            "Find the test showing a custom parser is visible to a grandchild plugin."
+        ));
+        assert!(!explicit_test_scope(
+            "Locate the implementation that parses a weak entity tag."
+        ));
+    }
 
     #[test]
     fn call_positions_share_markdown_and_negation_boundaries() {

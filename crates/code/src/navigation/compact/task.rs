@@ -472,7 +472,10 @@ impl NavigationSession {
                 functions = definitions::ranked(&mut plan, r, &self.layouts, &expanded);
             }
             let order = plan.order_blocks(&mut boundaries, functions.iter().map(|d| d.file));
-            if result.as_ref().is_some_and(|r| !r.literal_only) && !source_first {
+            if !source_first
+                && (result.as_ref().is_some_and(|r| !r.literal_only)
+                    || crate::search::explicit_test_scope(q))
+            {
                 plan.prepend_test_passages(
                     &index,
                     allowed,

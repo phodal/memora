@@ -12,48 +12,76 @@ pub(crate) struct TestPassage {
 impl CodeIndex<'_> {
     pub(crate) fn test_passages(&self, task: &str, limit: usize) -> Result<Vec<TestPassage>> {
         let request = Query::parse(task);
-        if request.intent != Intent::TESTS || starts_with_ambiguous_test_predicate(&request.prose) {
+        // A request can name a test before asking about the implementation
+        // described by a later question clause. `anchor_end` preserves that
+        // explicit test scope even when the final intent is implementation.
+        if !intent::explicit_test_scope(task)
+            || starts_with_ambiguous_test_predicate(&request.prose)
+        {
             return Ok(Vec::new());
         }
         let terms = query(&request.retrieval);
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        // Use the same field weights as general passage retrieval and scope
-        // matches before the limit. Shared postings may have several users.
-        let mut stmt = self.db.prepare_cached(
+        // Use the same field weights as general passage retrieval. The
+        // passage index has several chunks per test, so scan ranked pages and
+        // deduplicate symbols before applying the candidate limit.
+        let mut passages_stmt = self.db.prepare_cached(
             "SELECT s.id,f.path,f.digest,s.first_line,s.last_line,c.first_line,c.last_line
              FROM code_passages
-             CROSS JOIN code_chunk c ON c.project=?1 AND coalesce(c.fts,c.id)=+code_passages.rowid
+             CROSS JOIN code_chunk c
+               ON c.project=?1 AND coalesce(c.fts,c.id)=+code_passages.rowid
              CROSS JOIN code_symbol s ON s.id=c.symbol AND s.is_test=1
              CROSS JOIN code_file f ON f.id=s.file AND f.project=?1
-             WHERE code_passages MATCH ?2 ORDER BY bm25(code_passages,8,3,1),c.id LIMIT ?3",
+             WHERE code_passages MATCH ?2
+             ORDER BY bm25(code_passages,8,3,1),c.id
+             LIMIT ?3 OFFSET ?4",
         )?;
-        let mut rows = stmt.query(params![self.project, terms, limit as i64])?;
         let direct_path = request.source.files.values().any(|direct| *direct);
         let mut seen = BTreeSet::new();
         let mut tests = Vec::new();
-        while let Some(row) = rows.next()? {
-            let path: String = row.get(1)?;
-            if request.excludes(&path)
-                || !request.source.preferred(&path, true)
-                || (direct_path && request.source.files.get(&path) != Some(&true))
-                || !seen.insert(row.get::<_, i64>(0)?)
-            {
-                continue;
+        let page_size = limit.max(1) as i64;
+        let mut offset = 0_i64;
+        loop {
+            let mut rows = passages_stmt.query(params![self.project, terms, page_size, offset])?;
+            let mut fetched = 0_i64;
+            let Some(mut row) = rows.next()? else {
+                break;
+            };
+            loop {
+                fetched += 1;
+                let path: String = row.get(1)?;
+                if !request.excludes(&path)
+                    && request.source.preferred(&path, true)
+                    && (!direct_path || request.source.files.get(&path) == Some(&true))
+                    && seen.insert(row.get::<_, i64>(0)?)
+                {
+                    tests.push(TestPassage {
+                        path,
+                        digest: row.get(2)?,
+                        declaration: (
+                            row.get::<_, u32>(3)? as usize,
+                            row.get::<_, u32>(4)? as usize,
+                        ),
+                        passage: (
+                            row.get::<_, u32>(5)? as usize,
+                            row.get::<_, u32>(6)? as usize,
+                        ),
+                    });
+                    if tests.len() == limit {
+                        break;
+                    }
+                }
+                let Some(next) = rows.next()? else {
+                    break;
+                };
+                row = next;
             }
-            tests.push(TestPassage {
-                path,
-                digest: row.get(2)?,
-                declaration: (
-                    row.get::<_, u32>(3)? as usize,
-                    row.get::<_, u32>(4)? as usize,
-                ),
-                passage: (
-                    row.get::<_, u32>(5)? as usize,
-                    row.get::<_, u32>(6)? as usize,
-                ),
-            });
+            if tests.len() == limit || fetched < page_size {
+                break;
+            }
+            offset += fetched;
         }
 
         // A test question often describes the production behavior rather than
@@ -61,15 +89,13 @@ impl CodeIndex<'_> {
         // test -> production call, use that edge as an independent candidate
         // source. This is deliberately a fallback after the direct passage
         // query, and it never turns an unresolved spelling into a relation.
-        let related = self.related_test_passages(&request, limit, &seen)?;
-        if !related.is_empty() {
-            let mut merged = related;
-            merged.extend(tests);
-            merged.truncate(limit);
-            Ok(merged)
-        } else {
-            Ok(tests)
+        let remaining = limit.saturating_sub(tests.len());
+        if remaining == 0 {
+            return Ok(tests);
         }
+        let related = self.related_test_passages(&request, remaining, &seen)?;
+        tests.extend(related);
+        Ok(tests)
     }
 
     fn related_test_passages(
@@ -199,6 +225,11 @@ mod tests {
         assert_eq!(
             matches.first().map(|m| m.path.as_str()),
             Some("test_transform.py")
+        );
+        assert!(
+            matches
+                .windows(2)
+                .all(|pair| pair[0].declaration != pair[1].declaration)
         );
         Ok(())
     }

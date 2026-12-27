@@ -26,7 +26,8 @@ mod intent;
 mod quant;
 pub(crate) use first::upper_class;
 pub(crate) use intent::{
-    CallPosition, affirmative_prose, compound_identifier, history_keys, task_head,
+    CallPosition, affirmative_prose, compound_identifier, explicit_test_scope, history_keys,
+    task_head,
 };
 mod language;
 mod literal;
