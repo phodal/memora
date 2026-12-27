@@ -49,6 +49,7 @@ mod routing;
 mod scope;
 mod source;
 mod substring;
+mod test_passages;
 use super::{CodeIndex, digest, read, tree::visibility::Visibility};
 use anyhow::{Result, ensure};
 pub use dispatch::Dispatch;
@@ -61,6 +62,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
 };
+pub(crate) use test_passages::TestPassage;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Location {

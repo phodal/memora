@@ -30,7 +30,7 @@ mod scip;
 mod sidecar;
 pub use navigation::{
     Budget, Compact, Navigation, NavigationOptions, NavigationSession, SourceSlice, TaskPlan,
-    fingerprint, token_count,
+    fingerprint, historical_source_read_guard, token_count,
 };
 mod parse;
 mod postings;

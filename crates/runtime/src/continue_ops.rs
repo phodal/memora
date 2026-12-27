@@ -150,11 +150,27 @@ impl MemoraService {
     }
 
     pub fn attached_conversation(&self, source_session_id: &str) -> Option<AttachedConversation> {
-        lookup_conversation(Path::new(self.store.project()), source_session_id)
+        lookup_conversation(Path::new(self.store.project()), source_session_id, None)
+    }
+
+    pub(crate) fn conversation_at_handoff(
+        &self,
+        source_session_id: &str,
+        captured_at: i64,
+    ) -> Option<AttachedConversation> {
+        lookup_conversation(
+            Path::new(self.store.project()),
+            source_session_id,
+            Some(captured_at),
+        )
     }
 }
 
-fn lookup_conversation(project: &Path, source_session_id: &str) -> Option<AttachedConversation> {
+fn lookup_conversation(
+    project: &Path,
+    source_session_id: &str,
+    captured_at: Option<i64>,
+) -> Option<AttachedConversation> {
     refuse_symlinked_project_path(project, ".memora").ok()?;
     refuse_symlinked_project_path(project, ".memora/sessions").ok()?;
     let dir = project.join(".memora/sessions");
@@ -162,7 +178,9 @@ fn lookup_conversation(project: &Path, source_session_id: &str) -> Option<Attach
     let mut matched: Option<(String, SessionDocument)> = None;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl")
+            || !entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
             continue;
         }
         let Ok(session) = read_session(&path) else {
@@ -175,7 +193,29 @@ fn lookup_conversation(project: &Path, source_session_id: &str) -> Option<Attach
             break;
         }
     }
-    let (session_ref, session) = matched?;
+    let (session_ref, mut session) = matched?;
+    if let Some(captured_at) = captured_at {
+        let event_time = |item: &memora_session::SessionItem| {
+            item.timestamp
+                .as_deref()
+                .and_then(memora_handoff::parse_event_time)
+        };
+        // Capture times have second-level precision. Events in the same
+        // second cannot establish their order relative to the handoff.
+        if let Some(later) = session
+            .items
+            .iter()
+            .position(|item| event_time(item).is_some_and(|at| at >= captured_at))
+        {
+            session.items.truncate(later);
+        }
+        session.items.retain(|item| event_time(item).is_some());
+        // A title may have been regenerated from a later event.
+        session.header.title = None;
+        if session.items.is_empty() {
+            return None;
+        }
+    }
     let brief = export_session(&session, ExportTarget::Brief).ok()?;
     Some(AttachedConversation { session_ref, brief })
 }

@@ -34,6 +34,7 @@ mod r;
 mod ruby;
 mod scala;
 pub(crate) mod script_fields;
+pub(crate) mod script_tests;
 pub mod semantic;
 pub(crate) mod shell;
 pub mod sql;

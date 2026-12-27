@@ -8,8 +8,8 @@ use memora_context::ContextRequest;
 use memora_handoff::{
     CaptureSource, ContextPackContent, ContextRequestInput, DecisionInput, EvidenceFreshness,
     EvidenceRef, FreshnessStatus, PackCoverage, PackRevision, PrepareRequest, ProgressInput,
-    WorkspaceInput, detect_branch, detect_head, empty_content, freshness_from_sources,
-    inspect_workspace,
+    SOURCE_OBSERVATIONS, SOURCE_READ_UNAVAILABLE, SourceObservation, WorkspaceInput, detect_branch,
+    detect_head, empty_content, freshness_from_sources, inspect_workspace,
 };
 use memora_memory::{Kind, State};
 use rusqlite::OptionalExtension;
@@ -41,12 +41,13 @@ impl MemoraService {
         content.progress = progress_value(&request.progress);
         content.decisions = request.decisions.iter().map(decision_value).collect();
         content.retrieval = serde_json::to_value(&request.context_request)?;
-        content.verification = vec![json!({
-            "name": "handoff checks",
-            "status": "not_run",
-            "execution_ref": null,
-            "commit": null
-        })];
+        if !request.historical_validation.is_empty() {
+            content.verification = request
+                .historical_validation
+                .iter()
+                .map(memora_handoff::HistoricalValidation::pack_value)
+                .collect();
+        }
 
         let query = request
             .context_request
@@ -62,6 +63,23 @@ impl MemoraService {
         let mut covered = vec!["task".to_string(), "progress".to_string()];
         if !request.decisions.is_empty() {
             covered.push("decisions".into());
+        }
+        if !request.historical_validation.is_empty() {
+            requested.push("verification".into());
+            covered.push("verification".into());
+        }
+        if !request.source_reads.is_empty() {
+            anyhow::ensure!(
+                code_enabled,
+                "code access required for historical source reads"
+            );
+            requested.push(SOURCE_OBSERVATIONS.into());
+            content.source_observations = self.capture_historical_source(request)?;
+            if content.source_observations.len() == request.source_reads.len() {
+                covered.push(SOURCE_OBSERVATIONS.into());
+            } else {
+                warnings.push(SOURCE_READ_UNAVAILABLE.into());
+            }
         }
 
         let memory_ok = if request.context_request.include_memory {
@@ -212,6 +230,28 @@ impl MemoraService {
         Ok(PackBuild { content, warnings })
     }
 
+    fn capture_historical_source(
+        &self,
+        request: &PrepareRequest,
+    ) -> Result<Vec<SourceObservation>> {
+        #[cfg(feature = "code")]
+        {
+            let Ok(allowed) = memora_code::historical_source_read_guard(self.project()) else {
+                return Ok(Vec::new());
+            };
+            memora_handoff::capture_source_reads(
+                Path::new(self.project()),
+                &request.source_reads,
+                allowed,
+            )
+        }
+        #[cfg(not(feature = "code"))]
+        {
+            let _ = request;
+            anyhow::bail!("code access required for historical source reads")
+        }
+    }
+
     fn recall_memory(
         &self,
         query: &str,
@@ -350,6 +390,7 @@ impl MemoraService {
                 include_code: false,
                 include_memory: request.include_memory,
                 symbols: &request.symbols,
+                current_only: true,
             },
             now,
         )?;

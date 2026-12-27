@@ -98,7 +98,7 @@ impl Server {
                     .iter()
                     .map(|source| crate::runtime::EvidenceSource::parse(source))
                     .collect::<Result<Vec<_>>>()?;
-                return Ok(TaskReply::Evidence(db.task_evidence(
+                return Ok(TaskReply::Evidence(db.task_evidence_with_source_format(
                     request,
                     crate::runtime::TaskEvidenceOptions {
                         sources: &sources,
@@ -108,6 +108,16 @@ impl Server {
                     &mut nav,
                     now(),
                     p.budget_tokens,
+                    p.locations_only.unwrap_or(false),
+                )?));
+            }
+            if p.locations_only.unwrap_or(false) {
+                return Ok(TaskReply::Legacy(db.task_context_with_source_format(
+                    request,
+                    &mut nav,
+                    now(),
+                    p.budget_tokens,
+                    true,
                 )?));
             }
             ensure!(

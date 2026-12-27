@@ -104,6 +104,16 @@ impl Analysis {
             let (len, tag) = token(&text[i..]);
             let end = i + len;
             let part = &text[i..end];
+            // An attached relative clause describes a requested test.
+            // An auxiliary before the subject instead starts an interrogative.
+            let attached_test_relative = matches!(part, "where" | "wherein" | "when")
+                && test_end.is_some_and(|stop| text[stop..i].chars().all(char::is_whitespace))
+                && text[end..]
+                    .trim_start()
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphabetic)
+                && token(text[end..].trim_start()).1 != "aux";
             if tag == "cc"
                 || (tag == "relative" && !modal)
                 || part.starts_with([
@@ -121,7 +131,11 @@ impl Analysis {
                 negative_start = end;
             } else if negated && tag == "aux" {
                 modal = true;
-            } else if matches!(tag, "wh" | "wh-det") && !negated && result.question.is_none() {
+            } else if matches!(tag, "wh" | "wh-det")
+                && !attached_test_relative
+                && !negated
+                && result.question.is_none()
+            {
                 nominal = tag == "wh-det" && !adposition;
                 result.question = Some((i, end));
             } else if matches!(tag, "aux" | "clf")
@@ -805,6 +819,28 @@ mod tests {
             assert!(query.intent.has(Intent::TESTS), "{task}");
             assert!(query.intent.has(Intent::IMPLEMENTATION), "{task}");
             assert!(query.source.preferred("tests/input.rs", true));
+        }
+    }
+
+    #[test]
+    fn relative_clauses_describe_the_test_without_creating_a_question() {
+        for text in [
+            "Show the test where a warm cache uses the same clock.",
+            "Find tests wherein blank inputs produce an empty range.",
+            "Look up the test when the journal becomes idle.",
+        ] {
+            let query = Query::parse(text);
+            assert_eq!(query.intent, Intent::TESTS, "{text}");
+            assert_eq!((query.question, query.anchor_end), (None, None), "{text}");
+        }
+        for text in [
+            "In the journal test where does the worker flush?",
+            "Journal tests, when is the clock initialized?",
+            "In the journal test which method flushes the batch?",
+        ] {
+            let query = Query::parse(text);
+            assert_eq!(query.intent, Intent::IMPLEMENTATION, "{text}");
+            assert!(query.anchor_end.is_some(), "{text}");
         }
     }
 

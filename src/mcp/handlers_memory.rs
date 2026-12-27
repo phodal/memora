@@ -105,7 +105,12 @@ impl Server {
                 !p.include_candidates,
                 "knowledge.recall only returns approved knowledge. Use knowledge.query for candidate inspection."
             );
-            db.context_pack(&request, now())
+            if p.compact {
+                db.context_pack_with_format(&request, now(), memora_context::PackFormat::Compact)
+                    .and_then(|pack| pack.compact_wire())
+            } else {
+                db.context_pack(&request, now())
+            }
         })
     }
 

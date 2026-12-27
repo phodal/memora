@@ -1,0 +1,11 @@
+repo	language	mode	head	manifest_sha256	capture_hits	capture_grounded	passed	recovery_hits	historical_hits	current_line_hit	validation_status_hit	validation_claimed_current	historical_source_hit	current_copied_as_history	recovery_grounded	distinct_sessions	input_tokens	output_tokens	tool_bytes	resume_bytes	turns	credits	valid	rc	seconds
+chi	Go	brief	67be7d9cafdaeb4e04e887ff78d09e030ee43b00	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	0	0	9	9	0	0	1	1	0	0	1	4256	210	1766	1760	4	0	1	0	3.234
+chi	Go	typed_ranges	67be7d9cafdaeb4e04e887ff78d09e030ee43b00	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	0	0	10	9	0	1	0	1	0	0	1	1418	175	1013	1013	2	0	1	0	2.427
+click	Python	typed_ranges	874ca2bc1c30d93a4ac6e36a15ed685eafe89097	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	8	0	0	9	8	0	1	0	0	0	0	1	1436	185	1063	1063	2	0	1	0	2.729
+click	Python	brief	874ca2bc1c30d93a4ac6e36a15ed685eafe89097	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	8	0	0	8	8	0	0	1	0	0	0	1	5921	278	2541	1808	5	0	1	0	5.164
+dotenv	Go	brief	3fc4292b58a67b78e1dbb6e47b4879a6cc602ec4	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	1	1	11	9	1	1	0	1	0	1	1	5331	246	5143	1802	4	0	1	0	6.121
+dotenv	Go	typed_ranges	3fc4292b58a67b78e1dbb6e47b4879a6cc602ec4	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	1	0	10	9	0	1	0	1	0	0	1	1425	187	1053	1053	2	0	1	0	3.36
+jmespath	Python	typed_ranges	e600d11e5d4e90b0d7f67882756fffc90a52eb36	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	0	0	9	8	0	1	0	0	0	0	1	1430	190	1035	1035	2	0	1	0	2.527
+jmespath	Python	brief	e600d11e5d4e90b0d7f67882756fffc90a52eb36	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	0	0	8	7	0	1	0	0	0	1	1	5273	279	5389	1784	4	0	1	0	4.872
+kleur	JavaScript	brief	fa3454483899ddab550d08c18c028e6db1aab0e5	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	1	0	9	8	1	0	1	0	1	1	1	6548	283	3993	1764	5	0	1	0	5.27
+kleur	JavaScript	typed_ranges	fa3454483899ddab550d08c18c028e6db1aab0e5	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	1	0	10	9	0	1	0	1	0	0	1	1426	198	1015	1015	2	0	1	0	2.826

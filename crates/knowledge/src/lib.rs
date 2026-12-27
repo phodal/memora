@@ -1,6 +1,7 @@
 //! Domain IR, provenance-bearing relations, deterministic extraction, and typed graph expansion.
 //! Claims stay out of the memory table. Query assembly lives in `memora-context`.
 
+mod adr;
 pub mod boundaries;
 mod discovery;
 pub mod inference;
@@ -11,6 +12,7 @@ mod extract;
 mod graph;
 mod store;
 
+pub use adr::{markdown_adr_allows_source, markdown_adr_current};
 pub use docs::is_doc_path as docs_path;
 pub use domain::*;
 pub use extract::build;
@@ -53,6 +55,176 @@ mod tests {
             "pub fn retry_payment() {}\n#[cfg(test)]\nmod tests { #[test] fn retries_must_not_double_charge() { assert!(true); } }\n",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn long_reference_docs_do_not_exclude_accepted_decision_records() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::create_dir_all(root.join("docs/adr"))?;
+        fs::write(
+            root.join("README.md"),
+            (0..220)
+                .map(|n| format!("## Reference section {n}\n\nAPI reference.\n\n"))
+                .collect::<String>(),
+        )?;
+        fs::write(
+            root.join("docs/adr/001-event-journal.md"),
+            "# Local event journal\n\n- **Status:** Accepted\n\n## Context and Problem Statement\n\nOperators lose auditability during failover.\n\n## Decision Outcome\n\nStore scheduling events in an append-only journal.\n",
+        )?;
+        fs::write(
+            root.join("docs/adr/002-replacement.md"),
+            "# Temporary caching\n\n## Status\n\nSuperseded by ADR 1\n\n## Decision\n\nUse a short-lived cache.\n",
+        )?;
+        let memory = MemoryStore::open(":memory:", root)?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 1)?;
+        let hits = store.search("event journal scheduling", false, 10, 1)?;
+        assert!(hits.iter().any(
+            |n| n.path.as_deref() == Some("docs/adr/001-event-journal.md")
+                && n.summary.contains("append-only journal")
+        ));
+        let problem = store.search("auditability failover", false, 10, 1)?;
+        assert!(problem.iter().any(|node| {
+            node.path.as_deref() == Some("docs/adr/001-event-journal.md")
+                && node.summary.contains("append-only journal")
+                && !node.summary.contains("failover")
+                && !node.provenance.evidence.contains("failover")
+        }));
+        assert!(
+            !store
+                .nodes(false, 1)?
+                .iter()
+                .any(|n| n.path.as_deref() == Some("docs/adr/002-replacement.md"))
+        );
+        assert!(
+            store
+                .nodes(true, 1)?
+                .iter()
+                .any(|n| n.path.as_deref() == Some("README.md"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn markdown_adr_with_an_empty_final_section_does_not_stop_the_build() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::create_dir(root.join("adr"))?;
+        fs::write(
+            root.join("adr/002-cache.md"),
+            "# Cache schedule\n\nStatus: Accepted\n\n## Decision\n\nFlush the schedule before replay.\n\n## Consequences\n",
+        )?;
+        let memory = MemoryStore::open(":memory:", root)?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 1)?;
+        assert!(
+            store
+                .nodes(false, 1)?
+                .iter()
+                .any(|n| n.kind == NodeKind::Decision)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn structured_markdown_decisions_beyond_section_budget_are_revalidated() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::create_dir_all(root.join("docs/approach"))?;
+        fs::write(
+            root.join("README.md"),
+            (0..220)
+                .map(|n| format!("## Service reference {n}\n\nCommands explained.\n\n"))
+                .collect::<String>(),
+        )?;
+        let active = "---\ntitle: 'Manifest publication'\nstatus: accepted\n---\n\n## Decision\n\nAttach the migration manifest to each release.\n";
+        let path = "docs/approach/010.md";
+        fs::write(root.join(path), active)?;
+        fs::write(
+            root.join("docs/approach/009.md"),
+            active.replace("status: accepted", "status: superseded by 010"),
+        )?;
+        let memory = MemoryStore::open(":memory:", root)?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 1)?;
+        let manifests = store.search("migration manifest publication", false, 10, 1)?;
+        let decision = manifests.iter().find(|n| n.path.as_deref() == Some(path));
+        let decision = decision.expect("decision outside the ordinary document budget");
+        assert!(markdown_adr_current(root, decision));
+        assert_eq!(decision.provenance.source, "doc:docs/approach/010.md:2");
+        assert!(
+            !manifests
+                .iter()
+                .any(|n| n.path.as_deref() == Some("docs/approach/009.md"))
+        );
+        fs::write(root.join(path), active.replace("accepted", "superseded"))?;
+        assert!(!markdown_adr_current(root, decision));
+        Ok(())
+    }
+
+    #[test]
+    fn decision_lifecycle_controls_default_and_historical_search() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::create_dir_all(root.join("docs/adr"))?;
+        let current = "docs/adr/002-current.md";
+        let historical = "docs/adr/001-historical.md";
+        let doc = |decision_status, delivery_status| {
+            format!(
+                "---\ndecision-status: {decision_status}\ndelivery-status: {delivery_status}\n---\n\n# Retry scheduling\n\n## Decision\n\nQueue retries.\n"
+            )
+        };
+        fs::write(root.join(current), doc("accepted", "planned"))?;
+        fs::write(root.join(historical), doc("deprecated", "shipped"))?;
+
+        let memory = MemoryStore::open(":memory:", root)?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 1)?;
+        let live = store.search("queue retries", false, 20, 1)?;
+        assert!(
+            live.iter()
+                .any(|n| n.path.as_deref() == Some(current) && markdown_adr_current(root, n))
+        );
+        assert!(!live.iter().any(|n| n.path.as_deref() == Some(historical)));
+        let history = store.search("queue retries", true, 20, 1)?;
+        assert!(history.iter().any(|n| n.path.as_deref() == Some(historical)
+            && n.provenance.review_state == ReviewState::Revoked
+            && !markdown_adr_current(root, n)));
+        Ok(())
+    }
+
+    #[test]
+    fn partial_replacement_with_implemented_successor_hides_retired_clause() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::create_dir_all(root.join("docs/en/adr"))?;
+        fs::write(
+            root.join("docs/en/adr/0003-evidence-format.md"),
+            "Status: accepted (2026-08-25)\n\n> Superseded in part by [ADR-0037](0037-ledger-durability-per-test.md): the per-event sync rule is replaced.\n\n## Decision\n\nOwn run.jsonl; fsync per event; UTF-8 with newline separators.\n",
+        )?;
+        fs::write(
+            root.join("docs/en/adr/0037-ledger-durability-per-test.md"),
+            "Status: implemented (engineering)\n\n## Decision\n\nFlush every event. Under default durability, fsync at test boundaries and failures.\n",
+        )?;
+        let memory = MemoryStore::open(":memory:", root)?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 1)?;
+        let live = store.search("fsync default durability", false, 20, 1)?;
+        assert!(live.iter().any(|node| {
+            node.path.as_deref() == Some("docs/en/adr/0037-ledger-durability-per-test.md")
+        }));
+        assert!(
+            !live.iter().any(|node| {
+                node.path.as_deref() == Some("docs/en/adr/0003-evidence-format.md")
+            })
+        );
+        let history = store.search("fsync per event UTF-8", true, 20, 1)?;
+        assert!(history.iter().any(|node| {
+            node.path.as_deref() == Some("docs/en/adr/0003-evidence-format.md")
+                && node.provenance.review_state == ReviewState::Pending
+        }));
+        Ok(())
     }
 
     #[test]

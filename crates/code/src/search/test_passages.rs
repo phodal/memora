@@ -1,0 +1,205 @@
+//! Lexical recall in the indexed test passages. General code search mixes
+//! implementation, caller and test evidence, which can crowd out the tests.
+use super::*;
+
+pub(crate) struct TestPassage {
+    pub path: String,
+    pub digest: String,
+    pub declaration: (usize, usize),
+    pub passage: (usize, usize),
+}
+
+impl CodeIndex<'_> {
+    pub(crate) fn test_passages(&self, task: &str, limit: usize) -> Result<Vec<TestPassage>> {
+        let request = Query::parse(task);
+        if request.intent != Intent::TESTS || starts_with_ambiguous_test_predicate(&request.prose) {
+            return Ok(Vec::new());
+        }
+        let terms = query(&request.retrieval);
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Use the same field weights as general passage retrieval and scope
+        // matches before the limit. Shared postings may have several users.
+        let mut stmt = self.db.prepare_cached(
+            "SELECT s.id,f.path,f.digest,s.first_line,s.last_line,c.first_line,c.last_line
+             FROM code_passages
+             CROSS JOIN code_chunk c ON c.project=?1 AND coalesce(c.fts,c.id)=+code_passages.rowid
+             CROSS JOIN code_symbol s ON s.id=c.symbol AND s.is_test=1
+             CROSS JOIN code_file f ON f.id=s.file AND f.project=?1
+             WHERE code_passages MATCH ?2 ORDER BY bm25(code_passages,8,3,1),c.id LIMIT ?3",
+        )?;
+        let mut rows = stmt.query(params![self.project, terms, limit as i64])?;
+        let direct_path = request.source.files.values().any(|direct| *direct);
+        let mut seen = BTreeSet::new();
+        let mut tests = Vec::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(1)?;
+            if request.excludes(&path)
+                || !request.source.preferred(&path, true)
+                || (direct_path && request.source.files.get(&path) != Some(&true))
+                || !seen.insert(row.get::<_, i64>(0)?)
+            {
+                continue;
+            }
+            tests.push(TestPassage {
+                path,
+                digest: row.get(2)?,
+                declaration: (
+                    row.get::<_, u32>(3)? as usize,
+                    row.get::<_, u32>(4)? as usize,
+                ),
+                passage: (
+                    row.get::<_, u32>(5)? as usize,
+                    row.get::<_, u32>(6)? as usize,
+                ),
+            });
+        }
+
+        // A test question often describes the production behavior rather than
+        // the test function's own name. If the indexed graph has a resolved
+        // test -> production call, use that edge as an independent candidate
+        // source. This is deliberately a fallback after the direct passage
+        // query, and it never turns an unresolved spelling into a relation.
+        let related = self.related_test_passages(&request, limit, &seen)?;
+        if !related.is_empty() {
+            let mut merged = related;
+            merged.extend(tests);
+            merged.truncate(limit);
+            Ok(merged)
+        } else {
+            Ok(tests)
+        }
+    }
+
+    fn related_test_passages(
+        &self,
+        request: &Query<'_>,
+        limit: usize,
+        seen: &BTreeSet<i64>,
+    ) -> Result<Vec<TestPassage>> {
+        let normalized = terms(request.retrieval.as_ref());
+        let mut words = query_terms(&normalized)
+            .filter(|word| word.len() >= 3 && !function_word(word))
+            .map(str::to_ascii_lowercase)
+            .collect::<BTreeSet<_>>();
+        // Keep the query bounded and deterministic. The direct passage search
+        // still handles long prose, while graph expansion only needs a small
+        // set of behavior-bearing terms.
+        words.retain(|word| word.len() <= 64);
+        let mut passages = Vec::new();
+        let mut found = seen.clone();
+        for word in words.into_iter().take(12) {
+            let pattern = format!("%{word}%");
+            let mut stmt = self.db.prepare_cached(
+                "SELECT ts.id,tf.path,tf.digest,ts.first_line,ts.last_line,
+                        ts.first_line,ts.last_line,
+                        CASE WHEN lower(target.name)=?2 THEN 0 ELSE 1 END
+                 FROM code_call c
+                 JOIN code_symbol ts ON ts.id=c.caller AND ts.is_test=1
+                 JOIN code_symbol target ON target.id=c.target AND target.is_test=0
+                 JOIN code_file tf ON tf.id=ts.file AND tf.project=?1
+                 WHERE lower(target.name) LIKE ?3 OR lower(target.qualified) LIKE ?3
+                 ORDER BY CASE WHEN lower(target.name)=?2 THEN 0 ELSE 1 END,
+                          coalesce(c.confidence,0.0) DESC,ts.id
+                 LIMIT ?4",
+            )?;
+            let mut rows = stmt.query(params![self.project, word, pattern, limit as i64])?;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                if !found.insert(id) {
+                    continue;
+                }
+                passages.push(TestPassage {
+                    path: row.get(1)?,
+                    digest: row.get(2)?,
+                    declaration: (
+                        row.get::<_, u32>(3)? as usize,
+                        row.get::<_, u32>(4)? as usize,
+                    ),
+                    passage: (
+                        row.get::<_, u32>(5)? as usize,
+                        row.get::<_, u32>(6)? as usize,
+                    ),
+                });
+                if passages.len() >= limit {
+                    return Ok(passages);
+                }
+            }
+        }
+        Ok(passages)
+    }
+}
+
+// An English docstring or imperative can start with a bare verb, as in
+// "Tests a configuration" or "Test whether the queue is empty." Without a
+// noun phrase there is insufficient evidence to replace normal navigation.
+fn starts_with_ambiguous_test_predicate(prose: &str) -> bool {
+    let first = prose.trim_start().to_ascii_lowercase();
+    if first.is_empty() {
+        return false;
+    }
+    let (len, _) = intent::token(&first);
+    matches!(&first[..len], "test" | "tests")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::starts_with_ambiguous_test_predicate;
+    use crate::CodeIndex;
+
+    #[test]
+    fn bare_test_predicates_do_not_choose_test_only_retrieval() {
+        assert!(starts_with_ambiguous_test_predicate(
+            "Test whether the queue is empty."
+        ));
+        assert!(starts_with_ambiguous_test_predicate(
+            " Tests a configuration."
+        ));
+        assert!(!starts_with_ambiguous_test_predicate(
+            "Find tests for empty queues."
+        ));
+        assert!(!starts_with_ambiguous_test_predicate(
+            "Which test covers invalid configuration?"
+        ));
+        assert!(!starts_with_ambiguous_test_predicate("测试配置示例"));
+    }
+
+    #[test]
+    fn resolved_test_calls_supply_candidates_when_behavior_names_rank_later() -> anyhow::Result<()>
+    {
+        use std::{fs, process::Command};
+
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        fs::write(
+            root.join("transform.py"),
+            "def normalize(values):\n    return [value.strip() for value in values]\n",
+        )?;
+        fs::write(
+            root.join("test_transform.py"),
+            "from transform import normalize\n\ndef test_keeps_trimmed_values():\n    assert normalize([' a ']) == ['a']\n",
+        )?;
+        for args in [["init", "-q"], ["add", "."]] {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .status()?
+                    .success()
+            );
+        }
+        let db = rusqlite::Connection::open_in_memory()?;
+        let index = CodeIndex::new(&db, root.to_str().expect("project path"));
+        index.refresh()?;
+        let matches = index.test_passages(
+            "Which test exercises normalize for values with surrounding whitespace?",
+            8,
+        )?;
+        assert_eq!(
+            matches.first().map(|m| m.path.as_str()),
+            Some("test_transform.py")
+        );
+        Ok(())
+    }
+}

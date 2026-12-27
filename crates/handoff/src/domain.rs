@@ -1,6 +1,10 @@
 use crate::error::{HandoffError, invalid};
 use crate::identity::SessionProvider;
+use crate::source_read::{
+    HistoricalSourceRead, SOURCE_OBSERVATIONS, SourceObservation, validate_source_reads,
+};
 use crate::validate;
+use crate::validation_input::{HistoricalValidation, ValidationSourceComparison};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -422,6 +426,10 @@ pub struct PrepareRequest {
     pub progress: ProgressInput,
     #[serde(default)]
     pub decisions: Vec<DecisionInput>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub historical_validation: Vec<HistoricalValidation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_reads: Vec<HistoricalSourceRead>,
     #[serde(default)]
     pub workspace: Option<WorkspaceInput>,
     #[serde(default)]
@@ -561,6 +569,8 @@ pub struct ContextPackContent {
     pub memory_context: Vec<Value>,
     pub evidence: Vec<EvidenceRef>,
     pub verification: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_observations: Vec<SourceObservation>,
     pub coverage: PackCoverage,
     pub budget: PackBudget,
     pub safety: PackSafety,
@@ -670,6 +680,16 @@ pub struct ContextPage {
     pub next_cursor: Option<String>,
     pub truncated: bool,
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub validation_sources: Vec<ValidationSourceComparison>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation_sources_omitted: Option<ValidationSourcesOmitted>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValidationSourcesOmitted {
+    PageBudget,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -734,6 +754,14 @@ pub fn validate_prepare(request: &PrepareRequest) -> Result<()> {
             "too many decision memories"
         );
     }
+    ensure!(
+        request.historical_validation.len() <= 20,
+        "too many historical validation items"
+    );
+    for item in &request.historical_validation {
+        item.validate()?;
+    }
+    validate_source_reads(&request.source_reads)?;
     if let Some(target) = &request.target {
         validate::optional_text(target.agent.as_deref(), "target agent", 256)?;
         validate::optional_text(target.role.as_deref(), "target role", 64)?;
@@ -885,23 +913,33 @@ pub fn request_digest(request: &PrepareRequest) -> Result<String> {
 }
 
 pub fn pack_summary(pack: &ContextPack) -> ContextPackSummary {
+    let mut sections = vec![
+        "task".into(),
+        "progress".into(),
+        "decisions".into(),
+        "domain_context".into(),
+        "code_context".into(),
+        "memory_context".into(),
+        "evidence".into(),
+        "verification".into(),
+        "coverage".into(),
+    ];
+    if pack
+        .content
+        .coverage
+        .requested
+        .iter()
+        .any(|s| s == SOURCE_OBSERVATIONS)
+    {
+        sections.push(SOURCE_OBSERVATIONS.into());
+    }
     ContextPackSummary {
         id: pack.id.clone(),
         schema_version: pack.schema_version.clone(),
         digest: pack.digest.clone(),
         used_bytes: pack.used_bytes,
         budget_bytes: pack.byte_limit,
-        sections: vec![
-            "task".into(),
-            "progress".into(),
-            "decisions".into(),
-            "domain_context".into(),
-            "code_context".into(),
-            "memory_context".into(),
-            "evidence".into(),
-            "verification".into(),
-            "coverage".into(),
-        ],
+        sections,
         freshness: pack.freshness,
     }
 }

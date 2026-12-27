@@ -2,7 +2,7 @@
 //! then issue just the handles selected under the shared wire budget.
 use super::*;
 use crate::code::{GitRepo, NavigationSession, token_count};
-use crate::runtime::{TaskContext, TaskRequest};
+use crate::runtime::{TaskContext, TaskDelivery, TaskRequest};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
@@ -43,10 +43,11 @@ impl Server {
                 "duplicate workspace root"
             );
         }
+        let keys = query_keys(&p.query);
         for name in names {
             let db = self.workspace_service(name)?;
             let mut nav = NavigationSession::default();
-            let (page, delivery) = db.prepare_task_context(
+            let (page, delivery) = db.prepare_federated_task_context(
                 TaskRequest {
                     query: &p.query,
                     intent: p.intent.as_deref().unwrap_or("auto"),
@@ -58,12 +59,14 @@ impl Server {
                 &mut nav,
                 now(),
                 p.budget_tokens,
+                p.locations_only.unwrap_or(false),
+                &keys,
             )?;
             pages.push(page);
             deliveries.push(delivery);
             pending.push(nav);
         }
-        let (text, handles) = merge(&p.query, &mut pages, bytes, p.budget_tokens)?;
+        let (text, handles) = merge(&keys, &mut pages, Some(&deliveries), bytes, p.budget_tokens)?;
         for ((page, session), delivery) in pages.iter().zip(&pending).zip(&deliveries) {
             let db = self.workspace_service(&page.workspace)?;
             delivery.verify(&db, page, now())?;
@@ -90,37 +93,57 @@ impl Server {
 }
 
 fn line_count(row: &Value) -> usize {
-    row["excerpt"].as_str().map_or(0, |t| t.split('\n').count())
+    if let Some(text) = row["excerpt"].as_str() {
+        return text.split('\n').count();
+    }
+    // Location mode has already omitted verified source text. Count the
+    // included lines from the same interval that the handle authorizes.
+    match (
+        row["handle"].as_str(),
+        row["start"].as_u64(),
+        row["end"].as_u64(),
+    ) {
+        (Some(_), Some(start), Some(end)) if end >= start => (end - start + 1) as usize,
+        _ => 0,
+    }
 }
 
-fn merge(
-    query: &str,
-    pages: &mut [TaskContext],
-    bytes: usize,
-    tokens: Option<usize>,
-) -> Result<(String, HashSet<String>)> {
-    let mut heads = BTreeMap::new();
-    let keys = query
+fn query_keys(query: &str) -> HashSet<String> {
+    query
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|s| s.len() > 1)
         .take(64)
         .map(str::to_lowercase)
-        .collect::<HashSet<_>>();
+        .collect()
+}
+
+fn merge(
+    keys: &HashSet<String>,
+    pages: &mut [TaskContext],
+    deliveries: Option<&[TaskDelivery]>,
+    bytes: usize,
+    tokens: Option<usize>,
+) -> Result<(String, HashSet<String>)> {
+    let mut heads = BTreeMap::new();
     let mut pool = Vec::new();
     let mut omitted = 0;
     let mut lines = 0;
-    for page in pages.iter_mut() {
+    for (page_index, page) in pages.iter_mut().enumerate() {
         heads.insert(page.workspace.clone(), page.head.clone());
         omitted += page.omitted;
         lines += page.omitted_lines;
         for (i, mut row) in page.evidence.drain(..).enumerate() {
             lines += line_count(&row);
-            let text = row
-                .get("excerpt")
-                .and_then(Value::as_str)
-                .map(str::to_lowercase)
-                .unwrap_or_else(|| row.to_string().to_lowercase());
-            let matches = keys.iter().filter(|k| text.contains(k.as_str())).count();
+            let matches = row["handle"]
+                .as_str()
+                .and_then(|handle| deliveries?.get(page_index)?.source_matches(handle))
+                .unwrap_or_else(|| {
+                    let text = row["excerpt"]
+                        .as_str()
+                        .map(str::to_lowercase)
+                        .unwrap_or_else(|| row.to_string().to_lowercase());
+                    keys.iter().filter(|k| text.contains(k.as_str())).count()
+                });
             let score = 1. / (i + 1) as f64 + matches as f64 / keys.len().max(1) as f64;
             row["workspace"] = json!(page.workspace);
             pool.push((score, row));
@@ -256,11 +279,25 @@ mod tests {
             ),
             page("web", vec![row("c", "retry_payment web")], 0, 2),
         ];
-        let probe = merge("retry_payment", &mut probe_pages, 65536, None).unwrap();
+        let probe = merge(
+            &query_keys("retry_payment"),
+            &mut probe_pages,
+            None,
+            65536,
+            None,
+        )
+        .unwrap();
         let full: Value = serde_json::from_str(&probe.0).unwrap();
         assert_eq!(full["evidence"].as_array().unwrap().len(), 3);
         let budget = full["used_bytes"].as_u64().unwrap() as usize - 40;
-        let (text, handles) = merge("retry_payment", &mut pages, budget.max(1024), None).unwrap();
+        let (text, handles) = merge(
+            &query_keys("retry_payment"),
+            &mut pages,
+            None,
+            budget.max(1024),
+            None,
+        )
+        .unwrap();
         let packed: Value = serde_json::from_str(&text).unwrap();
         let kept = packed["evidence"].as_array().unwrap();
         assert!(kept.len() < 3, "budget should drop at least one candidate");
@@ -280,7 +317,8 @@ mod tests {
     #[test]
     fn budget_floor_keeps_metadata_and_counts_every_candidate() {
         let mut pages = [page("default", vec![row("a", "retry_payment body")], 2, 7)];
-        let (text, handles) = merge("retry_payment", &mut pages, 1024, None).unwrap();
+        let (text, handles) =
+            merge(&query_keys("retry_payment"), &mut pages, None, 1024, None).unwrap();
         let packed: Value = serde_json::from_str(&text).unwrap();
         if packed["evidence"].as_array().unwrap().is_empty() {
             assert_eq!(packed["omitted"], 3);
@@ -291,7 +329,7 @@ mod tests {
             assert_eq!(packed["omitted_lines"], 7);
         }
         let mut tiny = [page("default", vec![row("a", "retry_payment body")], 0, 0)];
-        let err = merge("retry_payment", &mut tiny, 32, None).unwrap_err();
+        let err = merge(&query_keys("retry_payment"), &mut tiny, None, 32, None).unwrap_err();
         assert!(err.to_string().contains("metadata exceeds budget"));
     }
 
@@ -309,7 +347,7 @@ mod tests {
             ),
             page("web", vec![row("b1", "unrelated web note")], 0, 0),
         ];
-        let (text, _) = merge("retry_payment", &mut pages, 65536, None).unwrap();
+        let (text, _) = merge(&query_keys("retry_payment"), &mut pages, None, 65536, None).unwrap();
         let packed: Value = serde_json::from_str(&text).unwrap();
         let workspaces: Vec<_> = packed["evidence"]
             .as_array()

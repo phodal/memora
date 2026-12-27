@@ -13,6 +13,27 @@ pub(super) struct Definition {
     end: usize,
 }
 
+impl Definition {
+    pub(super) fn coordinates(&self) -> (usize, usize, usize) {
+        (self.file, self.declaration.0, self.declaration.1)
+    }
+
+    pub(super) fn test_passage(
+        file: usize,
+        declaration: (usize, usize),
+        (start, end): (usize, usize),
+    ) -> Self {
+        Self {
+            file,
+            declaration,
+            consensus: false,
+            scoped: false,
+            start,
+            end,
+        }
+    }
+}
+
 pub(super) fn ranked(
     plan: &mut Plan,
     result: &Results,
@@ -355,7 +376,7 @@ impl TaskPlan {
         tokens: Option<usize>,
         charge: impl FnMut(Compact) -> Result<(usize, usize)>,
     ) -> Result<()> {
-        self.prioritize_definitions(bytes, tokens, false, charge)
+        self.prioritize_definitions(bytes, tokens, false, true, charge)
     }
 
     /// Carry the leading type's verified method into a source-only task.
@@ -365,7 +386,19 @@ impl TaskPlan {
         tokens: Option<usize>,
         charge: impl FnMut(Compact) -> Result<(usize, usize)>,
     ) -> Result<()> {
-        self.prioritize_definitions(bytes, tokens, true, charge)
+        self.prioritize_definitions(bytes, tokens, true, true, charge)
+    }
+
+    /// Match the rendered location cost. Source length is not a lower bound
+    /// in this format and must not reject a verified definition.
+    pub fn prioritize_location_functions(
+        &mut self,
+        bytes: usize,
+        tokens: Option<usize>,
+        use_scope: bool,
+        charge: impl FnMut(Compact) -> Result<(usize, usize)>,
+    ) -> Result<()> {
+        self.prioritize_definitions(bytes, tokens, use_scope, false, charge)
     }
 
     fn prioritize_definitions(
@@ -373,6 +406,7 @@ impl TaskPlan {
         bytes: usize,
         tokens: Option<usize>,
         use_scope: bool,
+        includes_source: bool,
         mut charge: impl FnMut(Compact) -> Result<(usize, usize)>,
     ) -> Result<()> {
         if self.functions.is_empty() {
@@ -419,7 +453,7 @@ impl TaskPlan {
             let byte_cap = remaining_bytes.min(bytes / rank);
             let f = &self.plan.files[file];
             let lines = &f.lines[start - 1..end];
-            if lines.iter().map(String::len).sum::<usize>() > byte_cap {
+            if includes_source && lines.iter().map(String::len).sum::<usize>() > byte_cap {
                 continue;
             }
             let block: Vec<_> = (start..=end).map(|n| (file, n)).collect();
@@ -579,7 +613,7 @@ mod tests {
             page.functions[1].scoped = true;
             page.order = [4, 5, 6, 1, 2, 3].map(|n| (0, n)).to_vec();
             page.boundaries = vec![3, 6];
-            page.prioritize_definitions(bytes, Some(tokens), use_scope, |block| {
+            page.prioritize_definitions(bytes, Some(tokens), use_scope, true, |block| {
                 Ok(if block.entries[0].ranges[0].start == 1 {
                     (130, 45)
                 } else {

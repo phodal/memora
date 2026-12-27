@@ -1,0 +1,195 @@
+--- a/crates/knowledge/src/adr.rs
++++ b/crates/knowledge/src/adr.rs
+@@ -7,6 +7,7 @@
+     Unspecified,
+     Accepted,
+     Pending,
++    Amended,
+     Inactive,
+ }
+ 
+@@ -25,19 +26,70 @@
+     let value = value
+         .trim()
+         .trim_start_matches(['*', '_', '`', '\'', '"', '[']);
+-    match value
+-        .split(|c: char| !c.is_ascii_alphabetic())
+-        .next()
+-        .unwrap_or_default()
+-        .to_ascii_lowercase()
+-        .as_str()
+-    {
++    let label_end = value
++        .find(|c: char| !c.is_ascii_alphabetic())
++        .unwrap_or(value.len());
++    let (label, tail) = value.split_at(label_end);
++    match label.to_ascii_lowercase().as_str() {
++        "accepted" | "approved" if accepted_with_amendment(tail) => Status::Amended,
+         "accepted" | "approved" => Status::Accepted,
++        "partially"
++            if tail
++                .trim_start()
++                .to_ascii_lowercase()
++                .starts_with("superseded by ") =>
++        {
++            Status::Amended
++        }
+         "superseded" | "deprecated" | "rejected" | "withdrawn" | "obsolete" => Status::Inactive,
+         _ => Status::Pending,
+     }
+ }
+ 
++// A record can retain an accepted disposition while explicitly replacing
++// some of its clauses. Extracted sections cannot prove which claims still
++// apply, so keep the document out of current recall.
++fn accepted_with_amendment(tail: &str) -> bool {
++    let tail = tail
++        .trim_start_matches(['*', '_', '`', '\'', '"', ']'])
++        .trim_start();
++    let Some(tail) = tail.strip_prefix([';', ',', '(', '—']) else {
++        return false;
++    };
++    tail.split(';')
++        .map(|clause| clause.trim().to_ascii_lowercase())
++        .any(|clause| {
++            let Some((scope, successor)) = clause.split_once("superseded by ") else {
++                return false;
++            };
++            let scope = scope.trim_end();
++            let (scope, explicitly_partial) = scope
++                .strip_suffix("partially")
++                .map_or((scope, false), |prefix| (prefix.trim_end(), true));
++            let successor = successor.trim_start();
++            let linked_decision = successor.starts_with('[') && successor.contains("](");
++            let named_decision = successor.strip_prefix("adr").is_some_and(|suffix| {
++                suffix.starts_with(['-', ' ']) || suffix.starts_with(|c: char| c.is_ascii_digit())
++            });
++            if scope.is_empty() {
++                return !successor.is_empty();
++            }
++            let mut words = scope
++                .split(|c: char| !c.is_ascii_alphabetic())
++                .filter(|word| !word.is_empty());
++            let first = words.next();
++            let last = words.next_back().or(first);
++            if matches!(first, Some("if" | "unless" | "until"))
++                || matches!(last, Some("not" | "never" | "be"))
++            {
++                return false;
++            }
++            // A scoped annotation needs an explicit partial disposition
++            // or a destination so prose about other options stays prose.
++            explicitly_partial || linked_decision || named_decision
++        })
++}
++
+ fn prose_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+     let mut fence = None;
+     text.lines().enumerate().filter_map(move |(index, line)| {
+@@ -113,7 +165,7 @@
+             if value == Status::Inactive {
+                 return value;
+             }
+-            if !saw_status_value {
++            if !saw_status_value || value == Status::Amended {
+                 status = status.max(value);
+                 saw_status_value = true;
+             }
+@@ -293,6 +345,29 @@
+     }
+ 
+     #[test]
++    fn partial_supersession_is_not_unqualified_acceptance() {
++        for text in [
++            "- Status: accepted; config layout superseded by [14](0014.md)",
++            "- **Status**: accepted; the default is partially superseded by ADR-14",
++            "Status: Accepted (partially superseded by ADR 14)",
++            "Status: Partially superseded by ADR 14",
++            "## Status\n\nAccepted\n\nPartially superseded by ADR 14",
++        ] {
++            assert_eq!(status(text), Status::Amended, "{text}");
++            assert!(!markdown_adr_allows_source("docs/adr/0013.md", text));
++        }
++        for text in [
++            "Status: accepted (partially supersedes ADR 12)",
++            "Status: accepted; it is not superseded by [14](0014.md)",
++            "Status: accepted; if superseded by ADR 14, migrate the old format",
++            "Status: accepted; the old option may be superseded by ADR 14",
++            "Status: accepted\n\n## Scope\n\nThe other design was superseded by ADR 14",
++        ] {
++            assert_eq!(status(text), Status::Accepted, "{text}");
++        }
++    }
++
++    #[test]
+     fn frontmatter_titles_and_admonitions_describe_lifecycle() {
+         let active = "---\ntitle: 'Buffered delivery'\nstatus: accepted\n---\n\n## Decision\n\nQueue work until a consumer is present.\n";
+         let record = decision_record(active).unwrap();
+--- a/crates/knowledge/src/extract.rs
++++ b/crates/knowledge/src/extract.rs
+@@ -438,7 +438,7 @@
+     if adr {
+         let status = crate::adr::status(&text);
+         let review = match status {
+-            Status::Pending => Some(ReviewState::Pending),
++            Status::Pending | Status::Amended => Some(ReviewState::Pending),
+             Status::Inactive => Some(ReviewState::Revoked),
+             _ => None,
+         };
+--- a/eval/project_context/protocol.py
++++ b/eval/project_context/protocol.py
+@@ -54,6 +54,46 @@
+     ))
+ 
+ 
++def partial_decision_checks(binary, root):
++    project = root / "decisions"
++    old = "docs/adr/001-snapshot-retention.md"
++    replacement = "docs/adr/002-snapshot-retention.md"
++    body = ("# Snapshot retention\n\nStatus: Accepted\n\n## Decision\n\n"
++            "Snapshots expire after seven days.\n")
++    init_repo(project, {old: body, replacement: body.replace(
++        "Status: Accepted", "Status: Accepted (partially supersedes ADR 001)").replace(
++        "seven days", "thirty days")})
++    pins = ("--pin-tool", "knowledge.build", "--pin-tool", "knowledge.query",
++            "--pin-tool", "knowledge.recall")
++    query = "snapshot retention expire"
++    with server(binary, project, root / "decisions.sqlite", root / "decisions-home",
++                *pins, code=False) as call:
++        def recall(compact):
++            pack, size = call("knowledge.recall", query=query, budget=8192, compact=compact)
++            refs = {f"doc:{item['path']}" if isinstance(item, dict) else item.rsplit(":", 1)[0]
++                    for finding in pack["findings"] for item in finding["source_refs"]}
++            assert pack["budget"]["used_bytes"] == size <= 8192
++            return refs
++
++        call("knowledge.build")
++        for compact in (False, True):
++            assert {f"doc:{old}", f"doc:{replacement}"} <= recall(compact)
++        (project / old).write_text(body.replace(
++            "Status: Accepted",
++            "Status: Accepted; retention period superseded by [ADR 002](002-snapshot-retention.md)"))
++        for compact in (False, True):
++            refs = recall(compact)
++            assert f"doc:{old}" not in refs and f"doc:{replacement}" in refs
++        call("knowledge.build")
++        historical, _ = call("knowledge.query", query=query, include_candidates=True, limit=50)
++        assert any(item["path"] == old and item["review_state"] == "pending"
++                   for item in historical), historical
++        for compact in (False, True):
++            refs = recall(compact)
++            assert f"doc:{old}" not in refs and f"doc:{replacement}" in refs
++    return {"current_replacements": 1, "partially_superseded_delivered_as_current": 0}
++
++
+ def code_checks(call, head, sources):
+     counts = {}
+     for form, options in (
+@@ -360,6 +400,7 @@
+         assert decisions[1] not in recall["selected"]
+     counts["historical_validation"] = historical_validation_checks(binary, root)
+     counts["historical_read"] = historical_read_checks(binary, root)
++    counts["partial_decisions"] = partial_decision_checks(binary, root)
+     return counts
+ 
+ 

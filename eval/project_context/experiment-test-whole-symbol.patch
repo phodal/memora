@@ -1,0 +1,58 @@
+--- a/crates/code/src/search/test_passages.rs
++++ b/crates/code/src/search/test_passages.rs
+@@ -19,25 +19,46 @@
+         if terms.is_empty() {
+             return Ok(Vec::new());
+         }
+-        // Use the same field weights as general passage retrieval and scope
+-        // matches before the limit. Shared postings may have several users.
++        let direct: Vec<_> = request
++            .source
++            .files
++            .iter()
++            .filter_map(|(path, direct)| direct.then_some(path))
++            .collect();
++        let direct = if direct.is_empty() {
++            None
++        } else {
++            Some(serde_json::to_string(&direct)?)
++        };
++        // Rank each test once. A setup and an assertion can fall in separate
++        // chunks, and a large test can have many matching chunks. Rank the
++        // test with its whole indexed text and use passage ranking only to
++        // locate evidence within that test. Keep the existing field weights.
+         let mut stmt = self.db.prepare_cached(
+-            "SELECT s.id,f.path,f.digest,s.first_line,s.last_line,c.first_line,c.last_line
++            "WITH tests AS MATERIALIZED (
++                SELECT s.id,f.path,f.digest,s.first_line,s.last_line,
++                       bm25(code_terms,8,3,1) AS score
++                FROM code_terms
++                CROSS JOIN code_symbol s ON s.id=code_terms.rowid AND s.is_test=1
++                CROSS JOIN code_file f ON f.id=s.file AND f.project=?1
++                WHERE code_terms MATCH ?2
++                  AND (?4 IS NULL OR f.path IN (SELECT value FROM json_each(?4)))
++                ORDER BY score,s.id LIMIT ?3
++             )
++             SELECT t.id,t.path,t.digest,t.first_line,t.last_line,c.first_line,c.last_line
+              FROM code_passages
+              CROSS JOIN code_chunk c ON c.project=?1 AND coalesce(c.fts,c.id)=+code_passages.rowid
+-             CROSS JOIN code_symbol s ON s.id=c.symbol AND s.is_test=1
+-             CROSS JOIN code_file f ON f.id=s.file AND f.project=?1
+-             WHERE code_passages MATCH ?2 ORDER BY bm25(code_passages,8,3,1),c.id LIMIT ?3",
++             JOIN tests t ON t.id=c.symbol
++             WHERE code_passages MATCH ?2
++             ORDER BY t.score,t.id,bm25(code_passages,8,3,1),c.id",
+         )?;
+-        let mut rows = stmt.query(params![self.project, terms, limit as i64])?;
+-        let direct_path = request.source.files.values().any(|direct| *direct);
++        let mut rows = stmt.query(params![self.project, terms, limit as i64, direct])?;
+         let mut seen = BTreeSet::new();
+         let mut tests = Vec::new();
+         while let Some(row) = rows.next()? {
+             let path: String = row.get(1)?;
+             if request.excludes(&path)
+                 || !request.source.preferred(&path, true)
+-                || (direct_path && request.source.files.get(&path) != Some(&true))
+                 || !seen.insert(row.get::<_, i64>(0)?)
+             {
+                 continue;

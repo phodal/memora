@@ -1,0 +1,13 @@
+repo	case	mode	strict_pass	source_recalled	relevant_native_read	labeled_path_in_answer	quote_matches_native_response	quote_matches_full_native_line	read_contains_clipped_line	scoped_decision_line_read	labeled_status_line_read	both_scopes_read
+vultron	vultron-handler-tree-engine	baseline	0	1	1	1	0	0	0	1	1	1
+vultron	vultron-handler-tree-engine	candidate	0	1	1	1	0	0	0	1	1	1
+vultron	vultron-reporter-introduction	candidate	0	1	0	1	0	0	0	0	0	0
+vultron	vultron-reporter-introduction	baseline	0	0	0	0	0	0	0	0	0	0
+vultron	vultron-specification-kinds	baseline	0	0	0	0	0	0	0	0	0	0
+vultron	vultron-specification-kinds	candidate	0	1	0	0	0	0	0	0	0	0
+vultron	vultron-site-navigation	candidate	0	1	1	1	0	0	0	1	1	1
+vultron	vultron-site-navigation	baseline	0	0	0	0	0	0	0	0	0	0
+vultron	vultron-demo-causal-check	baseline	0	1	0	1	0	0	0	0	0	0
+vultron	vultron-demo-causal-check	candidate	0	1	0	1	0	0	0	0	0	0
+vultron	vultron-publish-schedule	candidate	0	0	0	0	0	0	0	0	0	0
+vultron	vultron-publish-schedule	baseline	0	0	0	0	0	0	0	0	0	0

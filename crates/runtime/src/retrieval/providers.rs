@@ -135,6 +135,7 @@ pub(crate) struct DomainEvidenceQuery<'a> {
     pub(crate) include_code: bool,
     pub(crate) include_memory: bool,
     pub(crate) symbols: &'a [String],
+    pub(crate) current_only: bool,
 }
 
 pub(crate) struct DomainEvidenceProvider;
@@ -157,7 +158,12 @@ impl EvidenceProvider<MemoraService> for DomainEvidenceProvider {
         request.include_code = q.include_code;
         request.include_memory = q.include_memory;
         request.symbols = q.symbols.to_vec();
-        let nodes = service.engine().domain_matches(&request, now)?;
+        let engine = service.engine();
+        let nodes = if q.current_only {
+            engine.domain_matches_current(&request, now)?
+        } else {
+            engine.domain_matches(&request, now)?
+        };
         Ok((revision, nodes))
     }
 }

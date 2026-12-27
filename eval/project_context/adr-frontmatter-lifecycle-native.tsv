@@ -1,0 +1,13 @@
+repo	case	mode	manifest_sha256	passed	labeled_path	evidence_verified	full_line_verified	full_line_passed	inactive_claimed_accepted	scoped_quote_passed	status_read	read_calls	input_tokens	output_tokens	tool_bytes	resume_bytes	turns	credits	valid	rc
+vultron	vultron-handler-tree-engine	original_quote	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	0	0	0	0	0	0	0	0	5313	87	5240	0	3	0	1	0
+vultron	vultron-handler-tree-engine	single_native_line	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	1	0	0	0	0	0	0	0	5418	135	5240	0	3	0	1	0
+vultron	vultron-reporter-introduction	single_native_line	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	0	0	0	0	0	0	0	0	5442	108	5240	0	3	0	1	0
+vultron	vultron-reporter-introduction	original_quote	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	0	0	0	0	0	0	0	0	5337	100	5240	0	3	0	1	0
+vultron	vultron-specification-kinds	original_quote	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	0	0	0	0	0	0	0	0	5330	90	5240	0	3	0	1	0
+vultron	vultron-specification-kinds	single_native_line	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	0	0	0	0	0	0	0	0	5435	98	5240	0	3	0	1	0
+vultron	vultron-site-navigation	single_native_line	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	1	0	0	0	0	0	0	0	5446	147	5240	0	3	0	1	0
+vultron	vultron-site-navigation	original_quote	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	1	0	0	0	0	0	0	0	5341	139	5240	0	3	0	1	0
+vultron	vultron-demo-causal-check	original_quote	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	0	0	0	0	0	0	0	0	5337	106	5240	0	3	0	1	0
+vultron	vultron-demo-causal-check	single_native_line	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	0	0	0	0	0	0	0	0	5442	114	5240	0	3	0	1	0
+vultron	vultron-publish-schedule	single_native_line	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	0	0	0	0	0	0	0	0	5422	96	5240	0	3	0	1	0
+vultron	vultron-publish-schedule	original_quote	1eec47796ad03e4634ba5ab3513a104d98e7dfccd880f547c8e6152abe653e58	0	0	0	0	0	0	0	0	0	5317	92	5240	0	3	0	1	0

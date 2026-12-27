@@ -1,5 +1,5 @@
 use crate::MemoraService;
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use memora_context::{Context, ContextRequest};
 use memora_handoff::{
     ContinueTarget, Handoff, HandoffDraft, HandoffEnvelope, HandoffStatus, LandingReport,
@@ -196,6 +196,10 @@ impl MemoraService {
         now: i64,
     ) -> Result<ResumePack> {
         let current = self.handoff_get(key, now)?;
+        ensure!(
+            current.created_at <= now,
+            "handoff was created after the resume time"
+        );
         let accepted = self.handoff_store()?.accept(
             current.id,
             actor,
@@ -203,7 +207,7 @@ impl MemoraService {
             capabilities,
             now,
         )?;
-        self.handoff_resume_record(accepted, now, None)
+        self.handoff_resume_record(accepted, now, None, true)
     }
 
     pub fn handoff_consume(
@@ -233,7 +237,17 @@ impl MemoraService {
         landing: Option<LandingRequest>,
     ) -> Result<ResumePack> {
         let handoff = self.handoff_get(key, now)?;
-        self.handoff_resume_record(handoff, now, landing)
+        self.handoff_resume_record(handoff, now, landing, true)
+    }
+
+    pub fn handoff_resume_brief(
+        &self,
+        key: &str,
+        now: i64,
+        landing: Option<LandingRequest>,
+    ) -> Result<ResumePack> {
+        let handoff = self.handoff_get(key, now)?;
+        self.handoff_resume_record(handoff, now, landing, false)
     }
 
     fn handoff_resume_record(
@@ -241,7 +255,12 @@ impl MemoraService {
         handoff: Handoff,
         now: i64,
         landing: Option<LandingRequest>,
+        attach_conversation: bool,
     ) -> Result<ResumePack> {
+        ensure!(
+            handoff.created_at <= now,
+            "handoff was created after the resume time"
+        );
         let landing = match landing {
             Some(request) => land_workspace(&self.workspace(), &request)?,
             None => current_landing(&self.workspace())?,
@@ -255,19 +274,27 @@ impl MemoraService {
         let mut request = ContextRequest::new(&handoff.objective, 4096);
         request.files = handoff.changed_files.clone();
         let mut warnings = Vec::new();
-        let memory_context = match self.recall(&request, now) {
-            Ok(context) => Some(context),
-            Err(error) => {
-                warnings.push(format!("memory context unavailable: {error}"));
-                None
+        let memory_context = if inspect_root == self.workspace() {
+            match self.recall(&request, now) {
+                Ok(context) => Some(context),
+                Err(error) => {
+                    warnings.push(format!("memory context unavailable: {error}"));
+                    None
+                }
             }
+        } else {
+            warnings
+                .push("local memory applicability was not checked in the landed worktree".into());
+            None
         };
         let memory_text = memory_context
             .as_ref()
             .map(|context| context.text.as_str())
             .unwrap_or("");
         let mut brief = render_brief(&handoff, &workspace, memory_text);
-        let attached = self.attached_conversation(&handoff.source_session_id);
+        let attached = attach_conversation
+            .then(|| self.conversation_at_handoff(&handoff.source_session_id, handoff.created_at))
+            .flatten();
         if let Some(conversation) = &attached {
             brief.push_str("\n## Conversation\n\n");
             brief.push_str(&conversation.brief);

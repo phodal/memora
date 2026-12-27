@@ -3,9 +3,9 @@
 use super::{Reply, Server, schemas::*};
 use crate::MemoraService;
 use memora_handoff::{
-    DecisionInput, HandoffDraft, HandoffResult, HandoffStatus, PrepareRequest, ProgressInput,
-    TargetConstraints, TargetInput, VerificationItem, WorkHandoffStatus, WorkItemInput,
-    WorkspaceInput,
+    DecisionInput, HandoffDraft, HandoffResult, HandoffStatus, HistoricalSourceRead,
+    HistoricalValidation, PrepareRequest, ProgressInput, TargetConstraints, TargetInput,
+    VerificationItem, WorkHandoffStatus, WorkItemInput, WorkspaceInput,
 };
 use rmcp::{handler::server::wrapper::Parameters, tool, tool_router};
 
@@ -167,7 +167,23 @@ impl Server {
                 }),
                 None => None,
             };
-            db.handoff_resume_on(&p.id, now(), landing)
+            if p.brief_only.unwrap_or(false) {
+                let pack = db.handoff_resume_brief(&p.id, now(), landing)?;
+                Ok(serde_json::json!({
+                    "handoff_id": pack.handoff.portable_id,
+                    "captured_at": pack.handoff.created_at,
+                    "workspace_status": pack.workspace.status,
+                    "brief": pack.brief,
+                    "warnings": pack.context_pack.warnings,
+                    "landing": pack.landing,
+                }))
+            } else {
+                Ok(serde_json::to_value(db.handoff_resume_on(
+                    &p.id,
+                    now(),
+                    landing,
+                )?)?)
+            }
         })
     }
 
@@ -208,7 +224,7 @@ impl Server {
     #[tool(
         name = "handoff.prepare",
         annotations(read_only_hint = false),
-        description = "Create or attach a WorkItem, freeze an immutable Context Pack, and open a prepared handoff."
+        description = "Create or attach a WorkItem and freeze its context. historical_validation records prior checks. Optional source_reads seals selected host-read lines when they match the capture commit."
     )]
     fn work_prepare(&self, Parameters(p): Parameters<WorkPrepare>) -> Reply {
         let code_enabled = self.code.is_some();
@@ -255,6 +271,28 @@ impl Server {
                             rationale: decision.rationale,
                             memory_ids: decision.memory_ids,
                             evidence_refs: vec![],
+                        })
+                        .collect(),
+                    historical_validation: p
+                        .historical_validation
+                        .into_iter()
+                        .map(|item| HistoricalValidation {
+                            name: item.name,
+                            reported_outcome: item.reported_outcome,
+                            execution_ref: item.execution_ref,
+                            source_commit: item.source_commit,
+                            input_paths: item.input_paths,
+                        })
+                        .collect(),
+                    source_reads: p
+                        .source_reads
+                        .into_iter()
+                        .map(|read| HistoricalSourceRead {
+                            read_ref: read.read_ref,
+                            source_commit: read.source_commit,
+                            path: read.path,
+                            start_line: read.start_line,
+                            lines: read.lines,
                         })
                         .collect(),
                     workspace: p.workspace.map(|workspace| WorkspaceInput {
@@ -308,7 +346,7 @@ impl Server {
     #[tool(
         name = "handoff.context",
         annotations(read_only_hint = true),
-        description = "Read an immutable Context Pack by section using a server-issued cursor."
+        description = "Read an immutable Context Pack by section using a server-issued cursor. source_observations returns lines preserved from the capture commit. verification can compare Git inputs for prior checks."
     )]
     fn work_context(&self, Parameters(p): Parameters<WorkContext>) -> Reply {
         self.call(|db: &mut MemoraService| {

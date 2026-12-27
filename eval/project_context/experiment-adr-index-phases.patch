@@ -1,0 +1,50 @@
+--- a/crates/knowledge/src/extract.rs
++++ b/crates/knowledge/src/extract.rs
+@@ -18,14 +18,23 @@
+     let root = Path::new(store.project());
+     ensure!(root.is_dir(), "project directory is unavailable");
+     let tx = store.connection().unchecked_transaction()?;
++    let mut started = std::time::Instant::now();
++    let mut mark = |phase| {
++        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
++        eprintln!("knowledge_build_phase\t{phase}\t{elapsed:.3}");
++        started = std::time::Instant::now();
++    };
+     let mut extracted = Extracted::default();
+     let markdown = read_docs(root, store.project(), &mut extracted)?;
+     read_other_docs(root, store.project(), &mut extracted)?;
++    mark("base_docs");
+     read_adr_records(root, store.project(), markdown, &mut extracted)?;
++    mark("decision_fallback");
+     read_crates(root, store.project(), &mut extracted)?;
+     read_memories(store, now, &mut extracted)?;
+     let operations = crate::discovery::operations(store, "")?;
+     read_symbols(store, &mut extracted, &operations)?;
++    mark("manifest_memory_symbols");
+     link_relations(store.project(), &mut extracted);
+     for claim in crate::discovery::discover(store, &extracted.nodes, &operations)? {
+         extracted.add_relation(claim.implementation);
+@@ -43,12 +52,15 @@
+         }
+         extracted.add_node(boundary);
+     }
++    mark("link_discover");
+     store.upsert_build_nodes(&extracted.nodes, &extracted.search_context, now)?;
++    mark("nodes_fts");
+     for relation in extracted.relations.values() {
+         store.upsert_relation(relation, now)?;
+     }
+     store.reconcile(&extracted.nodes, &extracted.relations)?;
+     let revision = store.publish_revision(now, &extracted.source_digest())?;
++    mark("relations_reconcile_revision");
+     let pending = store
+         .nodes(true, now)?
+         .iter()
+@@ -60,6 +72,7 @@
+             .filter(|r| r.provenance.review_state == ReviewState::Pending)
+             .count();
+     tx.commit()?;
++    mark("pending_commit");
+     Ok(BuildReport {
+         nodes: extracted.nodes.len(),
+         relations: extracted.relations.len(),

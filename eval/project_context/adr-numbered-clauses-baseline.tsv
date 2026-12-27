@@ -1,0 +1,10 @@
+repo	case	cap	exact_clause	current_source	invalidated_clause	bytes
+myriarch	myriarch-release-license-lists	5120	0	1	0	5030
+myriarch	myriarch-release-license-lists	8192	0	1	0	8137
+myriarch	myriarch-release-license-lists	32768	0	1	0	9169
+myriarch	myriarch-license-exception-rationale	5120	0	1	0	4435
+myriarch	myriarch-license-exception-rationale	8192	0	1	0	8079
+myriarch	myriarch-license-exception-rationale	32768	0	1	0	10201
+myriarch	myriarch-replaced-website-layout	5120	0	1	0	4382
+myriarch	myriarch-replaced-website-layout	8192	0	1	0	8054
+myriarch	myriarch-replaced-website-layout	32768	0	1	0	10179

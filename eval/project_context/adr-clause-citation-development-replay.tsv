@@ -1,0 +1,31 @@
+repo	case	head	reserve	baseline_bytes	projected_bytes	checks	current_recalled	inactive_recalled	checked_inactive	target_path_checked	labeled_clause_checked	labeled_status_checked	approved_retired_claims	manifest_sha256
+prts-mcp	prts-redirect-fallback	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	0	7488	7881	1	1	0	0	0	0	0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-redirect-fallback	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	512	7488	7881	1	1	0	0	0	0	0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-redirect-fallback	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	1024	6698	7809	2	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-source-namespace	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	0	8051	8051	0	1	0	0	0	0	0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-source-namespace	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	512	7334	8066	2	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-source-namespace	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	1024	6561	7939	3	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-bootstrap-release	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	0	7755	8155	1	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-bootstrap-release	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	512	6939	8043	3	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-bootstrap-release	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	1024	6160	7590	4	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-archive-bundle	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	0	7307	7914	2	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-archive-bundle	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	512	7307	7914	2	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-archive-bundle	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	1024	6539	7946	4	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-deferred-object-storage	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	0	7760	8135	1	0	0	0	0		0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-deferred-object-storage	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	512	6959	8069	3	0	0	0	0		0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+prts-mcp	prts-deferred-object-storage	93f0d56a9d4c7a2906cc9ffaa3bfd54507baf534	1024	6937	8047	3	0	0	0	0		0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-runner-default	cd924b3b0374c493eabc92859cf2296932077f25	0	7424	8045	3	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-runner-default	cd924b3b0374c493eabc92859cf2296932077f25	512	7402	8023	3	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-runner-default	cd924b3b0374c493eabc92859cf2296932077f25	1024	6625	7691	5	1	0	0	1	1	1		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-license-replacement	cd924b3b0374c493eabc92859cf2296932077f25	0	8053	8053	0	0	0	0	0	0	0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-license-replacement	cd924b3b0374c493eabc92859cf2296932077f25	512	7251	8033	4	0	0	0	0	0	0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-license-replacement	cd924b3b0374c493eabc92859cf2296932077f25	1024	6899	8157	6	0	0	0	0	0	0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-accepted-ledger-close	cd924b3b0374c493eabc92859cf2296932077f25	0	7541	8005	2	0	0	0	0	0	0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-accepted-ledger-close	cd924b3b0374c493eabc92859cf2296932077f25	512	7541	8005	2	0	0	0	0	0	0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-accepted-ledger-close	cd924b3b0374c493eabc92859cf2296932077f25	1024	6726	7190	2	0	0	0	0	0	0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-deprecated-agent-pr-review	cd924b3b0374c493eabc92859cf2296932077f25	0	7717	8179	2	0	0	0	0		0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-deprecated-agent-pr-review	cd924b3b0374c493eabc92859cf2296932077f25	512	7020	7705	3	0	0	0	0		0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-deprecated-agent-pr-review	cd924b3b0374c493eabc92859cf2296932077f25	1024	6309	6994	3	0	0	0	0		0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-proposed-credit-platform	cd924b3b0374c493eabc92859cf2296932077f25	0	7981	8157	1	0	0	0	0		0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-proposed-credit-platform	cd924b3b0374c493eabc92859cf2296932077f25	512	7181	8044	4	0	0	0	0		0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525
+open-bank-oss	bank-proposed-credit-platform	cd924b3b0374c493eabc92859cf2296932077f25	1024	6563	7870	6	0	0	0	0		0		dba6bfa8fbc5901e32172615a63def4bcf9503dd7838ee3c6f9efa1882da2525

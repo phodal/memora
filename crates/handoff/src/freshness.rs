@@ -1,5 +1,8 @@
-use crate::git::{detect_branch, detect_head, dirty_paths, is_ancestor, resolve_commit};
+use crate::git::{
+    detect_branch, detect_head, dirty_paths, git_stdout, is_ancestor, resolve_commit,
+};
 use crate::model::Handoff;
+use crate::validate;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -27,6 +30,75 @@ pub struct WorkspaceReport {
     pub expected_base: Option<String>,
     pub dirty_files: Vec<String>,
     pub notes: Vec<String>,
+    /// Net committed path changes when the current HEAD descends from the
+    /// handoff HEAD in the expected branch. Separate from uncommitted edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed_delta: Option<CommittedDelta>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CommittedDelta {
+    pub paths: Vec<String>,
+    pub omitted_paths: usize,
+}
+
+fn committed_delta(
+    repo: &Path,
+    before: &str,
+    after: &str,
+    task: &[String],
+) -> Result<CommittedDelta> {
+    let bytes = git_stdout(
+        repo,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            before,
+            after,
+            "--",
+        ],
+    )?;
+    let mut paths = Vec::new();
+    let mut omitted_paths = 0;
+    for raw in bytes
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+    {
+        if let Ok(path) = std::str::from_utf8(raw)
+            && !path.chars().any(char::is_control)
+            && validate::project_relative_path(path).is_ok()
+        {
+            paths.push(path);
+        } else {
+            omitted_paths += 1;
+        }
+    }
+    let task: std::collections::HashSet<_> = task.iter().map(String::as_str).collect();
+    paths.sort_by_key(|path| (!task.contains(path), *path));
+    // Keep the path list at most half of the 4 KiB resume recall budget.
+    const PATH_BYTES: usize = 2048;
+    let mut used = 0;
+    let paths = paths
+        .into_iter()
+        .filter(|path| {
+            let cost = path.len() + 3; // "- " and the trailing newline
+            if used + cost > PATH_BYTES {
+                omitted_paths += 1;
+                return false;
+            }
+            used += cost;
+            true
+        })
+        .map(str::to_owned)
+        .collect();
+    Ok(CommittedDelta {
+        paths,
+        omitted_paths,
+    })
 }
 
 pub fn inspect_workspace(repo: &Path, handoff: &Handoff) -> Result<WorkspaceReport> {
@@ -46,6 +118,7 @@ pub fn inspect_workspace(repo: &Path, handoff: &Handoff) -> Result<WorkspaceRepo
                 expected_base: handoff.base_commit.clone(),
                 dirty_files: Vec::new(),
                 notes,
+                committed_delta: None,
             });
         }
     };
@@ -61,6 +134,7 @@ pub fn inspect_workspace(repo: &Path, handoff: &Handoff) -> Result<WorkspaceRepo
             expected_base: handoff.base_commit.clone(),
             dirty_files,
             notes,
+            committed_delta: None,
         });
     }
 
@@ -119,14 +193,32 @@ pub fn inspect_workspace(repo: &Path, handoff: &Handoff) -> Result<WorkspaceRepo
                     FreshnessStatus::Diverged
                 }
             };
-            return Ok(report(
+            let delta = (status == FreshnessStatus::Ahead).then(|| {
+                committed_delta(
+                    repo,
+                    &resolved_head,
+                    &local_head_value,
+                    &handoff.changed_files,
+                )
+            });
+            let committed_delta = match delta {
+                Some(Ok(delta)) => Some(delta),
+                Some(Err(_)) => {
+                    notes.push("committed path changes could not be compared".into());
+                    None
+                }
+                None => None,
+            };
+            let mut report = report(
                 status,
                 local_branch,
                 local_head,
                 handoff,
                 dirty_files,
                 notes,
-            ));
+            );
+            report.committed_delta = committed_delta;
+            return Ok(report);
         }
     }
 
@@ -199,5 +291,6 @@ fn report(
         expected_base: handoff.base_commit.clone(),
         dirty_files,
         notes,
+        committed_delta: None,
     }
 }

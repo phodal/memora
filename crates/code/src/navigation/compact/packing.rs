@@ -36,8 +36,8 @@ impl Plan {
         order: &[(usize, usize)],
         boundaries: &[usize],
         kept: Range<usize>,
-        bytes: usize,
-        tokens: Option<usize>,
+        (bytes, tokens): (usize, Option<usize>),
+        includes_source: bool,
         mut charge: impl FnMut(Compact) -> Result<(usize, usize)>,
     ) -> Result<Vec<Range<usize>>> {
         if kept.end == order.len() {
@@ -72,7 +72,8 @@ impl Plan {
                 }
             }
             // A disconnected record cannot save any existing headers.
-            if touching.is_empty() && (raw_bytes > bytes || tokens == Some(0)) {
+            if touching.is_empty() && ((includes_source && raw_bytes > bytes) || tokens == Some(0))
+            {
                 continue;
             }
             let mut affected = touching.into_iter().collect::<Vec<_>>();

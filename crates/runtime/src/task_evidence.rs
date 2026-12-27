@@ -33,6 +33,7 @@ impl std::fmt::Display for ChangedDuringAssembly {
 enum EvidenceFormat {
     ExpandedProbe,
     Compact,
+    CompactLocations,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
@@ -93,6 +94,16 @@ enum ProviderState {
 struct Coverage {
     source: EvidenceSource,
     state: ProviderState,
+    /// Lifecycle of the evidence emitted by this provider. This is kept at
+    /// provider scope because individual candidates already carry their
+    /// revision, digest and anchor in `EvidenceRef`.
+    lifecycle: &'static str,
+    /// Highest-level grounding represented by the provider. `mixed` means
+    /// candidates can carry different modalities and must be inspected.
+    grounding: &'static str,
+    /// Whether the caller should independently inspect the returned source
+    /// before treating it as a claim about the project.
+    verification_required: bool,
     candidates: usize,
     selected: usize,
     deduplicated: usize,
@@ -140,6 +151,19 @@ impl ProviderResult {
             coverage: Coverage {
                 source,
                 state,
+                lifecycle: match source {
+                    EvidenceSource::History => "historical",
+                    EvidenceSource::Code
+                    | EvidenceSource::Knowledge
+                    | EvidenceSource::ApprovedMemory => "current",
+                },
+                grounding: match source {
+                    EvidenceSource::Code => "observed",
+                    EvidenceSource::History => "observed",
+                    EvidenceSource::ApprovedMemory => "approved",
+                    EvidenceSource::Knowledge => "mixed",
+                },
+                verification_required: !matches!(source, EvidenceSource::ApprovedMemory),
                 candidates: items.len() + rejected,
                 selected: 0,
                 deduplicated: 0,
@@ -241,6 +265,7 @@ fn source_current(root: &Path, node: &Node, allowed: &HashSet<String>) -> bool {
         let hashed = blake3::hash(text.as_bytes()).to_hex();
         !memora_storage::sensitive(&text)
             && node.source_digest.rsplit(':').next() == Some(hashed.as_str())
+            && memora_knowledge::markdown_adr_allows_source(path, &text)
     })
 }
 
@@ -264,7 +289,24 @@ impl MemoraService {
         now: i64,
         tokens: Option<usize>,
     ) -> Result<ContextEnvelope> {
-        self.assemble_task(request, options, Some(nav), now, tokens)
+        self.task_evidence_with_source_format(request, options, nav, now, tokens, false)
+    }
+
+    pub fn task_evidence_with_source_format(
+        &self,
+        request: TaskRequest<'_>,
+        options: TaskEvidenceOptions<'_>,
+        nav: &mut NavigationSession,
+        now: i64,
+        tokens: Option<usize>,
+        locations_only: bool,
+    ) -> Result<ContextEnvelope> {
+        let format = if locations_only {
+            EvidenceFormat::CompactLocations
+        } else {
+            EvidenceFormat::Compact
+        };
+        self.assemble_task(request, options, Some(nav), now, tokens, format)
     }
 
     /// Same plan and wire budget as delivery. The temporary navigation
@@ -276,7 +318,7 @@ impl MemoraService {
         now: i64,
         tokens: Option<usize>,
     ) -> Result<ContextEnvelope> {
-        self.assemble_task(request, options, None, now, tokens)
+        self.assemble_task(request, options, None, now, tokens, EvidenceFormat::Compact)
     }
 
     fn assemble_task(
@@ -286,12 +328,13 @@ impl MemoraService {
         nav: Option<&mut NavigationSession>,
         now: i64,
         tokens: Option<usize>,
+        format: EvidenceFormat,
     ) -> Result<ContextEnvelope> {
         let mut nav = nav;
-        let first = self.assemble_once(request, options, nav.as_deref_mut(), now, tokens);
+        let first = self.assemble_once(request, options, nav.as_deref_mut(), now, tokens, format);
         match first {
             Err(error) if error.is::<ChangedDuringAssembly>() => {
-                self.assemble_once(request, options, nav, now, tokens)
+                self.assemble_once(request, options, nav, now, tokens, format)
             }
             result => result,
         }
@@ -304,6 +347,7 @@ impl MemoraService {
         nav: Option<&mut NavigationSession>,
         now: i64,
         tokens: Option<usize>,
+        format: EvidenceFormat,
     ) -> Result<ContextEnvelope> {
         let plan = QueryPlan::new(&request, &options, include_str!("../data/task-roles.tsv"))?;
         let budget = BudgetAllocator::new(request.budget, tokens)?;
@@ -371,7 +415,7 @@ impl MemoraService {
             forward::Forward::default()
         };
         let mut output = ContextEnvelope {
-            format: EvidenceFormat::Compact,
+            format,
             workspace: request.workspace.into(),
             head: head.clone(),
             intent: plan.intent.into(),
@@ -583,6 +627,8 @@ impl MemoraService {
                                     // expose their content through the knowledge-only route.
                                     include_memory: false,
                                     symbols: &symbols,
+                                    // Count source mismatches during task evidence verification.
+                                    current_only: false,
                                 },
                                 now,
                             )?;

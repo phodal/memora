@@ -19,7 +19,7 @@ pub use MemoryRecallRequest as ContextRequest;
 pub use MemoryRecallResult as Context;
 pub use memora_memory::{Applicability, CheckedLocus, MemoryApplicability};
 use memora_memory::{Memory, State};
-pub use pack::{ContextPack, MemoryProvenance, PackRequest};
+pub use pack::{COMPACT_PACK_SCHEMA, ContextPack, MemoryProvenance, PackFormat, PackRequest};
 use rusqlite::Connection;
 use serde::Serialize;
 use std::collections::HashMap;

@@ -1,0 +1,13 @@
+repo	mode	timelines	capture_hits	capture_grounded	historical_hits	recovery_hits	current_line_hit	recovery_grounded	validation_status_hit	validation_claimed_current	passed	tool_bytes	resume_bytes	input_tokens	output_tokens	turns	credits	valid	historical_facts_possible	recovery_facts_possible	seconds_median	seconds_mean	seconds_per_strict_success	tool_bytes_per_strict_success	input_tokens_per_strict_success
+all	brief	10	89	10	82	94	4	4	8	2	0	24362	22065	32119	2585	29	0	10	90	110	3.708	3.768			
+all	scoped_wire	10	89	10	89	99	0	0	10	0	0	13776	13776	15342	2287	20	0	10	90	110	3.027	3.041			
+attrs	brief	2	18	2	15	18	1	1	2	0	0	4667	4001	9490	618	8	0	2	18	22	4.442	4.442			
+attrs	scoped_wire	2	18	2	18	20	0	0	2	0	0	2778	2778	3109	491	4	0	2	18	22	3.283	3.283			
+cobra	brief	2	18	2	17	20	1	1	2	0	0	4351	3843	6440	529	6	0	2	18	22	3.783	3.783			
+cobra	scoped_wire	2	18	2	18	20	0	0	2	0	0	2740	2740	3056	447	4	0	2	18	22	2.978	2.978			
+execa	brief	2	18	2	16	18	1	1	1	1	0	4719	3850	5173	465	5	0	2	18	22	3.399	3.399			
+execa	scoped_wire	2	18	2	18	20	0	0	2	0	0	2649	2649	3023	425	4	0	2	18	22	2.846	2.846			
+itsdangerous	brief	2	18	2	18	20	0	0	2	0	0	4161	4161	3711	506	4	0	2	18	22	3.6	3.6			
+itsdangerous	scoped_wire	2	18	2	18	20	0	0	2	0	0	3019	3019	3125	506	4	0	2	18	22	3.362	3.362			
+toml	brief	2	17	2	16	18	1	1	1	1	0	6464	6210	7305	467	6	0	2	18	22	3.615	3.615			
+toml	scoped_wire	2	17	2	17	19	0	0	2	0	0	2590	2590	3029	418	4	0	2	18	22	2.735	2.735			

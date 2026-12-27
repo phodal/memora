@@ -100,41 +100,40 @@ fn populate_symbol_metadata(service: &MemoraService, locus: &mut CodeLocus) -> R
     let mut stmt = service.connection().prepare(
         "SELECT s.stable_id,s.body_hash,s.signature,f.digest
          FROM code_symbol s JOIN code_file f ON f.id=s.file
-         WHERE f.project=? AND f.path=?
-           AND ((? != '' AND s.stable_id=?) OR (? != '' AND (s.name=? OR s.qualified=?)))
-         LIMIT 1",
+         WHERE f.project=?1 AND f.path=?2
+           AND ((?3 != '' AND s.stable_id=?3)
+              OR (?3 = '' AND ?4 != '' AND (s.name=?4 OR s.qualified=?4)))
+         LIMIT 2",
     )?;
-    if let Ok((stable, body, signature, digest)) = stmt.query_row(
-        rusqlite::params![
-            service.project(),
-            locus.path,
-            locus.stable_id,
-            locus.stable_id,
-            locus.symbol_name,
-            locus.symbol_name,
-            locus.symbol_name
-        ],
-        |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        },
-    ) {
-        if locus.stable_id.is_empty() {
-            locus.stable_id = stable;
-        }
-        if locus.body_hash.is_empty() {
-            locus.body_hash = body;
-        }
-        if locus.signature.is_empty() {
-            locus.signature = signature;
-        }
-        if locus.file_digest.is_empty() {
-            locus.file_digest = digest;
-        }
+    let mut rows = stmt.query(rusqlite::params![
+        service.project(),
+        locus.path,
+        locus.stable_id,
+        locus.symbol_name,
+    ])?;
+    let Some(row) = rows.next()? else {
+        return Ok(());
+    };
+    let stable = row.get::<_, String>(0)?;
+    let body = row.get::<_, String>(1)?;
+    let signature = row.get::<_, String>(2)?;
+    let digest = row.get::<_, String>(3)?;
+    // A name can resolve to multiple declarations even within one file.
+    // Keep the exact file digest until the caller selects a stable ID.
+    if rows.next()?.is_some() {
+        return Ok(());
+    }
+    if locus.stable_id.is_empty() {
+        locus.stable_id = stable;
+    }
+    if locus.body_hash.is_empty() {
+        locus.body_hash = body;
+    }
+    if locus.signature.is_empty() {
+        locus.signature = signature;
+    }
+    if locus.file_digest.is_empty() {
+        locus.file_digest = digest;
     }
     Ok(())
 }

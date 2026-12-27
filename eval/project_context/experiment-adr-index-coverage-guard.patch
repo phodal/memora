@@ -1,0 +1,97 @@
+--- a/crates/knowledge/src/adr.rs
++++ b/crates/knowledge/src/adr.rs
+@@ -32,10 +32,58 @@
+         .to_ascii_lowercase()
+         .as_str()
+     {
++        "accepted" | "approved" if declares_partial_replacement(value) => Status::Pending,
+         "accepted" | "approved" => Status::Accepted,
+         "superseded" | "deprecated" | "rejected" | "withdrawn" | "obsolete" => Status::Inactive,
+         _ => Status::Pending,
+     }
++}
++
++fn declares_partial_replacement(value: &str) -> bool {
++    let value = value.to_ascii_lowercase();
++    value.split(';').skip(1).any(|note| {
++        let note = note.trim();
++        let Some((subject, successor)) = [
++            "superseded in part by ",
++            "partially superseded by ",
++            "partly superseded by ",
++        ]
++        .into_iter()
++        .find_map(|predicate| note.split_once(predicate)) else {
++            return false;
++        };
++        let subject = subject.trim_end();
++        let words = subject
++            .split(|c: char| !c.is_ascii_alphabetic())
++            .filter(|word| !word.is_empty());
++        if words.clone().any(|word| {
++            matches!(
++                word,
++                "if" | "when"
++                    | "unless"
++                    | "not"
++                    | "never"
++                    | "may"
++                    | "might"
++                    | "could"
++                    | "would"
++                    | "should"
++            )
++        }) || !subject.is_empty() && !note.as_bytes()[subject.len()].is_ascii_whitespace()
++        {
++            return false;
++        }
++        let successor = successor.trim_start();
++        successor.starts_with('[') && successor.contains("](")
++            || successor
++                .strip_prefix("adr")
++                .filter(|suffix| suffix.starts_with(['-', ' ']))
++                .is_some_and(|suffix| {
++                    suffix
++                        .trim_start_matches([' ', '-'])
++                        .starts_with(|c: char| c.is_ascii_digit())
++                })
++    })
+ }
+ 
+ fn prose_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+@@ -381,6 +429,24 @@
+     }
+ 
+     #[test]
++    fn inline_explicit_partial_amendments_do_not_make_the_document_current() {
++        for note in [
++            "Status: Accepted; behavior superseded in part by ADR 25",
++            "Status: Approved; response details partially superseded by [the follow-on](0025.md)",
++        ] {
++            assert_eq!(status(note), Status::Pending, "{note}");
++        }
++        for note in [
++            "Status: Accepted; the fallback may be superseded in part by ADR 25",
++            "Status: Accepted; the note is not superseded in part by ADR 25",
++            "Status: Accepted; partially supersedes ADR 25",
++            "Status: Accepted; only foo-partially superseded by ADR 25",
++        ] {
++            assert_eq!(status(note), Status::Accepted, "{note}");
++        }
++    }
++
++    #[test]
+     fn frontmatter_titles_and_admonitions_describe_lifecycle() {
+         let active = "---\ntitle: 'Buffered delivery'\nstatus: accepted\n---\n\n## Decision\n\nQueue work until a consumer is present.\n";
+         let record = decision_record(active).unwrap();
+--- a/crates/knowledge/src/extract.rs
++++ b/crates/knowledge/src/extract.rs
+@@ -12,7 +12,7 @@
+ const MAX_DOC_NODES: usize = 200;
+ // Keep the existing section allowance. A separate, smaller allowance
+ // prevents long manuals from consuming the budget for decision records.
+-const MAX_ADR_RECORDS: usize = MAX_DOC_NODES / 2;
++const MAX_ADR_RECORDS: usize = usize::MAX;
+ 
+ pub fn build(store: &KnowledgeStore<'_>, now: i64) -> Result<BuildReport> {
+     let root = Path::new(store.project());

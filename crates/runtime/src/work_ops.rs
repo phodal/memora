@@ -1,9 +1,11 @@
 use crate::MemoraService;
 use anyhow::Result;
 use memora_handoff::{
-    ContextPage, HandoffResult, PrepareRequest, PrepareResult, RefreshDiff, SessionRefInput,
+    ContextPage, HandoffResult, HistoricalValidation, PrepareRequest, PrepareResult, RefreshDiff,
+    SOURCE_OBSERVATIONS, SOURCE_READ_UNAVAILABLE, SessionRefInput, ValidationSourcesOmitted,
     WorkHandoff, WorkHandoffStatus, WorkHandoffView, WorkStore,
 };
+use std::path::Path;
 
 enum PageAccess {
     Local,
@@ -122,16 +124,22 @@ impl MemoraService {
             PageAccess::Agent {
                 code_enabled: false
             }
-        ) && matches!(page.section.as_str(), "all" | "code_context" | "evidence")
-        {
+        ) && matches!(
+            page.section.as_str(),
+            "all" | "code_context" | "evidence" | SOURCE_OBSERVATIONS
+        ) {
             let pack = self.work_store()?.pack(&page.context_pack_id)?;
-            anyhow::ensure!(
-                pack.content.code_context.is_empty()
-                    && !pack
+            let exposes_observations = matches!(page.section.as_str(), "all" | SOURCE_OBSERVATIONS)
+                && !pack.content.source_observations.is_empty();
+            let exposes_code = matches!(page.section.as_str(), "all" | "code_context" | "evidence")
+                && (!pack.content.code_context.is_empty()
+                    || pack
                         .content
                         .evidence
                         .iter()
-                        .any(|e| e.kind == "code_symbol"),
+                        .any(|e| e.kind == "code_symbol"));
+            anyhow::ensure!(
+                !exposes_observations && !exposes_code,
                 "code access required"
             );
         }
@@ -158,6 +166,43 @@ impl MemoraService {
             && matches!(page.section.as_str(), "all" | "memory_context" | "evidence")
         {
             anyhow::bail!("stale_memory: refresh the handoff before reading superseded memory");
+        }
+        if page.section == "verification"
+            && cursor.is_none()
+            && !matches!(
+                access,
+                PageAccess::Agent {
+                    code_enabled: false
+                }
+            )
+        {
+            let pack = self.work_store()?.pack(&page.context_pack_id)?;
+            let verification = &pack.content.verification;
+            if verification
+                .iter()
+                .any(|item| item.get("reported_at_handoff").is_some())
+            {
+                if page.truncated {
+                    page.validation_sources_omitted = Some(ValidationSourcesOmitted::PageBudget);
+                } else {
+                    let comparisons = memora_handoff::compare_validation_sources(
+                        Path::new(self.store.project()),
+                        verification,
+                    );
+                    let comparison_bytes =
+                        serde_json::to_vec(&comparisons)?.len() + r#","validation_sources":"#.len();
+                    let section_bytes = serde_json::to_vec(&page.content)?.len();
+                    if !comparisons.is_empty() {
+                        if section_bytes + comparison_bytes <= max_bytes.unwrap_or(pack.byte_limit)
+                        {
+                            page.validation_sources = comparisons;
+                        } else {
+                            page.validation_sources_omitted =
+                                Some(ValidationSourcesOmitted::PageBudget);
+                        }
+                    }
+                }
+            }
         }
         // Preparation, retries and discarded candidates are not deliveries.
         // For sliced JSON, count a memory on the page containing its final byte.
@@ -314,6 +359,13 @@ impl MemoraService {
                 }),
             progress: progress_from_pack(&previous.content.progress),
             decisions: decisions_from_pack(&previous.content.decisions),
+            historical_validation: previous
+                .content
+                .verification
+                .iter()
+                .filter_map(HistoricalValidation::from_pack)
+                .collect(),
+            source_reads: Vec::new(),
             workspace: workspace_from_pack(&previous.content.workspace),
             context_request: context_request_from_pack(
                 &previous.content,
@@ -327,7 +379,57 @@ impl MemoraService {
             idempotency_key: None,
             expires_at: None,
         };
-        let built = self.build_handoff_pack(&request, code_enabled, now)?;
+        let mut built = self.build_handoff_pack(&request, code_enabled, now)?;
+        let carried = previous
+            .content
+            .coverage
+            .omitted_by_budget
+            .iter()
+            .any(|s| s == "verification");
+        if carried {
+            // A refresh only has the sealed receipts. Keep the coverage gap
+            // visible even when the remaining receipts all fit the new pack.
+            let coverage = &mut built.content.coverage;
+            if request.historical_validation.is_empty() {
+                built.content.verification.clear();
+                coverage.requested.push("verification".into());
+            }
+            coverage.covered.retain(|s| s != "verification");
+            coverage.missing.push("verification".into());
+            coverage.omitted_by_budget.push("verification".into());
+        }
+        // These observations belong to the original checkout. Refresh adds
+        // current context alongside them without reading or relabeling them.
+        let old_coverage = &previous.content.coverage;
+        if old_coverage
+            .requested
+            .iter()
+            .any(|s| s == SOURCE_OBSERVATIONS)
+        {
+            built.content.source_observations = previous.content.source_observations;
+            let coverage = &mut built.content.coverage;
+            coverage.requested.push(SOURCE_OBSERVATIONS.into());
+            for (old, new) in [
+                (&old_coverage.covered, &mut coverage.covered),
+                (&old_coverage.missing, &mut coverage.missing),
+                (
+                    &old_coverage.omitted_by_budget,
+                    &mut coverage.omitted_by_budget,
+                ),
+            ] {
+                if old.iter().any(|s| s == SOURCE_OBSERVATIONS) {
+                    new.push(SOURCE_OBSERVATIONS.into());
+                }
+            }
+            if previous
+                .content
+                .warnings
+                .iter()
+                .any(|s| s == SOURCE_READ_UNAVAILABLE)
+            {
+                built.content.warnings.push(SOURCE_READ_UNAVAILABLE.into());
+            }
+        }
         store.refresh(actor, handoff_id, expected_version, built.content, now)
     }
 
@@ -392,6 +494,10 @@ impl MemoraService {
                 }
                 if !node.provenance.review_state.eligible()
                     || Some(node.digest.as_str()) != item["digest"].as_str()
+                    || !memora_knowledge::markdown_adr_current(
+                        std::path::Path::new(self.store.project()),
+                        &node,
+                    )
                 {
                     invalid_domain = true;
                     break;

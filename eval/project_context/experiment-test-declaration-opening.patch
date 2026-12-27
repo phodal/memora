@@ -1,0 +1,152 @@
+--- a/crates/code/src/navigation/compact/task/definitions.rs
++++ b/crates/code/src/navigation/compact/task/definitions.rs
+@@ -11,6 +11,7 @@
+     scoped: bool,
+     start: usize,
+     end: usize,
++    opening: Option<usize>,
+ }
+ 
+ impl Definition {
+@@ -30,8 +31,20 @@
+             scoped: false,
+             start,
+             end,
++            opening: (declaration.0 < start).then_some(declaration.0),
+         }
+     }
++
++    fn includes(&self, file: usize, line: usize) -> bool {
++        self.file == file && (self.opening == Some(line) || (self.start..=self.end).contains(&line))
++    }
++
++    fn lines(&self) -> impl Iterator<Item = (usize, usize)> {
++        self.opening
++            .into_iter()
++            .chain(self.start..=self.end)
++            .map(|line| (self.file, line))
++    }
+ }
+ 
+ pub(super) fn ranked(
+@@ -93,6 +106,7 @@
+                     scoped: false,
+                     start,
+                     end,
++                    opening: None,
+                 });
+             }
+             Some(Definition {
+@@ -102,6 +116,7 @@
+                 scoped: false,
+                 start: loc.start,
+                 end: loc.end,
++                opening: None,
+             })
+         })
+         .collect();
+@@ -357,10 +372,7 @@
+             let coords = self.order[from..to]
+                 .iter()
+                 .copied()
+-                .filter(|&(f, n)| {
+-                    available.contains(&(f, n))
+-                        && !(f == candidate.file && (candidate.start..=candidate.end).contains(&n))
+-                })
++                .filter(|&(f, n)| available.contains(&(f, n)) && !candidate.includes(f, n))
+                 .collect::<Vec<_>>();
+             from = to;
+             (!coords.is_empty()).then_some(coords)
+@@ -437,10 +449,9 @@
+                 continue;
+             }
+             let candidate = &self.functions[index];
+-            let Definition {
+-                file, start, end, ..
+-            } = *candidate;
+-            if start >= end || !(start..=end).all(|n| available.contains(&(file, n))) {
++            if candidate.start >= candidate.end
++                || !candidate.lines().all(|coord| available.contains(&coord))
++            {
+                 continue;
+             }
+             // A lower-ranked definition must also fit an equal share of
+@@ -451,12 +462,16 @@
+                 index + 1 + usize::from(promoted.is_some_and(|i| index < i))
+             };
+             let byte_cap = remaining_bytes.min(bytes / rank);
+-            let f = &self.plan.files[file];
+-            let lines = &f.lines[start - 1..end];
+-            if includes_source && lines.iter().map(String::len).sum::<usize>() > byte_cap {
++            if includes_source
++                && candidate
++                    .lines()
++                    .map(|(file, line)| self.plan.files[file].lines[line - 1].len())
++                    .sum::<usize>()
++                    > byte_cap
++            {
+                 continue;
+             }
+-            let block: Vec<_> = (start..=end).map(|n| (file, n)).collect();
++            let block: Vec<_> = candidate.lines().collect();
+             let (size, cost) = charge(self.plan.render(&block)?)?;
+             if size > byte_cap || tokens.is_some_and(|n| cost > n / rank) {
+                 continue;
+@@ -474,7 +489,7 @@
+                 .iter()
+                 .filter(|p| available.contains(*p))
+                 .take(block.len())
+-                .all(|&(f, n)| f == file && (start..=end).contains(&n));
++                .all(|&(f, n)| candidate.includes(f, n));
+             if !shared {
+                 let proposed = (exclusive.0 + size, tokens.map_or(0, |_| exclusive.1 + cost));
+                 let target = dominant(bytes, tokens, proposed);
+@@ -587,6 +602,7 @@
+                     scoped: false,
+                     start,
+                     end,
++                    opening: None,
+                 })
+                 .collect(),
+             // The last function has a hole. Never fill it from the file.
+@@ -595,7 +611,26 @@
+             files: vec![],
+             symbols: vec![],
+             source_first: false,
++        }
++    }
++
++    #[test]
++    fn a_late_test_passage_keeps_its_declaration_without_filling_the_gap() -> Result<()> {
++        for includes_source in [true, false] {
++            let mut page = task();
++            page.functions = vec![Definition::test_passage(0, (1, 9), (7, 9))];
++            page.order = [1, 7, 8, 9, 3].map(|n| (0, n)).to_vec();
++            page.boundaries = vec![4, 5];
++            let mut measured = vec![];
++            page.prioritize_definitions(500, None, false, includes_source, |block| {
++                measured.extend(block.entries[0].ranges.iter().map(|r| (r.start, r.end)));
++                Ok((150, 0))
++            })?;
++            assert_eq!(measured, [(1, 1), (7, 9)]);
++            assert_eq!(page.boundaries, [4, 5]);
++            assert_eq!(page.order, [(0, 1), (0, 7), (0, 8), (0, 9), (0, 3)]);
+         }
++        Ok(())
+     }
+ 
+     #[test]
+--- a/crates/code/src/navigation/compact/task/test_passages.rs
++++ b/crates/code/src/navigation/compact/task/test_passages.rs
+@@ -60,6 +60,11 @@
+                 m.declaration,
+                 m.passage,
+             ));
++            // Keep the test's identity when its strongest match is in a
++            // later chunk. The opening line and the body remain disjoint.
++            if m.declaration.0 < start && seen.insert((file, m.declaration.0)) {
++                ranked.push((file, m.declaration.0));
++            }
+             ranked.extend((start..=end).filter_map(|line| {
+                 let coord = (file, line);
+                 seen.insert(coord).then_some(coord)

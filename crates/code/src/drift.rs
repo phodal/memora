@@ -230,6 +230,26 @@ pub fn detect(db: &Connection, project: &str, locus: &LocusRef) -> Result<DriftH
         return Ok(hint);
     }
 
+    // A name with multiple declarations is only as specific as the
+    // captured file. Older stores may have filled a stable ID by picking
+    // the first declaration, so a named locus alone cannot prove which
+    // unchanged declaration the decision was originally about.
+    if !locus.symbol_name.is_empty()
+        && symbols
+            .iter()
+            .filter(|symbol| symbol.path == locus.path && names_match(symbol, locus))
+            .nth(1)
+            .is_some()
+    {
+        hint.kind = if locus.file_digest.is_empty() {
+            DriftKind::Unverifiable
+        } else if !digest_matches(&locus.file_digest, &live_digest) {
+            DriftKind::BodyChanged
+        } else {
+            DriftKind::Current
+        };
+        return Ok(hint);
+    }
     if let Some(current) = find_by_stable(&symbols, &locus.stable_id) {
         return Ok(classify_match(hint, locus, current, &live_digest, project));
     }

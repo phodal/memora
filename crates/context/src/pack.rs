@@ -6,6 +6,7 @@ use memora_knowledge::{
     QueryMode, Relation, ReviewState, expand_filtered, templates,
 };
 use serde::{Deserialize, Serialize};
+use std::path::{Component, Path};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PackRequest {
@@ -616,6 +617,73 @@ impl ContextPack {
         Ok(self.budget.used_bytes)
     }
 
+    /// Omit the derived domain subset and duplicate evidence for compact MCP delivery.
+    pub fn compact_wire(&self) -> Result<serde_json::Value> {
+        let mut wire = serde_json::to_value(self)?;
+        let fields = wire
+            .as_object_mut()
+            .expect("ContextPack serializes an object");
+        fields.remove("domain_context");
+        fields.insert("schema_version".into(), COMPACT_PACK_SCHEMA.into());
+        let evidence = fields
+            .get_mut("evidence")
+            .and_then(serde_json::Value::as_array_mut)
+            .expect("ContextPack serializes evidence as an array");
+        let mut keep = self.evidence.iter().map(
+            |EvidenceItem {
+                 source,
+                 excerpt,
+                 modality,
+                 grounding,
+             }| {
+                source.starts_with("claim:")
+                    || !self.findings.iter().any(|finding| {
+                        finding.statement == *excerpt
+                            && finding.modality == *modality
+                            && finding.grounding == *grounding
+                            && finding.source_refs.contains(source)
+                    })
+            },
+        );
+        evidence.retain(|_| keep.next().unwrap_or(true));
+        for finding in fields
+            .get_mut("findings")
+            .and_then(serde_json::Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(references) = finding["source_refs"].as_array_mut() {
+                references.iter_mut().for_each(project_source_location);
+            }
+        }
+        for item in fields
+            .get_mut("evidence")
+            .and_then(serde_json::Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            project_source_location(&mut item["source"]);
+        }
+        Ok(wire)
+    }
+
+    pub fn measure_wire_bytes(&mut self, format: PackFormat) -> Result<usize> {
+        match format {
+            PackFormat::Full => self.measure_bytes(),
+            PackFormat::Compact => {
+                let mut wire = self.compact_wire()?;
+                let size = crate::evidence::measure_fixed_point(
+                    &mut wire,
+                    |w| w["budget"]["used_bytes"].as_u64().unwrap_or_default() as usize,
+                    |w, n| w["budget"]["used_bytes"] = n.into(),
+                )?
+                .len();
+                self.budget.used_bytes = size;
+                Ok(size)
+            }
+        }
+    }
+
     /// Prune grounding ids of findings truncation removed, and move
     /// facets that lost their only support from covered to gaps. Do not
     /// reclassify from scratch: post-assembly grounding adjustments
@@ -723,6 +791,30 @@ impl ContextPack {
         }
         ensure!(size <= budget, "context pack exceeds byte budget");
         Ok(())
+    }
+}
+
+fn project_source_location(reference: &mut serde_json::Value) {
+    let Some((path, line)) = reference
+        .as_str()
+        .and_then(|text| text.strip_prefix("doc:"))
+        .and_then(|text| text.rsplit_once(':'))
+        .and_then(|(path, line)| Some((path, line.parse::<u32>().ok()?)))
+    else {
+        return;
+    };
+    let relative = Path::new(path);
+    if line > 0
+        && relative
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        && !path.contains([':', '\\'])
+        && !path.chars().any(char::is_control)
+        && relative
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        *reference = serde_json::json!({"path": path, "line": line});
     }
 }
 

@@ -107,6 +107,12 @@ flowchart LR
     B -->|approved context| E[MCP clients]
 ```
 
+Current project context also checks Markdown architecture decisions against
+their source. An incoming `superseded_by` reference excludes the replaced
+decision. An incoming `partially_superseded_by` reference withholds the whole
+record from current evidence while the affected scope is unresolved. The
+archival knowledge query can still show previous and pending records.
+
 ## Context Engine
 
 [Lexical replay](context-engine.html) · [Download HTML](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-engine.html) · [Vector recall and reranking](#vector-recall-and-reranking)
@@ -506,7 +512,7 @@ The server does not scan or approve records.
 | `memory.store`, `memory.update`, `memory.supersede` | Submit proposals that stay pending until review |
 | `knowledge.build` | Extract Domain IR from project docs, crates, memories and indexed symbols |
 | `knowledge.query`, `knowledge.inspect`, `knowledge.expand` | Search and inspect eligible Domain IR nodes and typed paths |
-| `knowledge.recall` | Assemble a task Context Pack with coverage gaps and grounding |
+| `knowledge.recall` | Assemble a task Context Pack with coverage gaps and grounding. Set `compact: true` to use the compact schema. |
 | `session_handoff.*` | Create, transfer, accept and resume structured session handoffs |
 | `session.convert`, `session.continue` | Convert inline transcripts and continue them on local, worktree, or a portable bundle |
 | `handoff.*` | Prepare, accept, read and complete WorkItem handoffs with immutable Context Packs. `handoff.context` supports cursor-based UTF-8 paging |
@@ -516,6 +522,15 @@ The server does not scan or approve records.
 | `checkpoint.export` | Export a redacted evidence packet of confirmed checkpoints |
 | `graph.backfill`, `graph.traverse` | Rebuild and walk persisted cross-domain edges from a symbol, file, checkpoint, or other typed node. `graph.traverse` stays inside the bound project unless `cross_repo` is set |
 | `graph.build`, `graph.query`, `graph.path`, `graph.chain`, `graph.communities` | With `--code`, refresh working-tree evidence, explore multiple hops, follow directed calls, find paths and inspect communities |
+
+`knowledge.recall` with `compact: true` returns `memora.context-pack-compact/v1`.
+Use `findings` for both domain and code findings. Each Markdown line reference is an
+object with a project-relative `path` and a one-based `line`. Other source references
+remain strings. The `evidence` list retains distinct excerpts and reviewed claim
+proof. A finding already carries the source, statement, modality, and grounding
+for any ordinary evidence excerpt identical to it. Memory applicability, gaps,
+paths, and safety metadata retain their existing meanings. The budget counts
+the final UTF-8 JSON text.
 
 ## CLI reference
 

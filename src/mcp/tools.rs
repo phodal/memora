@@ -132,6 +132,9 @@ pub struct ToolOptions {
     /// Expose only memory.recall for agents that just need approved context.
     #[cfg_attr(feature = "mcp-cli", arg(long))]
     pub recall_only: bool,
+    /// Expose only approved memory and project knowledge recall.
+    #[cfg_attr(feature = "mcp-cli", arg(long))]
+    pub memory_only: bool,
     #[cfg(feature = "maxscore")]
     #[cfg_attr(feature = "mcp-cli", arg(skip))]
     #[cfg_attr(not(feature = "mcp-cli"), allow(dead_code))]
@@ -205,6 +208,7 @@ impl Default for ToolOptions {
             code_only: false,
             context_only: false,
             recall_only: false,
+            memory_only: false,
             #[cfg(feature = "maxscore")]
             maxscore: true,
             tool_window: None,
@@ -287,6 +291,7 @@ const CONTEXT_ONLY_TOOLS: [&str; 4] = [
     "memory.recall",
     "knowledge.recall",
 ];
+const MEMORY_ONLY_TOOLS: [&str; 2] = ["memory.recall", "knowledge.recall"];
 
 /// Serve the configured catalog using the same route and grant checks as the default CLI.
 #[tokio::main]
@@ -311,6 +316,7 @@ pub(super) async fn serve_async(
         code_only,
         context_only,
         recall_only,
+        memory_only,
         workspaces: bindings,
         tool_window,
         grants: allowed,
@@ -355,6 +361,10 @@ pub(super) async fn serve_async(
         "--recall-only conflicts with code and context modes"
     );
     ensure!(
+        !(memory_only && (enable_code || code_only || context_only || recall_only)),
+        "--memory-only conflicts with code, context and recall modes"
+    );
+    ensure!(
         !(code_only && enable_code),
         "--code-only conflicts with --code"
     );
@@ -391,9 +401,11 @@ pub(super) async fn serve_async(
         workspaces.insert(name.to_owned(), Mutex::new(other));
     }
     let enable_code = enable_code || code_only || context_only;
-    if context_only || code_only || recall_only {
+    if context_only || code_only || recall_only || memory_only {
         let mode = if recall_only {
             "--recall-only"
+        } else if memory_only {
+            "--memory-only"
         } else if context_only {
             "--context-only"
         } else {
@@ -417,7 +429,12 @@ pub(super) async fn serve_async(
             "{mode} uses a fixed catalog without discovery options"
         );
     }
-    if recall_only {
+    if memory_only {
+        tool_router += Server::graph_router();
+        tool_router
+            .map
+            .retain(|name, _| MEMORY_ONLY_TOOLS.contains(&name.as_ref()));
+    } else if recall_only {
         tool_router
             .map
             .retain(|name, _| name.as_ref() == "memory.recall");
@@ -467,7 +484,9 @@ pub(super) async fn serve_async(
             .into(),
         );
     }
-    let initial: &[&str] = if recall_only {
+    let initial: &[&str] = if memory_only {
+        &MEMORY_ONLY_TOOLS
+    } else if recall_only {
         &["memory.recall"]
     } else if context_only {
         &CONTEXT_ONLY_TOOLS

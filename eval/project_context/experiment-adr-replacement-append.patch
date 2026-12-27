@@ -1,0 +1,901 @@
+--- a/crates/knowledge/src/adr.rs
++++ b/crates/knowledge/src/adr.rs
+@@ -1,12 +1,13 @@
+ //! Recognize lifecycle metadata in Markdown architecture decision records.
+ use crate::{Node, extract::read_project_file};
+-use std::path::{Component, Path};
++use std::path::{Component, Path, PathBuf};
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+ pub(crate) enum Status {
+     Unspecified,
+     Accepted,
+     Pending,
++    Amended,
+     Inactive,
+ }
+ 
+@@ -25,17 +26,65 @@
+     let value = value
+         .trim()
+         .trim_start_matches(['*', '_', '`', '\'', '"', '[']);
+-    match value
+-        .split(|c: char| !c.is_ascii_alphabetic())
+-        .next()
+-        .unwrap_or_default()
+-        .to_ascii_lowercase()
+-        .as_str()
+-    {
++    let label_end = value
++        .find(|c: char| !c.is_ascii_alphabetic())
++        .unwrap_or(value.len());
++    let (label, tail) = value.split_at(label_end);
++    match label.to_ascii_lowercase().as_str() {
++        "accepted" | "approved" if amendments(tail).next().is_some() => Status::Amended,
+         "accepted" | "approved" => Status::Accepted,
++        "partially"
++            if tail
++                .trim_start()
++                .to_ascii_lowercase()
++                .starts_with("superseded by ") =>
++        {
++            Status::Amended
++        }
+         "superseded" | "deprecated" | "rejected" | "withdrawn" | "obsolete" => Status::Inactive,
+         _ => Status::Pending,
+     }
++}
++
++// Restrict amendments to an explicit lifecycle clause. Text after the phrase
++// is parsed separately as a locator, with the original spelling preserved.
++fn amendments(tail: &str) -> impl Iterator<Item = &str> {
++    let tail = tail
++        .trim_start_matches(['*', '_', '`', '\'', '"', ']'])
++        .trim_start()
++        .strip_prefix([';', ',', '(', '—']);
++    tail.into_iter()
++        .flat_map(|tail| tail.split(';'))
++        .filter_map(|clause| {
++            let clause = clause.trim();
++            let lower = clause.to_ascii_lowercase();
++            let (at, marker) = ["superseded by ", "superseded in part by "]
++                .into_iter()
++                .filter_map(|marker| lower.find(marker).map(|at| (at, marker)))
++                .min_by_key(|(at, _)| *at)?;
++            let scope = lower[..at].trim_end();
++            let (scope, explicitly_partial) = scope
++                .strip_suffix("partially")
++                .map_or((scope, false), |prefix| (prefix.trim_end(), true));
++            let successor = clause[at + marker.len()..].trim_start();
++            let linked = successor.starts_with('[') && successor.contains("](");
++            let named = adr_number(successor).is_some();
++            if scope.is_empty() {
++                return (!successor.is_empty()).then_some(successor);
++            }
++            let mut words = scope
++                .split(|c: char| !c.is_ascii_alphabetic())
++                .filter(|word| !word.is_empty());
++            let first = words.next();
++            let last = words.next_back().or(first);
++            if matches!(first, Some("if" | "unless" | "until"))
++                || matches!(last, Some("not" | "never" | "be"))
++            {
++                return None;
++            }
++            (explicitly_partial || marker.contains("in part") || linked || named)
++                .then_some(successor)
++        })
+ }
+ 
+ fn prose_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+@@ -59,25 +108,28 @@
+     })
+ }
+ 
+-pub(crate) fn status(text: &str) -> Status {
+-    let mut status = Status::Unspecified;
++#[derive(Clone, Copy)]
++enum Lifecycle<'a> {
++    Field(&'a str),
++    History(&'a str),
++    NewSection(bool),
++    InactiveAdmonition,
++}
++
++fn lifecycle(text: &str) -> impl Iterator<Item = (usize, Lifecycle<'_>)> {
+     let mut in_status = false;
+-    let mut saw_status_value = false;
+-    for (_, line) in prose_lines(text) {
+-        // A Markdown admonition can carry an explicit lifecycle label.
+-        // Compare the entire label so prose about an option is not metadata.
++    prose_lines(text).filter_map(move |(number, line)| {
+         if let Some(label) = line
+             .strip_prefix(":::")
+             .and_then(|directive| directive.strip_suffix(']'))
+             .and_then(|directive| directive.rsplit_once('['))
+             .map(|(_, label)| label.trim().to_ascii_lowercase())
++            && matches!(
++                label.as_str(),
++                "superseded" | "deprecated" | "rejected" | "withdrawn" | "obsolete"
++            )
+         {
+-            match label.as_str() {
+-                "superseded" | "deprecated" | "rejected" | "withdrawn" | "obsolete" => {
+-                    return Status::Inactive;
+-                }
+-                _ => (),
+-            }
++            return Some((number, Lifecycle::InactiveAdmonition));
+         }
+         let heading = line.trim_start_matches('#');
+         if heading != line && heading.starts_with(char::is_whitespace) {
+@@ -86,40 +138,67 @@
+                 .trim_end_matches('#')
+                 .trim()
+                 .eq_ignore_ascii_case("status");
+-            saw_status_value = false;
+-            continue;
++            return Some((number, Lifecycle::NewSection(in_status)));
+         }
+         let field = line
+             .strip_prefix("- ")
+             .or_else(|| line.strip_prefix("* "))
+             .or_else(|| line.strip_prefix("+ "))
+             .unwrap_or(line);
+-        let inline = field.split_once(':').and_then(|(key, value)| {
+-            key.trim()
++        if let Some((key, value)) = field.split_once(':')
++            && key
++                .trim()
+                 .trim_matches(['*', '_'])
+                 .trim()
+                 .eq_ignore_ascii_case("status")
+-                .then_some(value.trim_start_matches(['*', '_']).trim())
+-        });
+-        if let Some(value) = inline.filter(|value| !value.is_empty()) {
+-            // Conflicting declarations cannot establish acceptance.
+-            status = status.max(value_status(value));
+-            saw_status_value |= in_status;
+-        } else if in_status && inline.is_none() {
+-            let value = value_status(line);
+-            // Append-only status histories retain the initial disposition.
+-            // An explicit later invalidation still applies. Other prose
+-            // after the first state may describe the status of another ADR.
+-            if value == Status::Inactive {
+-                return value;
+-            }
+-            if !saw_status_value {
+-                status = status.max(value);
+-                saw_status_value = true;
+-            }
+-        }
+-    }
+-    status
++        {
++            let value = value.trim_start_matches(['*', '_']).trim();
++            return (!value.is_empty()).then_some((number, Lifecycle::Field(value)));
++        }
++        in_status.then_some((number, Lifecycle::History(field)))
++    })
++}
++
++fn disposition(text: &str) -> (Status, Option<usize>) {
++    let mut state = Status::Unspecified;
++    let mut line = None;
++    let mut saw_value = false;
++    let mut in_status = false;
++    for (number, entry) in lifecycle(text) {
++        let value = match entry {
++            Lifecycle::InactiveAdmonition => return (Status::Inactive, Some(number)),
++            Lifecycle::NewSection(active) => {
++                in_status = active;
++                saw_value = false;
++                continue;
++            }
++            Lifecycle::Field(value) => {
++                // Inline declarations are independent assertions.
++                saw_value |= in_status;
++                value_status(value)
++            }
++            Lifecycle::History(value) => {
++                let value = value_status(value);
++                if value == Status::Inactive {
++                    return (value, Some(number));
++                }
++                if saw_value && value != Status::Amended {
++                    continue;
++                }
++                saw_value = true;
++                value
++            }
++        };
++        if value > state {
++            state = value;
++            line = Some(number);
++        }
++    }
++    (state, line)
++}
++
++pub(crate) fn status(text: &str) -> Status {
++    disposition(text).0
+ }
+ 
+ pub(crate) struct DecisionRecord<'a> {
+@@ -128,6 +207,7 @@
+     pub evidence: String,
+     pub search_context: String,
+     pub has_decision: bool,
++    pub decision_line: Option<usize>,
+ }
+ 
+ pub(crate) fn decision_record(text: &str) -> Option<DecisionRecord<'_>> {
+@@ -144,11 +224,33 @@
+     let mut context = String::new();
+     let mut decision = String::new();
+     let mut section = "";
+-    for (_, line) in lines {
++    let mut decision_line = None;
++    for (number, line) in lines {
+         let heading = line.trim_start_matches('#');
+         if heading != line && heading.starts_with(char::is_whitespace) {
+             section = heading.trim().trim_end_matches('#').trim();
+         } else {
++            let mut line = line;
++            if let Some(field) = line.strip_prefix("**")
++                && let Some((key, body)) = field.split_once("**")
++                && [
++                    "decision",
++                    "decision outcome",
++                    "context",
++                    "context and problem statement",
++                ]
++                .iter()
++                .any(|heading| key.trim_end_matches(':').eq_ignore_ascii_case(heading))
++            {
++                section = key.trim_end_matches(':');
++                line = body.trim_start_matches(':').trim();
++            } else if line.starts_with("**") && line.ends_with("**") {
++                // A stand-alone bold heading ends a previous decision field.
++                section = "";
++            }
++            if line.is_empty() {
++                continue;
++            }
+             let out = match section {
+                 title
+                     if ["context", "context and problem statement"]
+@@ -162,6 +264,7 @@
+                         .iter()
+                         .any(|h| title.eq_ignore_ascii_case(h)) =>
+                 {
++                    decision_line.get_or_insert(number);
+                     &mut decision
+                 }
+                 _ => continue,
+@@ -189,6 +292,7 @@
+         },
+         search_context,
+         has_decision,
++        decision_line,
+     })
+ }
+ 
+@@ -232,25 +336,29 @@
+     else {
+         return true;
+     };
++    indexed_markdown(root, path, node)
++        .is_some_and(|source| markdown_adr_allows_source(path, &source))
++}
++
++pub(crate) fn indexed_markdown(root: &Path, path: &str, node: &Node) -> Option<String> {
+     let relative = Path::new(path);
+     if !relative
+         .components()
+         .all(|c| matches!(c, Component::Normal(_)))
+     {
+-        return false;
++        return None;
+     }
+     read_project_file(root, &root.join(relative))
+         .ok()
+         .flatten()
+-        .is_some_and(|source| {
++        .filter(|source| {
+             node.source_digest.rsplit(':').next()
+                 == Some(blake3::hash(source.as_bytes()).to_hex().as_str())
+                 && !memora_storage::sensitive(&source)
+-                && markdown_adr_allows_source(path, &source)
+         })
+ }
+ 
+-fn is_markdown(path: &str) -> bool {
++pub(crate) fn is_markdown(path: &str) -> bool {
+     Path::new(path)
+         .extension()
+         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+@@ -259,6 +367,159 @@
+ /// For delivery paths that already read and verified the live file.
+ pub fn markdown_adr_allows_source(path: &str, source: &str) -> bool {
+     !is_markdown(path) || !is_decision(path, source) || status(source).allows_delivery()
++}
++
++fn adr_number(value: &str) -> Option<(&str, &str)> {
++    let prefix = value.get(..3)?;
++    if !prefix.eq_ignore_ascii_case("adr") {
++        return None;
++    }
++    let value = value[3..].trim_start_matches(['-', ' ']);
++    let end = value
++        .find(|c: char| !c.is_ascii_digit())
++        .unwrap_or(value.len());
++    (end != 0).then(|| value.split_at(end))
++}
++
++fn linked_path(previous: &Path, target: &str) -> Option<String> {
++    // Markdown links are locators, not a request to open a URL or traverse
++    // outside the project. Only targets resolvable as indexed Markdown qualify.
++    let target = target.trim().trim_matches(['<', '>']).split('#').next()?;
++    if target.is_empty() || target.contains([':', '\\', '%', '?']) {
++        return None;
++    }
++    let mut path = previous.parent()?.to_path_buf();
++    for component in Path::new(target).components() {
++        match component {
++            Component::CurDir => (),
++            Component::Normal(part) => path.push(part),
++            Component::ParentDir if path.pop() => (),
++            _ => return None,
++        }
++    }
++    path.to_str()
++        .filter(|target| is_markdown(target) && Path::new(target) != previous)
++        .map(str::to_owned)
++}
++
++fn numbered_path(root: &Path, previous: &Path, number: &str) -> Option<String> {
++    let parent = previous.parent()?;
++    let directory = root.join(parent);
++    if !directory
++        .canonicalize()
++        .ok()?
++        .starts_with(root.canonicalize().ok()?)
++    {
++        return None;
++    }
++    let mut matches = std::fs::read_dir(directory).ok()?.filter_map(|entry| {
++        let filename = entry.ok()?.file_name();
++        let filename = filename.to_str()?;
++        let stem = Path::new(filename).file_stem()?.to_str()?;
++        let stem = adr_number(stem).map_or(stem, |_| &stem[3..]);
++        let stem = stem.trim_start_matches(['-', ' ']);
++        let expected = number.trim_start_matches('0');
++        let end = stem
++            .find(|c: char| !c.is_ascii_digit())
++            .unwrap_or(stem.len());
++        if end == 0 || stem[..end].trim_start_matches('0') != expected {
++            return None;
++        }
++        linked_path(previous, filename)
++    });
++    let target = matches.next()?;
++    matches.next().is_none().then_some(target)
++}
++
++fn immediate_references(root: &Path, previous: &Path, mut suffix: &str) -> Vec<String> {
++    let mut paths = Vec::new();
++    loop {
++        let (path, tail) = if let Some(after_open) = suffix.strip_prefix('[')
++            && let Some((_, destination)) = after_open.split_once("](")
++            && let Some((path, tail)) = destination.split_once(')')
++        {
++            (linked_path(previous, path), tail)
++        } else if let Some((number, tail)) = adr_number(suffix) {
++            (numbered_path(root, previous, number), tail)
++        } else {
++            break;
++        };
++        if let Some(path) = path {
++            paths.push(path);
++        }
++        let tail = tail.trim_start();
++        let Some(next) = tail
++            .strip_prefix("and ")
++            .or_else(|| tail.strip_prefix(", and "))
++            .or_else(|| tail.strip_prefix(", "))
++        else {
++            break;
++        };
++        suffix = next.trim_start();
++    }
++    paths
++}
++
++pub(crate) fn replacement_references(
++    root: &Path,
++    previous: &str,
++    source: &str,
++) -> Vec<(usize, String)> {
++    if !matches!(status(source), Status::Amended | Status::Inactive) {
++        return Vec::new();
++    }
++    let previous = PathBuf::from(previous);
++    let mut references = Vec::new();
++    for (line, entry) in lifecycle(source) {
++        let (Lifecycle::Field(value) | Lifecycle::History(value)) = entry else {
++            continue;
++        };
++        let value = value.trim_start_matches(['*', '_', '`', '\'', '"']);
++        let lower = value.to_ascii_lowercase();
++        if value.starts_with('[')
++            && (lower.starts_with("[superseded by ")
++                || lower.starts_with("[superseded in part by "))
++        {
++            references.extend(
++                immediate_references(root, &previous, value)
++                    .into_iter()
++                    .map(|p| (line, p)),
++            );
++        } else if let Some(prefix) = [
++            "superseded by ",
++            "superseded in part by ",
++            "partially superseded by ",
++        ]
++        .into_iter()
++        .find(|prefix| lower.starts_with(prefix))
++        {
++            references.extend(
++                immediate_references(root, &previous, &value[prefix.len()..])
++                    .into_iter()
++                    .map(|p| (line, p)),
++            );
++        } else if let Some(prefix) = ["accepted", "approved"]
++            .into_iter()
++            .find(|prefix| lower.starts_with(prefix))
++        {
++            for clause in amendments(&value[prefix.len()..]) {
++                references.extend(
++                    immediate_references(root, &previous, clause)
++                        .into_iter()
++                        .map(|p| (line, p)),
++                );
++            }
++        }
++    }
++    references
++}
++
++pub(crate) fn accepted_decision(source: &str) -> Option<(usize, DecisionRecord<'_>)> {
++    let (Status::Accepted, Some(status_line)) = disposition(source) else {
++        return None;
++    };
++    let record = decision_record(source)?;
++    record.has_decision.then_some((status_line, record))
+ }
+ 
+ #[cfg(test)]
+@@ -293,6 +554,29 @@
+     }
+ 
+     #[test]
++    fn partial_supersession_is_not_unqualified_acceptance() {
++        for text in [
++            "- Status: accepted; config layout superseded by [14](0014.md)",
++            "- **Status**: accepted; the default is partially superseded by ADR-14",
++            "Status: Accepted (partially superseded by ADR 14)",
++            "Status: Partially superseded by ADR 14",
++            "## Status\n\nAccepted\n\nPartially superseded by ADR 14",
++        ] {
++            assert_eq!(status(text), Status::Amended, "{text}");
++            assert!(!markdown_adr_allows_source("docs/adr/0013.md", text));
++        }
++        for text in [
++            "Status: accepted (partially supersedes ADR 12)",
++            "Status: accepted; it is not superseded by [14](0014.md)",
++            "Status: accepted; if superseded by ADR 14, migrate the old format",
++            "Status: accepted; the old option may be superseded by ADR 14",
++            "Status: accepted\n\n## Scope\n\nThe other design was superseded by ADR 14",
++        ] {
++            assert_eq!(status(text), Status::Accepted, "{text}");
++        }
++    }
++
++    #[test]
+     fn frontmatter_titles_and_admonitions_describe_lifecycle() {
+         let active = "---\ntitle: 'Buffered delivery'\nstatus: accepted\n---\n\n## Decision\n\nQueue work until a consumer is present.\n";
+         let record = decision_record(active).unwrap();
+--- a/crates/knowledge/src/extract.rs
++++ b/crates/knowledge/src/extract.rs
+@@ -131,13 +131,14 @@
+     extracted: &mut Extracted,
+ ) -> Result<()> {
+     let mut added = 0;
++    let mut archived = 0;
+     let indexed: HashSet<_> = extracted
+         .nodes
+         .values()
+         .filter_map(|node| node.path.clone())
+         .collect();
+     for path in paths {
+-        if added == MAX_ADR_RECORDS {
++        if added == MAX_ADR_RECORDS && archived == MAX_ADR_RECORDS {
+             break;
+         }
+         let rel = relative(root, &path)?;
+@@ -152,13 +153,23 @@
+             continue;
+         }
+         let status = crate::adr::status(&text);
+-        if !status.allows_delivery() {
++        let historical = !status.allows_delivery();
++        if historical {
++            // Historical routing entries have a separate allowance and are
++            // never eligible for current delivery. Reuse the per-pass ADR
++            // allowance to bound this auxiliary index independently.
++            if archived == MAX_ADR_RECORDS
++                || crate::adr::replacement_references(root, &rel, &text).is_empty()
++            {
++                continue;
++            }
++        } else if added == MAX_ADR_RECORDS {
+             continue;
+         }
+         let Some(record) = crate::adr::decision_record(&text) else {
+             continue;
+         };
+-        if !is_adr(&rel) && (status != Status::Accepted || !record.has_decision)
++        if !is_adr(&rel) && ((!historical && status != Status::Accepted) || !record.has_decision)
+             || status == Status::Unspecified && !record.has_decision
+         {
+             continue;
+@@ -173,7 +184,11 @@
+             &digest,
+             record.line,
+             Modality::Declared,
+-            ReviewState::Approved,
++            if historical {
++                ReviewState::Pending
++            } else {
++                ReviewState::Approved
++            },
+         );
+         // The problem statement helps retrieve the decision. Keep the delivered
+         // statement and evidence limited to the original decision record.
+@@ -184,7 +199,11 @@
+         }
+         extracted.add_node(node);
+         extracted.sources += 1;
+-        added += 1;
++        if historical {
++            archived += 1;
++        } else {
++            added += 1;
++        }
+     }
+     Ok(())
+ }
+@@ -438,7 +457,7 @@
+     if adr {
+         let status = crate::adr::status(&text);
+         let review = match status {
+-            Status::Pending => Some(ReviewState::Pending),
++            Status::Pending | Status::Amended => Some(ReviewState::Pending),
+             Status::Inactive => Some(ReviewState::Revoked),
+             _ => None,
+         };
+@@ -1381,7 +1400,7 @@
+     })
+ }
+ 
+-fn clip(text: &str, max: usize) -> String {
++pub(crate) fn clip(text: &str, max: usize) -> String {
+     let trimmed = text.trim();
+     if trimmed.len() <= max {
+         return trimmed.to_string();
+--- a/crates/knowledge/src/lib.rs
++++ b/crates/knowledge/src/lib.rs
+@@ -2,6 +2,7 @@
+ //! Claims stay out of the memory table. Query assembly lives in `memora-context`.
+ 
+ mod adr;
++mod adr_replacements;
+ pub mod boundaries;
+ mod discovery;
+ pub mod inference;
+@@ -13,6 +14,7 @@
+ mod store;
+ 
+ pub use adr::{markdown_adr_allows_source, markdown_adr_current};
++pub use adr_replacements::{DecisionReplacement, DocumentLine};
+ pub use docs::is_doc_path as docs_path;
+ pub use domain::*;
+ pub use extract::build;
+--- a/crates/knowledge/src/store.rs
++++ b/crates/knowledge/src/store.rs
+@@ -347,6 +347,21 @@
+         Ok(nodes)
+     }
+ 
++    pub(crate) fn approved_decisions_at(&self, path: &str) -> Result<Vec<Node>> {
++        let mut statement = self.db.prepare_cached(
++            "SELECT id,kind,name,summary,aliases,source,evidence,scope,modality,confidence,
++                    review_state,origin,digest,source_digest,memory_id,symbol_id,path,updated_at
++             FROM knowledge_node
++             WHERE present=1 AND project=? AND path=? AND kind='decision'
++                   AND review_state='approved' AND origin='explicit_declaration'
++             ORDER BY id",
++        )?;
++        statement
++            .query_map(params![self.project, path], read_node)?
++            .collect::<rusqlite::Result<Vec<_>>>()
++            .map_err(Into::into)
++    }
++
+     pub fn by_path_and_name_at(&self, path: &str, name: &str, now: i64) -> Result<Vec<Node>> {
+         let mut nodes = Vec::new();
+         for node in self.by_path_and_name(path, name)? {
+--- /dev/null
++++ b/crates/knowledge/src/adr_replacements.rs
+@@ -0,0 +1,124 @@
++//! Follow a current, explicitly declared decision replacement from an indexed
++//! match without passing the earlier decision's claim through to the caller.
++use crate::{
++    KnowledgeStore,
++    adr::{accepted_decision, indexed_markdown, is_decision, is_markdown, replacement_references},
++    extract::clip,
++};
++use anyhow::Result;
++use serde::{Deserialize, Serialize};
++use std::{
++    collections::{HashMap, HashSet},
++    path::Path,
++};
++
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub struct DocumentLine {
++    pub path: String,
++    pub line: usize,
++}
++
++pub struct DecisionReplacement {
++    pub id: String,
++    pub title: String,
++    pub statement: String,
++    pub decision: DocumentLine,
++    pub status: DocumentLine,
++    /// The earlier document's lifecycle declaration, not its decision text.
++    pub replaces: DocumentLine,
++}
++
++impl KnowledgeStore<'_> {
++    pub fn decision_replacements(
++        &self,
++        query: &str,
++        shortlist: usize,
++        now: i64,
++    ) -> Result<Vec<DecisionReplacement>> {
++        let root = Path::new(self.project());
++        let mut visited = HashSet::new();
++        let mut targets = HashSet::new();
++        let mut replacements = Vec::new();
++        let current = self.search(query, false, 50, now)?;
++        let order = current
++            .iter()
++            .enumerate()
++            .filter_map(|(i, n)| n.path.as_deref().map(|path| (i, path)))
++            .fold(HashMap::new(), |mut order, (i, path)| {
++                order.entry(path).or_insert(i);
++                order
++            });
++        for historical in self.search(query, true, 50, now)? {
++            let Some(previous) = historical.path.as_deref().filter(|path| is_markdown(path)) else {
++                continue;
++            };
++            if !historical.provenance.source.starts_with("doc:")
++                || !visited.insert(previous.to_owned())
++            {
++                continue;
++            }
++            if visited.len() > shortlist {
++                break;
++            }
++            let Some(source) = indexed_markdown(root, previous, &historical) else {
++                continue;
++            };
++            if !is_decision(previous, &source) {
++                continue;
++            }
++            let mut unique = HashSet::new();
++            let mut routes: Vec<_> = replacement_references(root, previous, &source)
++                .into_iter()
++                .filter(|(_, path)| unique.insert(path.clone()))
++                .collect();
++            if routes.len() > 1 {
++                // A partial declaration can name unrelated successors. Only
++                // choose among destinations corroborated by direct retrieval
++                // for this task, preserving the query's lexical order.
++                routes.retain(|(_, path)| order.contains_key(path.as_str()));
++                routes.sort_by_key(|(_, path)| order[path.as_str()]);
++            }
++            for (line, path) in routes.into_iter().take(shortlist) {
++                if targets.contains(&path) {
++                    break;
++                }
++                let mut selected = None;
++                for node in self.approved_decisions_at(&path)? {
++                    let Some(current) = indexed_markdown(root, &path, &node) else {
++                        continue;
++                    };
++                    let Some((status_line, record)) = accepted_decision(&current) else {
++                        break;
++                    };
++                    let Some(decision_line) = record.decision_line else {
++                        break;
++                    };
++                    selected = Some(DecisionReplacement {
++                        id: node.id,
++                        title: clip(record.title, 120),
++                        statement: clip(&record.evidence, 400),
++                        decision: DocumentLine {
++                            path: path.clone(),
++                            line: decision_line,
++                        },
++                        status: DocumentLine {
++                            path: path.clone(),
++                            line: status_line,
++                        },
++                        replaces: DocumentLine {
++                            path: previous.to_owned(),
++                            line,
++                        },
++                    });
++                    break;
++                }
++                if let Some(selected) = selected {
++                    targets.insert(path);
++                    replacements.push(selected);
++                    break;
++                }
++            }
++        }
++        Ok(replacements)
++    }
++}
+--- a/crates/context/src/pack.rs
++++ b/crates/context/src/pack.rs
+@@ -2,8 +2,9 @@
+ use crate::{ContextEngine, ContextRequest};
+ use anyhow::{Result, ensure};
+ use memora_knowledge::{
+-    DEFAULT_BUDGET, Direction, Grounding, MAX_BUDGET, Modality, Node, NodeKind, PACK_SCHEMA,
+-    QueryMode, Relation, ReviewState, expand_filtered, markdown_adr_current, templates,
++    DEFAULT_BUDGET, Direction, DocumentLine, Grounding, MAX_BUDGET, Modality, Node, NodeKind,
++    PACK_SCHEMA, QueryMode, Relation, ReviewState, expand_filtered, markdown_adr_current,
++    templates,
+ };
+ use serde::{Deserialize, Serialize};
+ use std::path::{Component, Path};
+@@ -16,6 +17,7 @@
+ }
+ 
+ pub const COMPACT_PACK_SCHEMA: &str = "memora.context-pack-compact/v1";
++const DOMAIN_SEED_LIMIT: usize = 12;
+ 
+ #[derive(Clone, Debug, Serialize, Deserialize)]
+ pub struct PackRequest {
+@@ -98,6 +100,8 @@
+     pub grounding: Grounding,
+     pub source_refs: Vec<String>,
+     pub retrieval_reason: String,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub replaces: Option<DocumentLine>,
+ }
+ 
+ #[derive(Clone, Debug, Serialize, Deserialize)]
+@@ -243,7 +247,7 @@
+             }
+         }
+         hits.sort_by_key(|n| !n.is_code_claim());
+-        hits.truncate(12);
++        hits.truncate(DOMAIN_SEED_LIMIT);
+         Ok(hits)
+     }
+ 
+@@ -330,6 +334,9 @@
+                 .into_iter()
+                 .map(|node| node.id),
+         );
++        let mut seen = std::collections::HashSet::new();
++        seeds.retain(|id| seen.insert(id.clone()));
++        seeds.truncate(DOMAIN_SEED_LIMIT);
+     }
+ 
+     #[cfg_attr(not(feature = "code"), allow(unused_mut))]
+@@ -410,13 +417,12 @@
+ 
+     // Preserve reviewed claims when the final byte budget trims the tail.
+     expansion.nodes.sort_by_key(|n| !n.is_code_claim());
+-    let mut findings = Vec::new();
+-    for node in &expansion.nodes {
+-        findings.push(finding_from_node(
+-            node,
+-            "typed semantic expansion from the task anchors",
+-        ));
+-    }
++    let findings: Vec<_> = expansion
++        .nodes
++        .iter()
++        .map(|node| finding_from_node(node, "typed semantic expansion from the task anchors"))
++        .collect();
++    let evidence = evidence_from(&expansion.nodes, &expansion.relations);
+     let mut memory_context = Vec::new();
+     if request.include_memory {
+         let mut recall = ContextRequest::new(&request.query, budget.min(4096));
+@@ -467,7 +473,7 @@
+             .collect(),
+         code_context,
+         memory_context,
+-        evidence: evidence_from(&expansion.nodes, &expansion.relations),
++        evidence,
+         coverage: Coverage {
+             required: mode
+                 .required_facets()
+@@ -519,6 +525,49 @@
+     }
+     apply_budget(&mut pack, budget, format)?;
+ 
++    // Lifecycle routes can recover missed decisions. They use spare space
++    // after the direct result has been packed, and cannot displace it.
++    if request.include_domain && !include_candidates && !pack.budget.truncated {
++        for decision in store.decision_replacements(&request.query, DOMAIN_SEED_LIMIT, now)? {
++            if pack.findings.iter().any(|finding| {
++                finding.id == decision.id
++                    || finding.source_refs.iter().any(|source| {
++                        source
++                            .strip_prefix("doc:")
++                            .and_then(|source| source.rsplit_once(':'))
++                            .is_some_and(|(path, _)| path == decision.decision.path)
++                    })
++            }) {
++                continue;
++            }
++            let Some(node) = store.node_at(&decision.id, now)? else {
++                continue;
++            };
++            if !node.provenance.review_state.eligible()
++                || !markdown_adr_current(Path::new(engine.project), &node)
++            {
++                continue;
++            }
++            let mut finding =
++                finding_from_node(&node, "declared replacement of a matching decision");
++            finding.name = decision.title;
++            finding.statement = decision.statement;
++            finding.source_refs = vec![
++                format!("doc:{}:{}", decision.decision.path, decision.decision.line),
++                format!("doc:{}:{}", decision.status.path, decision.status.line),
++            ];
++            finding.replaces = Some(decision.replaces);
++            pack.findings.push(finding.clone());
++            pack.domain_context.push(finding);
++            classify_coverage(&mut pack, mode);
++            if pack.measure_wire_bytes(format)? > budget {
++                pack.findings.pop();
++                pack.domain_context.pop();
++                classify_coverage(&mut pack, mode);
++                pack.measure_wire_bytes(format)?;
++            }
++        }
++    }
+     ensure!(
+         pack.budget.used_bytes <= budget,
+         "context pack exceeds byte budget"
+@@ -537,6 +586,7 @@
+         grounding: grounding_of(node),
+         source_refs: vec![node.provenance.source.clone()],
+         retrieval_reason: reason.into(),
++        replaces: None,
+     }
+ }
+ 

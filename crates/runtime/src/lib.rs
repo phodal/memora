@@ -81,7 +81,9 @@ pub use task::{TaskContext, TaskDelivery, TaskRequest};
 pub use task_evidence::{ContextEnvelope, ContextInput, EvidenceSource, TaskEvidenceOptions};
 
 use anyhow::Result;
-use memora_context::{Context, ContextEngine, ContextPack, ContextRequest, PackRequest};
+use memora_context::{
+    Context, ContextEngine, ContextPack, ContextRequest, PackFormat, PackRequest,
+};
 use memora_knowledge::{BuildReport, KnowledgeStore, QueryMode, ReviewAction};
 use memora_memory::MemoryStore;
 use std::ops::{Deref, DerefMut};
@@ -486,6 +488,15 @@ impl MemoraService {
     }
 
     pub fn context_pack(&self, request: &PackRequest, now: i64) -> Result<ContextPack> {
+        self.context_pack_with_format(request, now, PackFormat::Full)
+    }
+
+    pub fn context_pack_with_format(
+        &self,
+        request: &PackRequest,
+        now: i64,
+        format: PackFormat,
+    ) -> Result<ContextPack> {
         lifecycle::refresh(&self.store, now)?;
         let mut conflicts = vec![];
         let mut pack = self
@@ -495,7 +506,11 @@ impl MemoraService {
             })?;
         pack.note_memory_conflicts(conflicts);
         self.attach_pack_drift(&mut pack, now)?;
-        pack.rebudget_after_injection()?;
+        if matches!(format, PackFormat::Full) {
+            pack.rebudget_after_injection()?;
+        } else {
+            rebudget_pack(&mut pack, format)?;
+        }
         let head = hook::head_commit(self.project());
         for item in &pack.memory_context {
             let m = self.store.explain(item.id, now)?.memory;
@@ -864,6 +879,31 @@ impl MemoraService {
     pub fn code_capabilities(&self) -> memora_context::code::Capabilities {
         memora_code::CodeIndex::capabilities()
     }
+}
+
+fn rebudget_pack(pack: &mut ContextPack, format: PackFormat) -> Result<()> {
+    let budget = pack.budget.limit_bytes;
+    let mut size = pack.measure_wire_bytes(format)?;
+    if size <= budget {
+        return Ok(());
+    }
+    pack.budget.truncated = true;
+    pack.coverage.budget_truncated = true;
+    while size > budget && !pack.drift.is_empty() {
+        pack.drift.pop();
+        size = pack.measure_wire_bytes(format)?;
+    }
+    for index in 0..pack.memory_context.len() {
+        while size > budget && !pack.memory_context[index].drift.is_empty() {
+            pack.memory_context[index].drift.pop();
+            size = pack.measure_wire_bytes(format)?;
+        }
+    }
+    anyhow::ensure!(
+        pack.budget.used_bytes <= budget,
+        "context pack exceeds byte budget"
+    );
+    Ok(())
 }
 
 fn redact_reason(reason: &str) -> String {

@@ -41,8 +41,11 @@ fn continue_lands_a_worktree_and_resume_keeps_the_conversation() -> Result<()> {
     fs::write(
         &transcript,
         concat!(
-            "{\"type\":\"user\",\"uuid\":\"user-1\",\"sessionId\":\"a1b2c3d4-1234-5678-9abc-def012345678\",\"cwd\":\"/repo\",\"message\":{\"role\":\"user\",\"content\":\"inspect TODO.md\"}}\n",
-            "{\"type\":\"assistant\",\"uuid\":\"assistant-1\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Done.\"}]}}\n",
+            "{\"type\":\"user\",\"uuid\":\"user-1\",\"sessionId\":\"a1b2c3d4-1234-5678-9abc-def012345678\",\"cwd\":\"/repo\",\"timestamp\":\"1970-01-01T00:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"inspect TODO.md\"}}\n",
+            "{\"type\":\"assistant\",\"uuid\":\"assistant-1\",\"timestamp\":\"1970-01-01T00:00:01Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Done.\"}]}}\n",
+            "{\"type\":\"assistant\",\"uuid\":\"untimed\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Unverified timestamp.\"}]}}\n",
+            "{\"type\":\"assistant\",\"uuid\":\"assistant-2\",\"timestamp\":\"1970-01-01T00:00:02Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Later observation.\"}]}}\n",
+            "{\"type\":\"assistant\",\"uuid\":\"assistant-3\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Untimed suffix.\"}]}}\n",
         ),
     )?;
     let service = MemoraService::open(root.path().join("memora.db"), &project)?;
@@ -87,11 +90,18 @@ fn continue_lands_a_worktree_and_resume_keeps_the_conversation() -> Result<()> {
             idempotency_key: Some("continue-resume-1".into()),
             expires_at: None,
         },
-        1,
+        2,
     )?;
     let resume = service.handoff_resume(&handoff.id.to_string(), 2)?;
     assert!(resume.brief.contains("inspect TODO.md"));
     assert!(resume.conversation.as_deref().unwrap().contains("Done."));
+    assert!(!resume.brief.contains("Later observation."));
+    assert!(!resume.brief.contains("Untimed suffix."));
+    assert!(!resume.brief.contains("Unverified timestamp."));
+    let brief = service.handoff_resume_brief(&handoff.id.to_string(), 2, None)?;
+    assert!(brief.brief.contains("Finish the remaining notes"));
+    assert!(brief.conversation.is_none());
+    assert!(service.handoff_resume(&handoff.id.to_string(), 0).is_err());
     assert_eq!(
         resume.session_ref.as_deref(),
         Some(pack.session_ref.as_str())

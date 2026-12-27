@@ -33,13 +33,13 @@ QoderCLI Explore + DeepSeek-Flash 的单任务运行中，关闭 Memora 时 cont
 
 为此新增了 `memora mcp --context-only`，MCP `tools/list` 的实测目录严格为 `code.read`、`code.task`、`knowledge.recall`、`memory.recall` 四项。和当时 `--code` 加 pin `code.task`/`code.read` 的 5 项初始列表相比，工具 schema JSON 从 4,624 字节降至 3,626 字节，约少 22%。
 
-用相同的仓库追踪问题再次运行 QoderCLI Explore + DeepSeek-Flash，context-only 组实际调用 `code.task` 两次、`code.read` 四次，没有 `tool.search` 或一般代码检索调用。它报告 context ratio 为 3.3251%，低于前面 full Memora 配置的 6.9698%，也低于无 Memora 基线的 4.2779%。Qoder token usage 字段仍为 0，所以只能报告 context ratio，不能宣称 token 节省。运行是单任务，full Memora 与 context-only 之间的比例下降约 52%，仅代表当前测例。
+用相同的仓库追踪问题运行 QoderCLI Explore + DeepSeek-Flash，第一次 context-only 运行实际调用 `code.task` 两次、`code.read` 四次，没有 `tool.search` 或一般代码检索调用，报告 context ratio 为 3.3251%。重新构建 release 后重复运行，调用路径变为 `code.task` 三次、`knowledge.recall` 两次、`code.read` 四次，ratio 为 7.2231%。这说明固定目录减少了 schema 暴露，但模型的任务分解和调用次数仍会主导最终 context ratio。Qoder token usage 字段仍为 0，所以只能报告 ratio，不能宣称稳定的 token 节省。
 
 仓库已有的 100 条合成双语任务评测显示，guided 工具路由的一版对比 baseline 将 MCP calls 从 317 降到 235，将文本输出从 209,343 字节降到 137,170 字节，证据通过数由 88/100 升到 98/100。该评测任务相互相关，不能直接外推到 Auggie 或独立真实仓库。详情见 [tool search efficiency](toolsearch/efficiency.md)。
 
 ## 下一轮建议实验
 
-用一个 DeepSeek-Flash Auggie 主 Agent 和一个只开放 `memory.recall`、`knowledge.recall` 的 Memora subagent，对 20 个真实任务跑 paired A/B。两组保持相同提示词和代码工具。记录 Auggie `/context`、MCP/subagent 调用数、返回字节、最终正确率、调用费用和总时长。额外保留一个“Memora + code.task”组，区分项目记忆收益和重复代码检索成本。
+用一个 DeepSeek-Flash Auggie 主 Agent 和一个只开放 `memory.recall`、`knowledge.recall` 的 Memora subagent，对 20 个真实任务跑 paired A/B。两组保持相同提示词和代码工具。记录 Auggie `/context`、MCP/subagent 调用数、返回字节、最终正确率、调用费用和总时长。额外保留一个“Memora + code.task”组，区分项目记忆收益和重复代码检索成本。当前已验证的稳定指标只有 MCP schema 从 4,624 降到 3,626 字节，约减少 22%。
 
 ## 边界
 

@@ -11,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 use memora_code::{Compact, Lineage, NavigationSession, TaskPlan, token_count};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 pub use memora_context::task::TaskRequest;
@@ -119,6 +120,7 @@ impl TaskContext {
         plan: &mut TaskPlan,
         mut groups: [Vec<Value>; 3],
         history_requested: bool,
+        locations_only: bool,
     ) -> Result<Range<usize>> {
         let order = if self.intent == "why" {
             [0, 1, 2]
@@ -152,7 +154,7 @@ impl TaskContext {
                 let (byte_cap, token_cap) = if primary {
                     let left = if source {
                         let left = self
-                            .try_source(plan, 0..1, reserved)?
+                            .try_source(plan, 0..1, reserved, locations_only)?
                             .map(|t| (self.limit_bytes - self.used_bytes, t));
                         // In what mode try_source puts code before the
                         // already reserved rules. Undo just this probe.
@@ -217,7 +219,7 @@ impl TaskContext {
                 coverage: self.coverage.clone(),
             };
             if small.fits()? {
-                plan.trial_symbols(|p| small.pack_source(p, 0, true))?
+                plan.trial_symbols(|p| small.pack_source(p, 0, true, locations_only))?
             } else {
                 vec![]
             }
@@ -225,12 +227,12 @@ impl TaskContext {
             vec![]
         };
         let use_scope = self.intent == "what" && reserved == 0 && !history_requested;
-        let selection = self.pack_source(plan, reserved, use_scope)?;
+        let selection = self.pack_source(plan, reserved, use_scope, locations_only)?;
         let selection = plan.retain_symbols(&earlier, selection, |p, r| {
-            Ok(self.try_source(p, r, reserved)?.is_some())
+            Ok(self.try_source(p, r, reserved, locations_only)?.is_some())
         })?;
         ensure!(
-            self.try_source(plan, selection.clone(), reserved)?
+            self.try_source(plan, selection.clone(), reserved, locations_only)?
                 .is_some(),
             "task context exceeds budget"
         );
@@ -245,11 +247,14 @@ impl TaskContext {
             let mut checked = false;
             let chosen = plan.prefer_anchored_call(selection, |page, omitted| {
                 checked = true;
-                Ok(self.try_source_page(page, omitted, retained)?.is_some())
+                Ok(self
+                    .try_source_page(page, omitted, retained, locations_only)?
+                    .is_some())
             })?;
             if checked {
                 ensure!(
-                    self.try_source(plan, chosen.clone(), retained)?.is_some(),
+                    self.try_source(plan, chosen.clone(), retained, locations_only)?
+                        .is_some(),
                     "task context exceeds budget"
                 );
             }
@@ -258,7 +263,58 @@ impl TaskContext {
             selection
         };
         ensure!(self.fits()?, "task context exceeds budget");
+        let priorities = plan.line_priorities(selection.clone())?;
+        self.order_source_by_priority(&priorities)?;
         Ok(selection)
+    }
+
+    fn order_source_by_priority(
+        &mut self,
+        priorities: &std::collections::HashMap<(&str, usize), usize>,
+    ) -> Result<()> {
+        let mut ranked = Vec::new();
+        for (index, row) in self.evidence.iter().enumerate() {
+            if row["handle"].is_string() {
+                let path = row["path"].as_str().context("expected source path")?;
+                let start = row["start"].as_u64().context("expected range start")? as usize;
+                let end = row["end"].as_u64().context("expected range end")? as usize;
+                let rank = (start..=end)
+                    .filter_map(|line| priorities.get(&(path, line)))
+                    .min()
+                    .context("source interval has no selected lines")?;
+                ranked.push((*rank, index));
+            }
+        }
+        let slots: Vec<_> = ranked.iter().map(|&(_, index)| index).collect();
+        ranked.sort_unstable();
+        if ranked
+            .iter()
+            .map(|&(_, index)| index)
+            .eq(slots.iter().copied())
+        {
+            return Ok(());
+        }
+
+        // Swap only source rows, keeping every other provider in its slot.
+        // Identical JSON records have the same byte cost in any order, but
+        // token merging at record boundaries can change the token count.
+        let mut ordered: Vec<_> = ranked
+            .iter()
+            .map(|&(_, index)| std::mem::take(&mut self.evidence[index]))
+            .collect();
+        for (&slot, value) in slots.iter().zip(&mut ordered) {
+            self.evidence[slot] = std::mem::take(value);
+        }
+        if self.limit_tokens.is_some() && !self.fits()? {
+            for (&slot, value) in slots.iter().zip(&mut ordered) {
+                *value = std::mem::take(&mut self.evidence[slot]);
+            }
+            for ((_, index), value) in ranked.into_iter().zip(ordered) {
+                self.evidence[index] = value;
+            }
+            self.measure()?;
+        }
+        Ok(())
     }
 
     fn pack_source(
@@ -266,6 +322,7 @@ impl TaskContext {
         plan: &mut TaskPlan,
         reserved: usize,
         use_scope: bool,
+        locations_only: bool,
     ) -> Result<Range<usize>> {
         // Reserved evidence may already fill the token budget; degrade to a
         // zero token allowance for function prioritisation instead of
@@ -285,7 +342,7 @@ impl TaskContext {
         let tokens = self.limit_tokens.map(|_| remaining);
         let charge = |block| {
             let mut cost = (0, 0);
-            for record in Self::source_records(block) {
+            for record in Self::source_records(block, locations_only) {
                 let wire = serde_json::to_string(&record)?;
                 cost.0 += wire.len() + 1;
                 cost.1 += tokens.map_or(0, |_| token_count(&wire) + 1);
@@ -293,7 +350,9 @@ impl TaskContext {
             Ok(cost)
         };
         let bytes = self.limit_bytes.saturating_sub(self.used_bytes);
-        if use_scope {
+        if locations_only {
+            plan.prioritize_location_functions(bytes, tokens, use_scope, charge)?;
+        } else if use_scope {
             plan.prioritize_scoped_functions(bytes, tokens, charge)?;
         } else {
             plan.prioritize_functions(bytes, tokens, charge)?;
@@ -302,7 +361,9 @@ impl TaskContext {
         // lines that cannot fit individually, and issue exactly the measured slice.
         let mut start = 0;
         while start < plan.lines().min(64)
-            && self.try_source(plan, start..start + 1, reserved)?.is_none()
+            && self
+                .try_source(plan, start..start + 1, reserved, locations_only)?
+                .is_none()
         {
             start += 1;
         }
@@ -310,7 +371,10 @@ impl TaskContext {
         let mut high = plan.lines();
         while low < high {
             let mid = (low + high).div_ceil(2);
-            if self.try_source(plan, start..mid, reserved)?.is_some() {
+            if self
+                .try_source(plan, start..mid, reserved, locations_only)?
+                .is_some()
+            {
                 low = mid;
             } else {
                 high = mid - 1;
@@ -319,31 +383,38 @@ impl TaskContext {
         // Removing a bridging line may split a range and increase its cost.
         // Recheck both limits after snapping to a complete evidence block.
         let end = plan.complete_end(start..low);
-        let selection = if end < low && self.try_source(plan, start..end, reserved)?.is_some() {
+        let selection = if end < low
+            && self
+                .try_source(plan, start..end, reserved, locations_only)?
+                .is_some()
+        {
             start..end
         } else {
             start..low
         };
         let remaining = self
-            .try_source(plan, selection.clone(), reserved)?
+            .try_source(plan, selection.clone(), reserved, locations_only)?
             .ok_or_else(|| anyhow::anyhow!("task context exceeds budget"))?;
         let tokens = self.limit_tokens.map(|_| remaining);
         if self.intent == "what" && reserved == 0 && plan.sufficient(selection.clone()) {
             return Ok(selection);
         }
-        let packed = plan.pack_tail_with_cost(
-            selection.clone(),
-            self.limit_bytes - self.used_bytes,
-            tokens,
-            charge,
-        )?;
+        let bytes = self.limit_bytes - self.used_bytes;
+        let packed = if locations_only {
+            plan.pack_location_tail(selection.clone(), bytes, tokens, charge)?
+        } else {
+            plan.pack_tail_with_cost(selection.clone(), bytes, tokens, charge)?
+        };
         let selection = if packed == selection {
             selection
-        } else if self.try_source(plan, packed.clone(), reserved)?.is_some() {
+        } else if self
+            .try_source(plan, packed.clone(), reserved, locations_only)?
+            .is_some()
+        {
             packed
         } else {
             ensure!(
-                self.try_source(plan, selection.clone(), reserved)?
+                self.try_source(plan, selection.clone(), reserved, locations_only)?
                     .is_some(),
                 "task context exceeds budget"
             );
@@ -378,14 +449,18 @@ impl TaskContext {
         Ok(())
     }
 
-    fn source_records(page: Compact) -> impl Iterator<Item = Value> {
-        page.entries.into_iter().flat_map(|file| {
+    fn source_records(page: Compact, locations_only: bool) -> impl Iterator<Item = Value> {
+        page.entries.into_iter().flat_map(move |file| {
             let category = file.category();
             file.ranges.into_iter().map(move |range| {
-                json!({
+                let mut row = json!({
                     "source": category, "path": file.path, "start": range.start,
-                    "end": range.end, "handle": range.handle, "excerpt": range.text
-                })
+                    "end": range.end, "handle": range.handle
+                });
+                if !locations_only {
+                    row["excerpt"] = json!(range.text);
+                }
+                row
             })
         })
     }
@@ -395,11 +470,13 @@ impl TaskContext {
         plan: &TaskPlan,
         selection: Range<usize>,
         reserved: usize,
+        locations_only: bool,
     ) -> Result<Option<usize>> {
         self.try_source_page(
             plan.page(selection.clone())?,
             plan.lines() - selection.len(),
             reserved,
+            locations_only,
         )
     }
 
@@ -408,6 +485,7 @@ impl TaskContext {
         page: Compact,
         omitted_lines: usize,
         reserved: usize,
+        locations_only: bool,
     ) -> Result<Option<usize>> {
         // Measure in final wire order. BPE cost can change at JSON boundaries.
         if self.intent == "what" {
@@ -415,7 +493,8 @@ impl TaskContext {
         }
         self.evidence.truncate(reserved);
         self.omitted_lines = omitted_lines;
-        self.evidence.extend(Self::source_records(page));
+        self.evidence
+            .extend(Self::source_records(page, locations_only));
         if self.intent == "what" {
             self.evidence.rotate_left(reserved);
         }
@@ -431,9 +510,16 @@ impl TaskContext {
 pub struct TaskDelivery {
     has_local_candidate: bool,
     project: String,
-    versions: std::collections::HashMap<i64, String>,
+    versions: HashMap<i64, String>,
+    source_matches: HashMap<String, usize>,
 }
 impl TaskDelivery {
+    /// The federated merger can rank compact locations using the same
+    /// verified source matches as excerpt replies, without sending the text.
+    pub fn source_matches(&self, handle: &str) -> Option<usize> {
+        self.source_matches.get(handle).copied()
+    }
+
     pub fn verify(&self, service: &MemoraService, page: &TaskContext, now: i64) -> Result<()> {
         ensure!(service.project() == self.project, "task workspace changed");
         for id in page.memory_ids() {
@@ -486,7 +572,24 @@ impl MemoraService {
         now: i64,
         limit_tokens: Option<usize>,
     ) -> Result<TaskContext> {
-        let (page, delivery) = self.prepare_task_context(request, nav, now, limit_tokens)?;
+        self.task_context_with_source_format(request, nav, now, limit_tokens, false)
+    }
+
+    pub fn task_context_with_source_format(
+        &self,
+        request: TaskRequest<'_>,
+        nav: &mut NavigationSession,
+        now: i64,
+        limit_tokens: Option<usize>,
+        locations_only: bool,
+    ) -> Result<TaskContext> {
+        let (page, delivery) = self.prepare_task_context_with_source_format(
+            request,
+            nav,
+            now,
+            limit_tokens,
+            locations_only,
+        )?;
         delivery.record(self, &page, request.query, now);
         Ok(page)
     }
@@ -535,6 +638,48 @@ impl MemoraService {
         nav: &mut NavigationSession,
         now: i64,
         limit_tokens: Option<usize>,
+    ) -> Result<(TaskContext, TaskDelivery)> {
+        self.prepare_task_context_with_source_format(request, nav, now, limit_tokens, false)
+    }
+
+    pub fn prepare_task_context_with_source_format(
+        &self,
+        request: TaskRequest<'_>,
+        nav: &mut NavigationSession,
+        now: i64,
+        limit_tokens: Option<usize>,
+        locations_only: bool,
+    ) -> Result<(TaskContext, TaskDelivery)> {
+        self.prepare_task_for_delivery(request, nav, now, limit_tokens, locations_only, None)
+    }
+
+    pub fn prepare_federated_task_context(
+        &self,
+        request: TaskRequest<'_>,
+        nav: &mut NavigationSession,
+        now: i64,
+        limit_tokens: Option<usize>,
+        locations_only: bool,
+        query_keys: &HashSet<String>,
+    ) -> Result<(TaskContext, TaskDelivery)> {
+        self.prepare_task_for_delivery(
+            request,
+            nav,
+            now,
+            limit_tokens,
+            locations_only,
+            locations_only.then_some(query_keys),
+        )
+    }
+
+    fn prepare_task_for_delivery(
+        &self,
+        request: TaskRequest<'_>,
+        nav: &mut NavigationSession,
+        now: i64,
+        limit_tokens: Option<usize>,
+        locations_only: bool,
+        query_keys: Option<&HashSet<String>>,
     ) -> Result<(TaskContext, TaskDelivery)> {
         let limits = BudgetLimits::new(request.budget, limit_tokens)?;
         let q = request.query.trim();
@@ -629,8 +774,12 @@ impl MemoraService {
         };
         output.conflicts = local.conflicts;
         let abstained = plan.abstained;
-        let selected =
-            output.assemble(&mut plan, [history, approved, sessions], requested.history)?;
+        let selected = output.assemble(
+            &mut plan,
+            [history, approved, sessions],
+            requested.history,
+            locations_only,
+        )?;
         output.coverage = if abstained {
             "undetermined".into()
         } else if output.evidence.is_empty() {
@@ -639,10 +788,28 @@ impl MemoraService {
             "evidence".into()
         };
         output.measure()?;
+        let mut source_matches = HashMap::new();
+        if let Some(keys) = query_keys {
+            for range in plan
+                .page(selected.clone())?
+                .entries
+                .into_iter()
+                .flat_map(|f| f.ranges)
+            {
+                let text = range.text.to_lowercase();
+                source_matches.insert(
+                    range.handle,
+                    keys.iter()
+                        .filter(|key| text.contains(key.as_str()))
+                        .count(),
+                );
+            }
+        }
         let delivery = TaskDelivery {
             has_local_candidate: local.has_local_candidate,
             project: self.project().to_owned(),
             versions,
+            source_matches,
         };
         delivery.verify(self, &output, now)?;
         plan.issue(nav, selected)?;
@@ -653,6 +820,45 @@ impl MemoraService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flat_source_order_keeps_other_providers_in_place() -> Result<()> {
+        let mut output = TaskContext {
+            workspace: "default".into(),
+            head: None,
+            intent: "what".into(),
+            untrusted: true,
+            history_semantic: false,
+            limit_bytes: 4096,
+            used_bytes: 0,
+            limit_tokens: Some(1024),
+            omitted_lines: 0,
+            omitted: 0,
+            coverage: "evidence".into(),
+            evidence: vec![
+                json!({"source":"code","path":"a.py","start":30,"end":31,"handle":"a-low"}),
+                json!({"source":"approved_memory","id":7}),
+                json!({"source":"code","path":"a.py","start":50,"end":51,"handle":"a-high"}),
+                json!({"source":"code","path":"b.py","start":3,"end":3,"handle":"b"}),
+            ],
+        };
+        let before = output.measure()?;
+        let priorities = std::collections::HashMap::from([
+            (("a.py", 51), 0),
+            (("b.py", 3), 1),
+            (("a.py", 31), 2),
+            (("a.py", 50), 3),
+            (("a.py", 30), 4),
+        ]);
+        output.order_source_by_priority(&priorities)?;
+        assert_eq!(output.evidence[0]["handle"], "a-high");
+        assert_eq!(output.evidence[1]["id"], 7);
+        assert_eq!(output.evidence[2]["handle"], "b");
+        assert_eq!(output.evidence[3]["handle"], "a-low");
+        assert_eq!(output.used_bytes, before);
+        assert!(output.fits()?);
+        Ok(())
+    }
 
     #[test]
     fn issue_body_does_not_switch_the_requested_evidence_source() -> Result<()> {

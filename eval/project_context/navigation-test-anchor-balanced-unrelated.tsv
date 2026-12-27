@@ -1,0 +1,31 @@
+repo	language	head	manifest_sha256	case	family	mode	cap	rank	response_bytes	elapsed_ms	verified_top_three	verification_bytes	target_in_indexed_test	lexical_search_rank	planner_stage	planner_definition_rank
+werkzeug	Python	48d43973bb934b4dd918a071f88c59deea84fdf0	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	werkzeug-impl	implementation	full	4096	0	4059	3089.0	3	1592			budget	1
+werkzeug	Python	48d43973bb934b4dd918a071f88c59deea84fdf0	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	werkzeug-impl	implementation	locations	2048	1	2043	612.04	3	2596			selected	1
+werkzeug	Python	48d43973bb934b4dd918a071f88c59deea84fdf0	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	werkzeug-call	call-site	locations	2048	1	2037	757.94	3	2168			selected	1
+werkzeug	Python	48d43973bb934b4dd918a071f88c59deea84fdf0	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	werkzeug-call	call-site	full	4096	1	4039	533.82	3	1791			selected	1
+werkzeug	Python	48d43973bb934b4dd918a071f88c59deea84fdf0	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	werkzeug-test	test mapping	full	4096	0	4087	1059.87	3	1418	1	0	range_order	0
+werkzeug	Python	48d43973bb934b4dd918a071f88c59deea84fdf0	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	werkzeug-test	test mapping	locations	2048	0	1940	757.75	3	3102	1	0	range_order	0
+afero	Go	cf0a8f32c7c1f6f46cec975c4af2a30b9246afa2	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	afero-impl	implementation	full	4096	2	4044	1613.62	3	831			selected	2
+afero	Go	cf0a8f32c7c1f6f46cec975c4af2a30b9246afa2	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	afero-impl	implementation	locations	2048	2	1938	196.49	3	1009			selected	2
+afero	Go	cf0a8f32c7c1f6f46cec975c4af2a30b9246afa2	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	afero-call	call-site	locations	2048	1	1937	265.66	3	2537			selected	1
+afero	Go	cf0a8f32c7c1f6f46cec975c4af2a30b9246afa2	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	afero-call	call-site	full	4096	1	4079	196.85	3	1823			selected	1
+afero	Go	cf0a8f32c7c1f6f46cec975c4af2a30b9246afa2	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	afero-test	test mapping	full	4096	2	4072	442.78	3	3254	1	5	selected	2
+afero	Go	cf0a8f32c7c1f6f46cec975c4af2a30b9246afa2	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	afero-test	test mapping	locations	2048	2	1990	241.7	3	3254	1	5	selected	2
+fastify	JavaScript	683453c4734ec0e15e11de66d1ce659a232a9776	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	fastify-impl	implementation	full	4096	1	4078	4341.09	3	1626			selected	1
+fastify	JavaScript	683453c4734ec0e15e11de66d1ce659a232a9776	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	fastify-impl	implementation	locations	2048	1	2026	346.54	3	2511			selected	1
+fastify	JavaScript	683453c4734ec0e15e11de66d1ce659a232a9776	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	fastify-call	call-site	locations	2048	1	1702	855.72	3	1749			selected	1
+fastify	JavaScript	683453c4734ec0e15e11de66d1ce659a232a9776	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	fastify-call	call-site	full	4096	9	4072	423.81	3	1176			selected	1
+fastify	JavaScript	683453c4734ec0e15e11de66d1ce659a232a9776	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	fastify-test	test mapping	full	4096	0	4061	640.07	3	1838	1	0	budget	0
+fastify	JavaScript	683453c4734ec0e15e11de66d1ce659a232a9776	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	fastify-test	test mapping	locations	2048	0	1935	354.95	3	2749	1	0	budget	0
+ripgrep	Rust	496a9db8afade4e21334133af92fabff15f7cf4e	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	ripgrep-impl	implementation	full	4096	1	4091	4425.78	3	1150			selected	1
+ripgrep	Rust	496a9db8afade4e21334133af92fabff15f7cf4e	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	ripgrep-impl	implementation	locations	2048	1	2044	419.5	3	1150			selected	1
+ripgrep	Rust	496a9db8afade4e21334133af92fabff15f7cf4e	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	ripgrep-call	call-site	locations	2048	0	1921	327.01	3	2629			budget	9
+ripgrep	Rust	496a9db8afade4e21334133af92fabff15f7cf4e	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	ripgrep-call	call-site	full	4096	0	3986	345.35	3	1678			budget	9
+ripgrep	Rust	496a9db8afade4e21334133af92fabff15f7cf4e	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	ripgrep-test	test mapping	full	4096	2	3718	975.08	3	2274	1	11	selected	2
+ripgrep	Rust	496a9db8afade4e21334133af92fabff15f7cf4e	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	ripgrep-test	test mapping	locations	2048	2	1977	518.54	3	2274	1	11	selected	2
+p-limit	JavaScript	a8a6fbec4e0e866d6d779b10889bb4f5567e70eb	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	p-limit-impl	implementation	full	4096	0	4055	639.36	3	1481			budget	0
+p-limit	JavaScript	a8a6fbec4e0e866d6d779b10889bb4f5567e70eb	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	p-limit-impl	implementation	locations	2048	0	2032	115.62	1	380			budget	0
+p-limit	JavaScript	a8a6fbec4e0e866d6d779b10889bb4f5567e70eb	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	p-limit-call	call-site	locations	2048	1	2011	117.12	3	1856			selected	1
+p-limit	JavaScript	a8a6fbec4e0e866d6d779b10889bb4f5567e70eb	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	p-limit-call	call-site	full	4096	1	3947	118.73	3	1320			selected	1
+p-limit	JavaScript	a8a6fbec4e0e866d6d779b10889bb4f5567e70eb	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	p-limit-test	test mapping	full	4096	1	4018	127.44	3	2185	1	1	selected	1
+p-limit	JavaScript	a8a6fbec4e0e866d6d779b10889bb4f5567e70eb	cc49c6335342b2dd92a2a490ce664a5e495f997e3a153f0e7c454378bd523328	p-limit-test	test mapping	locations	2048	1	1648	124.46	3	2555	1	1	selected	1

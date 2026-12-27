@@ -217,6 +217,60 @@ pub(crate) fn git_stdout(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+/// Read local Git objects without replacement refs or lazy fetching.
+pub(crate) fn local_git_output(repo: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let output = git(repo)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .arg("--no-replace-objects")
+        .args(args)
+        .output()
+        .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+pub(crate) fn local_checkout_head(repo: &Path) -> Option<String> {
+    if local_git_output(
+        repo,
+        &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+    )? != b"true\n\n"
+    {
+        return None;
+    }
+    local_read_head(repo)
+}
+
+pub(crate) fn local_read_head(repo: &Path) -> Option<String> {
+    let output = local_git_output(repo, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    Some(std::str::from_utf8(&output).ok()?.trim_end().into())
+}
+
+pub(crate) fn literal_tree_entries<'a>(
+    repo: &Path,
+    commit: &'a str,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Option<Vec<u8>> {
+    let mut args = vec![
+        "--literal-pathspecs",
+        "ls-tree",
+        "--full-tree",
+        "-z",
+        commit,
+        "--",
+    ];
+    args.extend(paths);
+    local_git_output(repo, &args)
+}
+
+pub(crate) fn regular_tree_entry(entry: &[u8]) -> Option<(&str, &str)> {
+    let (metadata, path) = std::str::from_utf8(entry).ok()?.split_once('\t')?;
+    let oid = metadata
+        .strip_prefix("100644 blob ")
+        .or_else(|| metadata.strip_prefix("100755 blob "))?;
+    (matches!(oid.len(), 40 | 64) && oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then_some((path, oid))
+}
+
 pub(crate) fn git_stdin(repo: &Path, args: &[&str], stdin: &[u8]) -> Result<String> {
     let mut child = git(repo)
         .args(args)

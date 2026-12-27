@@ -41,6 +41,19 @@ impl BudgetAllocator {
         output: &ContextEnvelope,
         exact_single: bool,
     ) -> Result<(Range<usize>, Vec<Candidate>)> {
+        if matches!(output.format, EvidenceFormat::CompactLocations) {
+            let head = output.head.as_deref();
+            let baseline = self
+                .source_usage(&[], output, exact_single, source.lines())?
+                .unwrap_or_default();
+            source.prioritize_location_functions(
+                self.bytes.saturating_sub(baseline.0),
+                self.tokens.map(|max| max.saturating_sub(baseline.1)),
+                false,
+                |page| self.location_charge(page, output.format, head),
+            )?;
+            return self.fit_code_prefix(source, output, exact_single, None);
+        }
         // The wire format must not change which whole functions win a
         // reservation. Plan once against canonical v1 costs; v2 then extends
         // the verified v1 range using the remaining shared bytes/tokens.
@@ -124,11 +137,15 @@ impl BudgetAllocator {
         if !canonical_pass {
             return Ok((selection, items));
         }
-        let packed = source.pack_tail(
-            selection.clone(),
-            self.bytes.saturating_sub(bytes),
-            self.tokens.map(|max| max.saturating_sub(tokens)),
-        )?;
+        let bytes = self.bytes.saturating_sub(bytes);
+        let tokens = self.tokens.map(|max| max.saturating_sub(tokens));
+        let packed = if matches!(output.format, EvidenceFormat::CompactLocations) {
+            source.pack_location_tail(selection.clone(), bytes, tokens, |page| {
+                self.location_charge(page, output.format, head)
+            })?
+        } else {
+            source.pack_tail(selection.clone(), bytes, tokens)?
+        };
         if packed != selection
             && let Some((items, _)) = measure(source, packed.clone())?
         {
@@ -136,6 +153,16 @@ impl BudgetAllocator {
         } else {
             Ok((selection, items))
         }
+    }
+
+    fn location_charge(
+        &self,
+        page: Compact,
+        format: EvidenceFormat,
+        head: Option<&str>,
+    ) -> Result<(usize, usize)> {
+        let wire = wire::source_fragment(&records(page, head), format, head)?;
+        Ok((wire.len(), self.tokens.map_or(0, |_| token_count(&wire))))
     }
 
     fn source_usage(

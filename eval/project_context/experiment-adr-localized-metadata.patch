@@ -1,0 +1,256 @@
+--- a/crates/knowledge/src/adr.rs
++++ b/crates/knowledge/src/adr.rs
+@@ -38,32 +38,41 @@
+     }
+ }
+ 
+-fn prose_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
++fn status_label(label: &str) -> bool {
++    label.eq_ignore_ascii_case("status") || matches!(label, "状态" | "狀態")
++}
++
++fn prose_lines(text: &str, skip_lines: usize) -> impl Iterator<Item = (usize, &str)> {
+     let mut fence = None;
+-    text.lines().enumerate().filter_map(move |(index, line)| {
+-        let line = line.trim();
+-        if let Some(marker @ ('`' | '~')) = line.chars().next() {
+-            let count = line.chars().take_while(|&c| c == marker).count();
+-            if count >= 3 {
+-                match fence {
+-                    None => fence = Some((marker, count)),
+-                    Some((open, n)) if open == marker && count >= n && line.len() == count => {
+-                        fence = None;
++    text.lines()
++        .enumerate()
++        .skip(skip_lines)
++        .filter_map(move |(index, line)| {
++            let line = line.trim();
++            if let Some(marker @ ('`' | '~')) = line.chars().next() {
++                let count = line.chars().take_while(|&c| c == marker).count();
++                if count >= 3 {
++                    match fence {
++                        None => fence = Some((marker, count)),
++                        Some((open, n)) if open == marker && count >= n && line.len() == count => {
++                            fence = None;
++                        }
++                        _ => (),
+                     }
+-                    _ => (),
++                    return None;
+                 }
+-                return None;
+             }
+-        }
+-        (fence.is_none() && !line.is_empty()).then_some((index + 1, line))
+-    })
++            (fence.is_none() && !line.is_empty()).then_some((index + 1, line))
++        })
+ }
+ 
+ pub(crate) fn status(text: &str) -> Status {
+-    let mut status = frontmatter_replacement_status(text);
++    let metadata = frontmatter_lines(text);
++    let mut status = frontmatter_status(metadata.unwrap_or_default());
++    let frontmatter_end = metadata.map_or(0, |lines| lines.lines().count() + 2);
+     let mut in_status = false;
+     let mut saw_status_value = false;
+-    for (_, line) in prose_lines(text) {
++    for (_, line) in prose_lines(text, frontmatter_end) {
+         // A Markdown admonition can carry an explicit lifecycle label.
+         // Compare the entire label so prose about an option is not metadata.
+         if let Some(label) = line
+@@ -81,11 +90,7 @@
+         }
+         let heading = line.trim_start_matches('#');
+         if heading != line && heading.starts_with(char::is_whitespace) {
+-            in_status = heading
+-                .trim()
+-                .trim_end_matches('#')
+-                .trim()
+-                .eq_ignore_ascii_case("status");
++            in_status = status_label(heading.trim().trim_end_matches('#').trim());
+             saw_status_value = false;
+             continue;
+         }
+@@ -94,11 +99,8 @@
+             .or_else(|| line.strip_prefix("* "))
+             .or_else(|| line.strip_prefix("+ "))
+             .unwrap_or(line);
+-        let inline = field.split_once(':').and_then(|(key, value)| {
+-            key.trim()
+-                .trim_matches(['*', '_'])
+-                .trim()
+-                .eq_ignore_ascii_case("status")
++        let inline = field.split_once([':', '：']).and_then(|(key, value)| {
++            status_label(key.trim().trim_matches(['*', '_']).trim())
+                 .then_some(value.trim_start_matches(['*', '_']).trim())
+         });
+         if let Some(value) = inline.filter(|value| !value.is_empty()) {
+@@ -122,13 +124,10 @@
+     status
+ }
+ 
+-/// A record can stay nominally accepted after another decision supersedes it.
+-/// Only incoming references in the document's own metadata qualify its
+-/// status. Outgoing `supersedes` entries describe other records.
+-fn frontmatter_replacement_status(text: &str) -> Status {
+-    let Some(metadata) = frontmatter_lines(text) else {
+-        return Status::Unspecified;
+-    };
++/// Only top-level decision metadata applies to the record itself. A
++/// delivery status describes implementation progress, and outgoing
++/// `supersedes` entries describe other records.
++fn frontmatter_status(metadata: &str) -> Status {
+     let mut status = Status::Unspecified;
+     let mut lines = metadata.lines().peekable();
+     while let Some(line) = lines.next() {
+@@ -138,12 +137,19 @@
+         let Some((key, value)) = line.split_once(':') else {
+             continue;
+         };
+-        let state = match key.trim().trim_matches(['\'', '"']) {
++        let key = key.trim().trim_matches(['\'', '"']);
++        let value = value.trim();
++        let state = match key {
+             "superseded_by" | "superseded-by" => Status::Inactive,
+             "partially_superseded_by" | "partially-superseded-by" => Status::Pending,
++            _ if status_label(key) || matches!(key, "decision-status" | "decision_status") => {
++                if !value.is_empty() && !value.starts_with('#') {
++                    status = status.max(value_status(value));
++                }
++                continue;
++            }
+             _ => continue,
+         };
+-        let value = value.trim();
+         let declared = if value.is_empty() || value.starts_with('#') {
+             // YAML permits both indented and indentless block sequences.
+             // A nested mapping or the next top-level key is not our value.
+@@ -205,9 +211,26 @@
+     pub has_decision: bool,
+ }
+ 
++fn context_section(heading: &str) -> bool {
++    ["context", "context and problem statement"]
++        .iter()
++        .any(|label| heading.eq_ignore_ascii_case(label))
++        || matches!(
++            heading,
++            "背景" | "背景与问题" | "背景與問題" | "问题" | "問題"
++        )
++}
++
++fn decision_section(heading: &str) -> bool {
++    ["decision", "decision outcome"]
++        .iter()
++        .any(|label| heading.eq_ignore_ascii_case(label))
++        || matches!(heading, "决定" | "決定" | "决策" | "決策" | "裁决" | "裁決")
++}
++
+ pub(crate) fn decision_record(text: &str) -> Option<DecisionRecord<'_>> {
+     let (frontmatter_end, frontmatter_title) = frontmatter(text);
+-    let mut lines = prose_lines(text).skip_while(|(line, _)| *line <= frontmatter_end);
++    let mut lines = prose_lines(text, frontmatter_end);
+     let (line, title) = if let Some(title) = frontmatter_title {
+         title
+     } else {
+@@ -225,20 +248,8 @@
+             section = heading.trim().trim_end_matches('#').trim();
+         } else {
+             let out = match section {
+-                title
+-                    if ["context", "context and problem statement"]
+-                        .iter()
+-                        .any(|h| title.eq_ignore_ascii_case(h)) =>
+-                {
+-                    &mut context
+-                }
+-                title
+-                    if ["decision", "decision outcome"]
+-                        .iter()
+-                        .any(|h| title.eq_ignore_ascii_case(h)) =>
+-                {
+-                    &mut decision
+-                }
++                title if context_section(title) => &mut context,
++                title if decision_section(title) => &mut decision,
+                 _ => continue,
+             };
+             // Keep the same summary bound as other document nodes.
+@@ -381,6 +392,76 @@
+     }
+ 
+     #[test]
++    fn localized_decision_sections_separate_current_evidence_from_context() {
++        for (label, background, decision) in [
++            ("状态", "背景与问题", "决定"),
++            ("狀態", "背景與問題", "裁決"),
++            ("状态", "问题", "裁决"),
++            ("状态", "背景", "决策"),
++        ] {
++            let doc = format!(
++                "# 自動清理\n\n- **{label}：** Accepted\n\n## {background}\n\n旧任务超时。\n\n## {decision}\n\n仅清理已完成的任务。\n\n## 备选方案\n\n清理所有任务。\n"
++            );
++            let record = decision_record(&doc).unwrap();
++            assert_eq!(status(&doc), Status::Accepted);
++            assert!(is_decision("docs/design/queue.md", &doc));
++            assert_eq!(record.evidence, "仅清理已完成的任务。\n");
++            assert_eq!(record.search_context, "旧任务超时。\n");
++            let deferred = doc.replace("Accepted", "Deferred");
++            assert!(!markdown_adr_allows_source(
++                "docs/design/queue.md",
++                &deferred
++            ));
++        }
++        assert_eq!(
++            status("## 状态\n\nAccepted\n\nSuperseded by 012"),
++            Status::Inactive
++        );
++    }
++
++    #[test]
++    fn decision_and_delivery_lifecycles_remain_separate() {
++        let document = |metadata: &str| {
++            format!(
++                "---\n{metadata}\n---\n\n# Buffered delivery\n\n## Decision\n\nQueue the work.\n"
++            )
++        };
++        for metadata in [
++            "status: accepted",
++            "decision-status: accepted\ndelivery-status: planned",
++            "\"decision_status\": approved\nexamples:\n  status: rejected",
++        ] {
++            assert_eq!(status(&document(metadata)), Status::Accepted, "{metadata}");
++        }
++        for metadata in [
++            "decision-status: deprecated\ndelivery-status: shipped",
++            "status: active\nsuperseded-by: replacement.md",
++            "status: active\ndecision_status: withdrawn",
++        ] {
++            assert_eq!(status(&document(metadata)), Status::Inactive, "{metadata}");
++        }
++        assert_eq!(
++            status(&document(
++                "decision-status: proposed\ndelivery-status: shipped"
++            )),
++            Status::Pending
++        );
++        assert_eq!(
++            status(&document("delivery-status: active")),
++            Status::Unspecified
++        );
++        assert_eq!(status(&document("status: active")), Status::Pending);
++        assert_eq!(status("Status: Active"), Status::Pending);
++        assert_eq!(
++            status(
++                &document("notes: |\n  ```md\n  Status: Active")
++                    .replace("## Decision", "Status: Deprecated\n\n## Decision")
++            ),
++            Status::Inactive
++        );
++    }
++
++    #[test]
+     fn frontmatter_titles_and_admonitions_describe_lifecycle() {
+         let active = "---\ntitle: 'Buffered delivery'\nstatus: accepted\n---\n\n## Decision\n\nQueue work until a consumer is present.\n";
+         let record = decision_record(active).unwrap();

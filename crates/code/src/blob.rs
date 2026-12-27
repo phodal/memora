@@ -32,6 +32,7 @@ pub(crate) fn version() -> [u8; 32] {
             include_str!("lang/walk.rs"),
             include_str!("lang/semantic.rs"),
             include_str!("lang/script_fields.rs"),
+            include_str!("lang/script_tests.rs"),
             include_str!("go.rs"),
             include_str!("lang/go.rs"),
             include_str!("lang/go/fields.rs"),

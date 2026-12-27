@@ -1,0 +1,317 @@
+--- a/crates/handoff/src/freshness.rs
++++ b/crates/handoff/src/freshness.rs
+@@ -1,11 +1,11 @@
+ use crate::git::{
+-    detect_branch, detect_head, dirty_paths, git_stdout, is_ancestor, resolve_commit,
++    detect_branch, detect_head, dirty_paths, git, git_stdout, is_ancestor, resolve_commit,
+ };
+ use crate::model::Handoff;
+ use crate::validate;
+ use anyhow::Result;
+ use serde::{Deserialize, Serialize};
+-use std::path::Path;
++use std::{io::Read, path::Path, process::Stdio};
+ 
+ #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+ #[serde(rename_all = "snake_case")]
+@@ -40,6 +40,95 @@
+ pub struct CommittedDelta {
+     pub paths: Vec<String>,
+     pub omitted_paths: usize,
++    /// Line locations at local HEAD in clean task paths. End is inclusive.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub task_ranges: Vec<CommittedRange>,
++}
++
++#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
++pub struct CommittedRange {
++    pub path: String,
++    pub start: u32,
++    pub end: u32,
++}
++
++impl CommittedRange {
++    pub(crate) fn brief_line(&self) -> String {
++        if self.start == self.end {
++            format!("- {}:{}\n", self.path, self.start)
++        } else {
++            format!("- {}:{}-{}\n", self.path, self.start, self.end)
++        }
++    }
++}
++
++fn new_hunk_range(line: &[u8]) -> Option<(u32, u32)> {
++    let mut fields = line.strip_prefix(b"@@ -")?.split(|&byte| byte == b' ');
++    fields.next()?;
++    let spec = std::str::from_utf8(fields.next()?.strip_prefix(b"+")?).ok()?;
++    if fields.next()? != b"@@" {
++        return None;
++    }
++    let (start, count) = spec.split_once(',').unwrap_or((spec, "1"));
++    let start: u32 = start.parse().ok()?;
++    let count: u32 = count.parse().ok()?;
++    if start == 0 || count == 0 {
++        return None;
++    }
++    Some((start, start.checked_add(count - 1)?))
++}
++
++fn task_patch(repo: &Path, before: &str, after: &str, path: &str) -> Result<Vec<u8>> {
++    // Only hunk headers are used. Bound the input even if Git encounters
++    // a generated file with a very long line.
++    const MAX_PATCH: u64 = 128 * 1024;
++    let mut process = git(repo)
++        .args([
++            "--literal-pathspecs",
++            "diff",
++            "--no-ext-diff",
++            "--no-textconv",
++            "--no-renames",
++            "--no-color",
++            "--no-relative",
++            "--ignore-submodules=all",
++            "--diff-filter=AM",
++            "--unified=0",
++            "--inter-hunk-context=0",
++            before,
++            after,
++            "--",
++            path,
++        ])
++        .stdout(Stdio::piped())
++        .stderr(Stdio::null())
++        .spawn()?;
++    let mut patch = Vec::new();
++    let output = process
++        .stdout
++        .take()
++        .expect("stdout is piped")
++        .take(MAX_PATCH + 1)
++        .read_to_end(&mut patch);
++    let limited = patch.len() as u64 > MAX_PATCH;
++    if limited || output.is_err() {
++        let _ = process.kill();
++    }
++    let status = process.wait()?;
++    output?;
++    anyhow::ensure!(
++        limited || status.success(),
++        "git could not compare task lines"
++    );
++    if limited {
++        patch.truncate(
++            patch
++                .iter()
++                .rposition(|&byte| byte == b'\n')
++                .map_or(0, |i| i + 1),
++        );
++    }
++    Ok(patch)
+ }
+ 
+ fn committed_delta(
+@@ -47,6 +136,7 @@
+     before: &str,
+     after: &str,
+     task: &[String],
++    dirty: &[String],
+ ) -> Result<CommittedDelta> {
+     let bytes = git_stdout(
+         repo,
+@@ -82,7 +172,7 @@
+     // Keep the path list at most half of the 4 KiB resume recall budget.
+     const PATH_BYTES: usize = 2048;
+     let mut used = 0;
+-    let paths = paths
++    let paths: Vec<_> = paths
+         .into_iter()
+         .filter(|path| {
+             let cost = path.len() + 3; // "- " and the trailing newline
+@@ -95,9 +185,40 @@
+         })
+         .map(str::to_owned)
+         .collect();
++    // Keep coordinates within an eighth of the recall budget, and cap
++    // subprocess work independently when the changed path list is large.
++    const RANGE_BYTES: usize = 512;
++    const MAX_TASK_PATCHES: usize = 8;
++    let mut task_ranges = Vec::new();
++    let mut range_bytes = 0;
++    'paths: for path in paths
++        .iter()
++        .filter(|path| task.contains(path.as_str()) && !dirty.contains(path))
++        .take(MAX_TASK_PATCHES)
++    {
++        let Ok(patch) = task_patch(repo, before, after, path) else {
++            continue;
++        };
++        for (start, end) in patch
++            .split(|&byte| byte == b'\n')
++            .filter_map(new_hunk_range)
++        {
++            let range = CommittedRange {
++                path: path.clone(),
++                start,
++                end,
++            };
++            range_bytes += range.brief_line().len();
++            if range_bytes > RANGE_BYTES {
++                break 'paths;
++            }
++            task_ranges.push(range);
++        }
++    }
+     Ok(CommittedDelta {
+         paths,
+         omitted_paths,
++        task_ranges,
+     })
+ }
+ 
+@@ -199,6 +320,7 @@
+                     &resolved_head,
+                     &local_head_value,
+                     &handoff.changed_files,
++                    &dirty_files,
+                 )
+             });
+             let committed_delta = match delta {
+--- a/crates/handoff/src/git.rs
++++ b/crates/handoff/src/git.rs
+@@ -293,21 +293,17 @@
+         "--literal-pathspecs",
+         "status",
+         "--porcelain",
++        "-z",
++        "--no-renames",
+         "-uall",
+         "--",
+     ];
+     let owned: Vec<&str> = paths.iter().map(String::as_str).collect();
+     args.extend(owned);
+     let output = git_stdout(repo, &args)?;
+-    let text = String::from_utf8(output)?;
+-    Ok(text
+-        .lines()
+-        .filter_map(|line| {
+-            let path = line
+-                .get(3..)
+-                .map(str::trim)
+-                .filter(|path| !path.is_empty())?;
+-            Some(path.trim_start_matches("-> ").to_string())
+-        })
++    Ok(String::from_utf8(output)?
++        .split('\0')
++        .filter_map(|entry| entry.get(3..).filter(|path| !path.is_empty()))
++        .map(str::to_owned)
+         .collect())
+ }
+--- a/crates/handoff/src/lib.rs
++++ b/crates/handoff/src/lib.rs
+@@ -62,7 +62,9 @@
+     export_envelope, parse_envelope, read_envelope_file, verify_envelope, write_envelope_file,
+ };
+ pub use error::HandoffError;
+-pub use freshness::{CommittedDelta, FreshnessStatus, WorkspaceReport, inspect_workspace};
++pub use freshness::{
++    CommittedDelta, CommittedRange, FreshnessStatus, WorkspaceReport, inspect_workspace,
++};
+ pub use git::{
+     detect_branch, detect_head, fetch_refs, git_ref_name, is_work_tree, list_local_tokens,
+     push_object, push_ref, read_ref, write_ref, write_ref_object,
+@@ -122,11 +124,21 @@
+         } else if delta.paths.is_empty() {
+             brief.push_str("- No net path changes\n");
+         }
++        if !delta.task_ranges.is_empty() {
++            brief.push_str("Changed line ranges at local HEAD in clean task files. Verify against current source.\n");
++            for range in &delta.task_ranges {
++                brief.push_str(&range.brief_line());
++            }
++        }
+     }
+     if !workspace.dirty_files.is_empty() {
+         brief.push_str("Dirty files:\n");
+         for path in &workspace.dirty_files {
+-            brief.push_str(&format!("- {path}\n"));
++            if path.chars().any(char::is_control) {
++                brief.push_str(&format!("- {path:?}\n"));
++            } else {
++                brief.push_str(&format!("- {path}\n"));
++            }
+         }
+     }
+     brief.push_str("\n## At handoff\n\n");
+@@ -189,6 +201,72 @@
+     }
+ 
+     #[test]
++    fn resume_reports_committed_coordinates_only_for_clean_task_paths() -> Result<()> {
++        let temporary = tempfile::tempdir()?;
++        let repo = temporary.path();
++        let run = |args: &[&str]| git::git_stdout(repo, args);
++        run(&["init", "-q"])?;
++        let clean = "schedule [α].txt";
++        let dirty = "pending [β].txt";
++        let removed = "remove.txt";
++        for path in [clean, dirty, removed, "unrelated.txt"] {
++            std::fs::write(repo.join(path), "before\nretained\n")?;
++        }
++        let commit = |message: &str| -> Result<String> {
++            run(&["add", "."])?;
++            run(&[
++                "-c",
++                "user.name=Fixture",
++                "-c",
++                "user.email=fixture@example.invalid",
++                "-c",
++                "commit.gpgsign=false",
++                "-c",
++                "core.hooksPath=/dev/null",
++                "commit",
++                "-qm",
++                message,
++            ])?;
++            Ok(git::detect_head(repo)?.unwrap())
++        };
++        let before = commit("Before task handoff")?;
++        let db = open_in_memory()?;
++        let store = HandoffStore::new(&db, repo.to_str().unwrap())?;
++        let handoff = store.create(
++            HandoffDraft {
++                git_branch: git::detect_branch(repo)?,
++                base_commit: None,
++                head_commit: Some(before),
++                changed_files: [clean, dirty, removed].map(str::to_owned).to_vec(),
++                ..draft()
++            },
++            100,
++        )?;
++        for path in [clean, dirty, "unrelated.txt"] {
++            std::fs::write(repo.join(path), "new\nalso new\nretained\n")?;
++        }
++        std::fs::write(repo.join(removed), "retained\n")?;
++        commit("Update along the same branch")?;
++        std::fs::write(repo.join(dirty), "uncommitted\nnew\nalso new\nretained\n")?;
++
++        let report = inspect_workspace(repo, &handoff)?;
++        assert_eq!(report.status, FreshnessStatus::Ahead);
++        assert_eq!(report.dirty_files, [dirty]);
++        let delta = report.committed_delta.as_ref().unwrap();
++        assert_eq!(delta.paths.len(), 4);
++        assert_eq!(
++            delta.task_ranges,
++            [CommittedRange {
++                path: clean.into(),
++                start: 1,
++                end: 2
++            }]
++        );
++        assert!(render_brief(&handoff, &report, "").contains(&format!("{clean}:1-2")));
++        Ok(())
++    }
++
++    #[test]
+     fn creates_lists_and_accepts_idempotently() -> Result<()> {
+         let db = open_in_memory()?;
+         let store = HandoffStore::new(&db, "/tmp/project")?;

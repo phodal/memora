@@ -514,6 +514,26 @@ pub(crate) fn admissible(path: &str, src: &str) -> bool {
         }
 }
 
+/// Apply the normal code delivery boundary to a caller-reported committed
+/// excerpt. Full-file checking keeps secrets that span several lines private.
+pub fn historical_source_read_guard(
+    project: &str,
+) -> Result<impl Fn(&str, &str, usize, &[String]) -> bool> {
+    let paths = visible(project)?;
+    Ok(
+        move |path: &str, source: &str, start: usize, lines: &[String]| {
+            paths.contains(path)
+                && safe_mapping(path, source)
+                && admissible(path, source)
+                && redact_source(source)
+                    .lines()
+                    .skip(start.saturating_sub(1))
+                    .take(lines.len())
+                    .eq(lines.iter().map(String::as_str))
+        },
+    )
+}
+
 pub(crate) use supplement::test_file;
 
 /// Anonymous test callbacks may have no symbol. Use the same bounded scan as navigation.

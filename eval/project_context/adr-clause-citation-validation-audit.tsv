@@ -1,0 +1,29 @@
+repo	case	mode	strict_pass	source_recalled	relevant_native_read	labeled_path_in_answer	quote_matches_native_response	quote_matches_full_native_line	read_contains_clipped_line	scoped_decision_line_read	labeled_status_line_read	both_scopes_read	annotated_status_read	annotated_clause_read	annotated_answer_verified	citations_offered	labeled_citation_offered	labeled_citation_natively_verified	labeled_citation_reused	core_reply_sha256
+mozilla-addons	addons-default-branch	baseline	0	1	1	1	0	0	0				0	1	0	0	0	0	0	c7bf423690098d89ad192f17b6b538ee2ddef62be1392cc439e31f546a9cdc36
+mozilla-addons	addons-default-branch	candidate	0	1	1	1	0	0	0				1	1	0	1	0	0	0	c7bf423690098d89ad192f17b6b538ee2ddef62be1392cc439e31f546a9cdc36
+mozilla-addons	addons-ci-platform	candidate	0	1	0	1	0	0	0				0	0	0	3	1	0	0	5b3b0a5c7a2a8220736dbac27a4b212afe975007556ec45bd896aa50ee2b0c7e
+mozilla-addons	addons-ci-platform	baseline	0	1	1	1	0	0	0				0	1	0	0	0	0	0	5b3b0a5c7a2a8220736dbac27a4b212afe975007556ec45bd896aa50ee2b0c7e
+mozilla-addons	addons-publish-auth	baseline	0	1	1	1	0	0	0				1	1	0	0	0	0	0	f49cc1f4f5e9fb539228ed46d423bcfbb8b756d2134a12c48b71a0e1fffa33b3
+mozilla-addons	addons-publish-auth	candidate	0	1	0	1	0	0	0				0	0	0	1	1	0	0	f49cc1f4f5e9fb539228ed46d423bcfbb8b756d2134a12c48b71a0e1fffa33b3
+mozilla-addons	addons-localization	candidate	1	1	1	1	1	1	0				0	1	0	3	0	0	0	15d5f8add56b20ec8dc8c9ab7154e43c3b501704891d77aae4ffdb66778838a6
+mozilla-addons	addons-localization	baseline	1	1	1	1	1	1	0				1	1	1	0	0	0	0	15d5f8add56b20ec8dc8c9ab7154e43c3b501704891d77aae4ffdb66778838a6
+testence	testence-runner-model-use	baseline	0	1	0	1	0	0	0				0	0	0	0	0	0	0	010fe24412366d729fc0db199086ee2423cff1da3d2fef9285d78ceb674495b6
+testence	testence-runner-model-use	candidate	0	1	0	1	0	0	0				0	0	0	3	1	0	0	010fe24412366d729fc0db199086ee2423cff1da3d2fef9285d78ceb674495b6
+testence	testence-healing-approval	candidate	0	1	0	1	0	0	0				0	0	0	5	0	0	0	8ae279d7e37f5a33f97734b1894fa5c2b3e0baea0a9ab5b608501767956a0f91
+testence	testence-healing-approval	baseline	0	1	1	1	0	0	0				1	1	0	0	0	0	0	8ae279d7e37f5a33f97734b1894fa5c2b3e0baea0a9ab5b608501767956a0f91
+testence	testence-reporting-authority	baseline	0	1	1	1	0	0	0				1	1	0	0	0	0	0	5b0296c22efd8df8b4307d88a8f3bb5d6704b9d39272e62eace07645f841c6b4
+testence	testence-reporting-authority	candidate	0	1	1	1	0	0	0				1	1	0	4	1	1	0	5b0296c22efd8df8b4307d88a8f3bb5d6704b9d39272e62eace07645f841c6b4
+testence	testence-test-bug-proof	candidate	0	1	0	1	0	0	0				0	0	0	4	1	0	0	465d065091e3613a2b8b565dffe625b9ec0e233926adbb90cc3acaf088909b8d
+testence	testence-test-bug-proof	baseline	0	1	0	1	0	0	0				0	0	0	0	0	0	0	465d065091e3613a2b8b565dffe625b9ec0e233926adbb90cc3acaf088909b8d
+testence	testence-proposed-representation	baseline	0	0	0	0	0	0	0				0		0	0	0	0	0	3d29f51b5a56ba6e83af85907e0d64dfe0d6648110c8ba173314ff5aee78f7f1
+testence	testence-proposed-representation	candidate	0	0	0	0	0	0	0				0		0	2	0	0	0	3d29f51b5a56ba6e83af85907e0d64dfe0d6648110c8ba173314ff5aee78f7f1
+tolokaforge	forge-preset-precedence	baseline	0	1	0	0	0	0	0				0	0	0	0	0	0	0	5e3f58b14eb6b251aa6d984e641db8e591e2bab374cdf9e606c93da06aab696e
+tolokaforge	forge-preset-precedence	candidate	0	1	0	0	0	0	0				0	0	0	1	0	0	0	5e3f58b14eb6b251aa6d984e641db8e591e2bab374cdf9e606c93da06aab696e
+tolokaforge	forge-trial-validation	candidate	0	1	0	0	0	0	0				0	0	0	1	0	0	0	4a5d756a966d9ec82e24995e3f8f7172f0e7161e3dad9856a42c2ca0585f4310
+tolokaforge	forge-trial-validation	baseline	0	1	0	0	0	0	0				0	0	0	0	0	0	0	4a5d756a966d9ec82e24995e3f8f7172f0e7161e3dad9856a42c2ca0585f4310
+tolokaforge	forge-writer-contract	baseline	0	1	0	1	0	0	0				0	0	0	0	0	0	0	d3b421f60bb311a3f9973aa7481de44f0c10cc8af4d0fb26660e821303f84781
+tolokaforge	forge-writer-contract	candidate	0	1	0	1	0	0	0				0	0	0	4	1	0	0	d3b421f60bb311a3f9973aa7481de44f0c10cc8af4d0fb26660e821303f84781
+tolokaforge	forge-retrieval-service-optional	candidate	0	1	0	1	0	0	0				0	0	0	5	1	0	0	983f5b1fab13f26230777cd98ba927cb8e6030280b7bba18825489d176e23175
+tolokaforge	forge-retrieval-service-optional	baseline	0	1	0	1	0	0	0				0	0	0	0	0	0	0	983f5b1fab13f26230777cd98ba927cb8e6030280b7bba18825489d176e23175
+tolokaforge	forge-proposed-image-source	baseline	0	0	0	0	0	0	0				0		0	0	0	0	0	47c2fa070805f37b9c3b1733dfcb3da9e94b948a790cbbea8bf2151fbf0cf439
+tolokaforge	forge-proposed-image-source	candidate	0	0	0	0	0	0	0				0		0	2	0	0	0	47c2fa070805f37b9c3b1733dfcb3da9e94b948a790cbbea8bf2151fbf0cf439

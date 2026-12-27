@@ -1,6 +1,7 @@
 use crate::domain::*;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::collections::{BTreeMap, HashMap};
 
 pub struct KnowledgeStore<'a> {
     db: &'a Connection,
@@ -34,16 +35,77 @@ impl<'a> KnowledgeStore<'a> {
     }
 
     pub fn upsert_node(&self, node: &Node, now: i64) -> Result<()> {
+        self.write_node(node, now)?;
+        self.db
+            .execute("DELETE FROM knowledge_terms WHERE id=?", [&node.id])?;
+        self.db.execute(
+            "INSERT INTO knowledge_terms(id, body) VALUES(?,?)",
+            params![node.id, terms_body(node, None)],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn upsert_build_nodes(
+        &self,
+        nodes: &BTreeMap<String, Node>,
+        search_context: &BTreeMap<String, String>,
+        now: i64,
+    ) -> Result<()> {
+        ensure!(
+            !self.db.is_autocommit(),
+            "knowledge build requires a transaction"
+        );
+        if nodes.is_empty() {
+            return Ok(());
+        }
+        // FTS5 cannot seek by the unindexed text ID. Read existing rowids in
+        // one pass, then use point deletes. Keep the same insertion order
+        // and term bodies as individual node upserts.
+        let mut rowids: HashMap<String, Vec<i64>> = HashMap::new();
+        {
+            let mut scan = self.db.prepare("SELECT id, rowid FROM knowledge_terms")?;
+            let mut rows = scan.query([])?;
+            while let Some(row) = rows.next()? {
+                if let Ok(id) = row.get_ref(0)?.as_str()
+                    && nodes.contains_key(id)
+                {
+                    rowids.entry(id.to_owned()).or_default().push(row.get(1)?);
+                }
+            }
+        }
+        let mut delete = self
+            .db
+            .prepare("DELETE FROM knowledge_terms WHERE rowid=?")?;
+        let mut insert = self
+            .db
+            .prepare("INSERT INTO knowledge_terms(id, body) VALUES(?,?)")?;
+        for (id, node) in nodes {
+            self.write_node(node, now)?;
+            if let Some(existing) = rowids.remove(id) {
+                for rowid in existing {
+                    delete.execute([rowid])?;
+                }
+            }
+            insert.execute(params![
+                id,
+                terms_body(node, search_context.get(id).map(String::as_str))
+            ])?;
+        }
+        Ok(())
+    }
+
+    fn write_node(&self, node: &Node, now: i64) -> Result<()> {
         node.provenance.validate()?;
         ensure!(!node.name.trim().is_empty(), "empty node name");
         let aliases = serde_json::to_string(&node.aliases)?;
         let existing: Option<(String, String)> = self
             .db
-            .query_row(
+            .prepare_cached(
                 "SELECT digest, review_state FROM knowledge_node WHERE id=? AND project=?",
-                params![node.id, self.project],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+            )?
+            .query_row(params![node.id, self.project], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?;
         let review = match existing {
             Some((digest, state)) if digest == node.digest => ReviewState::parse(&state)?,
@@ -61,7 +123,7 @@ impl<'a> KnowledgeStore<'a> {
             }
             None => node.provenance.review_state,
         };
-        self.db.execute(
+        self.db.prepare_cached(
             "INSERT INTO knowledge_node(
                 id,project,kind,name,summary,aliases,source,evidence,scope,modality,confidence,
                 review_state,origin,digest,source_digest,memory_id,symbol_id,path,updated_at)
@@ -72,7 +134,8 @@ impl<'a> KnowledgeStore<'a> {
                 modality=excluded.modality, confidence=excluded.confidence,
                 review_state=excluded.review_state, origin=excluded.origin, digest=excluded.digest,
                 source_digest=excluded.source_digest, memory_id=excluded.memory_id,
-                symbol_id=excluded.symbol_id, path=excluded.path, updated_at=excluded.updated_at, present=1",
+                symbol_id=excluded.symbol_id, path=excluded.path, updated_at=excluded.updated_at, present=1"
+        )?.execute(
             params![
                 node.id,
                 self.project,
@@ -95,7 +158,6 @@ impl<'a> KnowledgeStore<'a> {
                 now
             ],
         )?;
-        self.reindex_node(&node.id, &node.name, &node.summary, &node.aliases)?;
         Ok(())
     }
 
@@ -577,17 +639,6 @@ impl<'a> KnowledgeStore<'a> {
             .collect())
     }
 
-    fn reindex_node(&self, id: &str, name: &str, summary: &str, aliases: &[String]) -> Result<()> {
-        self.db
-            .execute("DELETE FROM knowledge_terms WHERE id=?", [id])?;
-        let body = format!("{name} {summary} {}", aliases.join(" "));
-        self.db.execute(
-            "INSERT INTO knowledge_terms(id, body) VALUES(?,?)",
-            params![id, tokenize(&body)],
-        )?;
-        Ok(())
-    }
-
     fn revalidate_node(&self, mut node: Node, now: i64) -> Result<Node> {
         if !crate::discovery::current(self, &node) {
             node.provenance.modality = Modality::Unknown;
@@ -719,6 +770,16 @@ fn to_sql(err: anyhow::Error) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(err.into())
 }
 
+fn terms_body(node: &Node, search_context: Option<&str>) -> String {
+    let body = format!("{} {} {}", node.name, node.summary, node.aliases.join(" "));
+    let mut tokens = tokenize(&body);
+    if let Some(context) = search_context {
+        tokens.push(' ');
+        tokens.push_str(&tokenize(context));
+    }
+    tokens
+}
+
 fn tokenize(s: &str) -> String {
     let mut t = String::new();
     for c in s.chars() {
@@ -754,3 +815,7 @@ fn fts_query(s: &str) -> Result<String> {
     }
     Ok(parts.join(" OR "))
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

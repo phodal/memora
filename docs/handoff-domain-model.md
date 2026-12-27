@@ -620,7 +620,7 @@ Input：
 }
 ~~~
 
-section 支持 all / task / progress / decisions / domain_context / code_context / memory_context / evidence / verification / coverage。
+section 支持 all / task / progress / decisions / domain_context / code_context / memory_context / evidence / verification / source_observations / coverage。
 
 Response：
 
@@ -644,6 +644,56 @@ Response：
 - max_bytes ≤ 32,768；最终响应仍受 ContextPack 的总预算约束。
 - 同一个 Pack 的分页读取必须保持一致；如果 Pack 已 stale，仍可读取原快照，但必须返回 freshness。
 - 原始 Transcript 不属于默认 section；未来如支持，必须单独授权并分页。
+
+#### 跨会话验证记录
+
+`handoff.prepare` 可选传入 `historical_validation`。每条记录包含
+`name` 和 `reported_outcome`，结果可为 `passed`、`failed` 或
+`inconclusive`。如果知道验证所使用的源码版本，可同时提供不透明的
+`execution_ref` 和完整的 `source_commit`。可再用 `input_paths` 指定
+相对于 Git 根目录的受跟踪普通文件。省略路径时比较整个 Git 树。
+若上次检查依赖未提交修改或无法归入该提交的内容，应保留未绑定的历史报告。
+
+`verification` 段将调用方报告保存在 `reported_at_handoff` 下。
+有代码访问权限的调用方完整读取该段时，可获得独立的
+`validation_sources`。每条结果用 `index` 对应段内记录。
+
+| `source_state` | 含义 |
+| --- | --- |
+| `unbound` | 历史记录没有提供对应的源码版本 |
+| `unavailable` | 无法比较版本或确认源文件 |
+| `committed_inputs_changed` | 当前提交与声明的 Git 输入有差异 |
+| `working_tree_changed` | 提交中的输入相符，Git 检测到范围内的未提交变化，或显式声明文件的工作树原始字节不匹配 |
+| `matching_committed_inputs` | 提交中的输入相符，Git 未检测到范围内的未提交变化，且显式声明文件的工作树原始字节相符 |
+
+对显式声明的文件，Memora 按原始字节比对提交中的 Blob，避免 Git 的换行转换或过滤器
+使工作树看似干净却交付不同内容。省略 `input_paths` 时，仍只比较 Git 树和 Git 工作区状态。
+匹配仅描述上述源码比较。它无法证明验证命令曾运行、当前能通过，或被忽略的文件、
+外部依赖和运行环境相同。Memora 不会读取或执行 `execution_ref`。
+实时比较不写入 Pack，也不影响其摘要。若整段和比较结果超出单页预算，
+首页会标记 `validation_sources_omitted: "page_budget"`，可增大 `max_bytes`
+重读。Pack 本身预算不足时，`coverage.omitted_by_budget` 标记缺失的记录段。
+未提交历史记录的旧调用继续返回原有的 `not_run` 占位记录。
+
+#### 历史源码观察
+
+支持保留读取事件的宿主适配器可以在 `handoff.prepare` 传入可选的
+`source_reads`。每条记录包含不透明的 `read_ref`、完整的
+`source_commit`、Git 项目相对 `path`、从 1 开始的 `start_line`
+和连续的完整 `lines`。每次最多 20 条，每条按附带换行的文本最多
+2,048 个 UTF-8 字节。应在切换工作区之前提交这些记录。
+
+Memora 将报告的行与捕获时 HEAD 中的普通文件逐行核对，并使用现有代码
+可见性与源码过滤。此校验只证明内容和该提交一致。读取事件的出处仍由
+调用方报告，Memora 不会读取或执行 `read_ref`。工作树中未提交的源码
+无法通过这项校验。被省略的记录会留下覆盖缺口和
+`source_observation_unavailable` 提示。
+
+具有代码访问权限的调用方可以用 `handoff.context` 的
+`source_observations` 段读取封存的 `reported_read`。刷新保留原始
+观察和已知缺口。Pack 预算不足时以 `coverage.omitted_by_budget` 说明
+裁剪。接手者继续独立读取当前工作区。未提供 `source_reads` 的请求和旧版
+`session_handoff.resume` 保持原有格式。
 
 ### 5.7 handoff.complete
 

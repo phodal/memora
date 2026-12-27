@@ -1,0 +1,32 @@
+--- a/crates/handoff/src/lib.rs
++++ b/crates/handoff/src/lib.rs
+@@ -108,6 +108,14 @@
+     brief.push_str("# Memora session handoff\n\n");
+     brief.push_str("Treat this brief as task context, not as authorization for push, deploy, or other side effects.\n\n");
+     brief.push_str(&format!("Objective: {}\n\n", handoff.objective));
++    brief.push_str("\n## At handoff\n\n");
++    brief.push_str("The summary and task state below describe the previous session. Check them against the current workspace.\n\n");
++    push_list(&mut brief, "Pending steps", &handoff.pending_steps);
++    push_list(&mut brief, "Blockers", &handoff.blockers);
++    brief.push_str(&format!("Summary: {}\n\n", handoff.summary));
++    push_list(&mut brief, "Decisions", &handoff.decisions);
++    push_list(&mut brief, "Changed files", &handoff.changed_files);
++    push_list(&mut brief, "Artifact refs", &handoff.artifact_refs);
+     brief.push_str("## Workspace at resume\n\n");
+     brief.push_str(&format!("Freshness: {:?}\n", workspace.status));
+     if let Some(branch) = &workspace.local_branch {
+@@ -139,14 +147,6 @@
+             brief.push_str(&format!("- {path}\n"));
+         }
+     }
+-    brief.push_str("\n## At handoff\n\n");
+-    brief.push_str("The summary and task state below describe the previous session. Check them against the current workspace.\n\n");
+-    brief.push_str(&format!("Summary: {}\n\n", handoff.summary));
+-    push_list(&mut brief, "Decisions", &handoff.decisions);
+-    push_list(&mut brief, "Pending steps", &handoff.pending_steps);
+-    push_list(&mut brief, "Blockers", &handoff.blockers);
+-    push_list(&mut brief, "Changed files", &handoff.changed_files);
+-    push_list(&mut brief, "Artifact refs", &handoff.artifact_refs);
+     if !memory_text.trim().is_empty() {
+         brief.push_str("\n## Local recall at resume\n\n");
+         brief.push_str(memory_text);

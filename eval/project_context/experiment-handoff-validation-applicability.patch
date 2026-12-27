@@ -1,0 +1,131 @@
+--- a/crates/handoff/src/freshness.rs
++++ b/crates/handoff/src/freshness.rs
+@@ -18,6 +18,30 @@
+     BranchMismatch,
+     MissingCommit,
+     Unknown,
++}
++
++/// Applicability of validation mentioned in a handoff's free-form task state.
++/// The handoff schema does not bind those results to the inputs of a check.
++#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
++#[serde(rename_all = "snake_case")]
++pub enum PriorValidationStatus {
++    Unknown,
++    NeedsRevalidation,
++}
++
++impl FreshnessStatus {
++    pub fn prior_validation(self) -> PriorValidationStatus {
++        use PriorValidationStatus::{NeedsRevalidation, Unknown};
++        match self {
++            Self::Aligned | Self::Unknown => Unknown,
++            Self::Behind
++            | Self::Ahead
++            | Self::Diverged
++            | Self::Dirty
++            | Self::BranchMismatch
++            | Self::MissingCommit => NeedsRevalidation,
++        }
++    }
+ }
+ 
+ #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+--- a/crates/handoff/src/lib.rs
++++ b/crates/handoff/src/lib.rs
+@@ -62,7 +62,9 @@
+     export_envelope, parse_envelope, read_envelope_file, verify_envelope, write_envelope_file,
+ };
+ pub use error::HandoffError;
+-pub use freshness::{CommittedDelta, FreshnessStatus, WorkspaceReport, inspect_workspace};
++pub use freshness::{
++    CommittedDelta, FreshnessStatus, PriorValidationStatus, WorkspaceReport, inspect_workspace,
++};
+ pub use git::{
+     detect_branch, detect_head, fetch_refs, git_ref_name, is_work_tree, list_local_tokens,
+     push_object, push_ref, read_ref, write_ref, write_ref_object,
+@@ -100,6 +102,14 @@
+     brief.push_str(&format!("Objective: {}\n\n", handoff.objective));
+     brief.push_str("## Workspace at resume\n\n");
+     brief.push_str(&format!("Freshness: {:?}\n", workspace.status));
++    brief.push_str(match workspace.status.prior_validation() {
++        PriorValidationStatus::NeedsRevalidation => {
++            "Prior validation needs revalidation on the current workspace.\n"
++        }
++        PriorValidationStatus::Unknown => {
++            "Prior validation has no verified input binding. Its applicability here is unknown.\n"
++        }
++    });
+     if let Some(branch) = &workspace.local_branch {
+         brief.push_str(&format!("Local branch: {branch}\n"));
+     }
+--- a/crates/runtime/src/handoff_ops.rs
++++ b/crates/runtime/src/handoff_ops.rs
+@@ -3,9 +3,10 @@
+ use memora_context::{Context, ContextRequest};
+ use memora_handoff::{
+     ContinueTarget, Handoff, HandoffDraft, HandoffEnvelope, HandoffStatus, LandingReport,
+-    LandingRequest, WorkspaceReport, attach_workspace_metadata, detect_branch, detect_head,
+-    export_envelope, fetch_refs, inspect_workspace, land_workspace, parse_envelope, push_object,
+-    read_envelope_file, read_ref, render_brief, write_envelope_file, write_ref_object,
++    LandingRequest, PriorValidationStatus, WorkspaceReport, attach_workspace_metadata,
++    detect_branch, detect_head, export_envelope, fetch_refs, inspect_workspace, land_workspace,
++    parse_envelope, push_object, read_envelope_file, read_ref, render_brief, write_envelope_file,
++    write_ref_object,
+ };
+ use serde::Serialize;
+ use std::path::{Path, PathBuf};
+@@ -43,6 +44,7 @@
+     pub changed_files: Vec<String>,
+     pub artifact_refs: Vec<String>,
+     pub workspace_status: memora_handoff::FreshnessStatus,
++    pub prior_validation_status: PriorValidationStatus,
+     pub memory_selected: Vec<i64>,
+     pub memory_bytes: usize,
+     pub memory_over_budget: Vec<i64>,
+@@ -331,6 +333,7 @@
+             changed_files: handoff.changed_files.clone(),
+             artifact_refs: handoff.artifact_refs.clone(),
+             workspace_status: workspace.status,
++            prior_validation_status: workspace.status.prior_validation(),
+             memory_selected,
+             memory_bytes,
+             memory_over_budget: memory_over_budget.clone(),
+--- a/eval/project_context/protocol.py
++++ b/eval/project_context/protocol.py
+@@ -190,6 +190,9 @@
+             blockers=["Await the staging window"], changed_files=["usage.py"], head_commit=head,
+         )
+         handoff, _ = call("session_handoff.create", **handoff_args)
++        captured, _ = call("session_handoff.resume", id=handoff["portable_id"], brief_only=True)
++        assert captured["workspace_status"] == "aligned"
++        assert captured["prior_validation_status"] == "unknown"
+ 
+     # The successor runs in a different MCP process with the same persistent store.
+     with server(binary, repo, db, home, *options) as call:
+@@ -211,6 +214,7 @@
+         brief, m = call("session_handoff.resume", **args, brief_only=True)
+         assert n > m and brief["brief"] == full["brief"]
+         assert brief["workspace_status"] == full["workspace"]["status"] == "dirty"
++        assert brief["prior_validation_status"] == full["context_pack"]["prior_validation_status"] == "needs_revalidation"
+         assert brief["captured_at"] == handoff["created_at"]
+         assert brief["brief"].index("Workspace at resume") < brief["brief"].index("At handoff")
+         for state in [handoff_args["objective"], handoff_args["summary"],
+@@ -227,6 +231,7 @@
+         full, _ = call("session_handoff.resume", **args)
+         brief, _ = call("session_handoff.resume", **args, brief_only=True)
+         assert brief["workspace_status"] == "ahead"
++        assert brief["prior_validation_status"] == "needs_revalidation"
+         assert full["workspace"]["committed_delta"] == {
+             "paths": ["usage.py", "admission.py"], "omitted_paths": 0,
+         }
+--- a/src/mcp/handlers_workflow.rs
++++ b/src/mcp/handlers_workflow.rs
+@@ -173,6 +173,7 @@
+                     "handoff_id": pack.handoff.portable_id,
+                     "captured_at": pack.handoff.created_at,
+                     "workspace_status": pack.workspace.status,
++                    "prior_validation_status": pack.context_pack.prior_validation_status,
+                     "brief": pack.brief,
+                     "warnings": pack.context_pack.warnings,
+                     "landing": pack.landing,

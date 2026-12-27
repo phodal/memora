@@ -587,6 +587,8 @@ impl<'a> WorkStore<'a> {
             next_cursor,
             truncated,
             warnings: pack.content.warnings,
+            validation_sources: Vec::new(),
+            validation_sources_omitted: None,
         })
     }
 

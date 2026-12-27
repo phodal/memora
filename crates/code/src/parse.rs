@@ -522,6 +522,11 @@ fn extract_with(
         (mode == ExtractMode::Fast || (python && mode.relations())).then(shadow::Bindings::default);
     let mut script_owners =
         (mode.deep() && lang::script_fields::supports(family)).then(std::collections::HashMap::new);
+    let script_imports = lang::script_fields::supports(family)
+        .then(|| crate::imports::extract(tree.root_node(), src));
+    let script_tests = script_imports
+        .as_ref()
+        .map(|imports| lang::script_tests::registrations(tree.root_node(), src, imports));
     let mut assertions = rust_assertions::Assertions::default();
     // An explicit stack also handles very deeply nested generated expressions.
     let mut stack = vec![(tree.root_node(), String::new(), None::<usize>)];
@@ -618,7 +623,11 @@ fn extract_with(
                     .then(|| rust_fields::definition(node))
                     .flatten()
             });
-            kind.zip(node.child_by_field_name("name"))
+            script_tests
+                .as_ref()
+                .and_then(|registrations| registrations.get(&node.id()).copied())
+                .map(|title| ("test", title))
+                .or_else(|| kind.zip(node.child_by_field_name("name")))
                 .or_else(|| indirect_definition(family, node, src))
         };
         if let Some((kind, id)) = def {
@@ -770,7 +779,7 @@ fn extract_with(
     boundaries::attach(src, &mut symbols, mode);
     Ok(Extracted {
         symbols,
-        imports: crate::imports::extract(tree.root_node(), src),
+        imports: script_imports.unwrap_or_else(|| crate::imports::extract(tree.root_node(), src)),
         impls: if mode.deep() {
             trait_impls(tree.root_node(), src)
         } else {

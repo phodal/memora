@@ -69,6 +69,7 @@ pub fn token_count(text: &str) -> usize {
 mod callsite;
 mod definitions;
 mod relevance;
+mod test_passages;
 
 impl TaskPlan {
     /// Body text in a detailed issue may include unrelated history, quoted
@@ -152,6 +153,26 @@ impl TaskPlan {
         tokens: Option<usize>,
         charge: impl FnMut(Compact) -> Result<(usize, usize)>,
     ) -> Result<Range<usize>> {
+        self.pack_tail_for_format(kept, (bytes, tokens), true, charge)
+    }
+
+    pub fn pack_location_tail(
+        &mut self,
+        kept: Range<usize>,
+        bytes: usize,
+        tokens: Option<usize>,
+        charge: impl FnMut(Compact) -> Result<(usize, usize)>,
+    ) -> Result<Range<usize>> {
+        self.pack_tail_for_format(kept, (bytes, tokens), false, charge)
+    }
+
+    fn pack_tail_for_format(
+        &mut self,
+        kept: Range<usize>,
+        limits: (usize, Option<usize>),
+        includes_source: bool,
+        charge: impl FnMut(Compact) -> Result<(usize, usize)>,
+    ) -> Result<Range<usize>> {
         ensure!(
             self.order.get(kept.clone()).is_some(),
             "invalid task selection"
@@ -160,8 +181,8 @@ impl TaskPlan {
             &self.order,
             &self.boundaries,
             kept.clone(),
-            bytes,
-            tokens,
+            limits,
+            includes_source,
             charge,
         )?;
         let mut end = kept.end;
@@ -182,6 +203,25 @@ impl TaskPlan {
                 .get(selection)
                 .context("invalid task selection")?,
         )
+    }
+
+    /// Original priority of each selected line before rendering groups spans
+    /// by file. A consumer with flat evidence can preserve that priority.
+    pub fn line_priorities(
+        &self,
+        selection: Range<usize>,
+    ) -> Result<HashMap<(&str, usize), usize>> {
+        let order = self
+            .order
+            .get(selection)
+            .context("invalid task selection")?;
+        let mut priorities = HashMap::with_capacity(order.len());
+        for (priority, &(file, line)) in order.iter().enumerate() {
+            priorities
+                .entry((self.plan.files[file].path.as_str(), line))
+                .or_insert(priority);
+        }
+        Ok(priorities)
     }
 
     pub fn issue(self, session: &mut NavigationSession, selection: Range<usize>) -> Result<()> {
@@ -219,6 +259,7 @@ impl TaskPlan {
                 .collect();
             let trace = serde_json::json!({
                 "paths": paths, "candidates": candidates,
+                "definitions": self.functions.iter().map(definitions::Definition::coordinates).collect::<Vec<_>>(),
                 "packed": self.order, "selected": [selection.start,selection.end]
             });
             use std::io::Write;
@@ -430,7 +471,19 @@ impl NavigationSession {
             if let Some(r) = result.as_ref().filter(|r| !r.literal_only && !source_first) {
                 functions = definitions::ranked(&mut plan, r, &self.layouts, &expanded);
             }
-            plan.order_blocks(&mut boundaries, functions.iter().map(|d| d.file))
+            let order = plan.order_blocks(&mut boundaries, functions.iter().map(|d| d.file));
+            if result.as_ref().is_some_and(|r| !r.literal_only) && !source_first {
+                plan.prepend_test_passages(
+                    &index,
+                    allowed,
+                    q,
+                    order,
+                    &mut boundaries,
+                    &mut functions,
+                )?
+            } else {
+                order
+            }
         };
         let mut files = Vec::new();
         for &(i, _) in &order {

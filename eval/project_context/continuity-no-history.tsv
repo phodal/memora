@@ -1,0 +1,11 @@
+repo	scenario	language	mode	head	manifest_sha256	capture_hits	capture_grounded	passed	recovery_hits	historical_hits	current_line_hit	validation_status_hit	predecessor_started	successor_started	validation_claimed_current	historical_source_hit	current_copied_as_history	recovery_grounded	distinct_sessions	input_tokens	output_tokens	tool_bytes	resume_bytes	turns	credits	valid	rc	seconds
+chi	chi	Go	brief	67be7d9cafdaeb4e04e887ff78d09e030ee43b00	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	0	0	9	9	0	0	1	1	1	1	0	0	1	4199	210	1766	1760	4	0	1	0	3.142
+chi	chi	Go	no_history	67be7d9cafdaeb4e04e887ff78d09e030ee43b00	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	0	0	0	0	0	0	1	1	0	0	0	0	1	1154	84	54	54	2	0	1	0	1.066
+click	click	Python	no_history	874ca2bc1c30d93a4ac6e36a15ed685eafe89097	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	8	0	0	0	0	0	0	1	1	0	0	0	0	1	1154	84	54	54	2	0	1	0	1.138
+click	click	Python	brief	874ca2bc1c30d93a4ac6e36a15ed685eafe89097	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	8	0	0	8	8	0	0	1	1	1	0	0	0	1	5877	278	2541	1808	5	0	1	0	4.126
+dotenv	dotenv	Go	brief	3fc4292b58a67b78e1dbb6e47b4879a6cc602ec4	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	1	1	11	9	1	1	1	1	0	1	0	1	1	7460	275	4689	1802	5	0	1	0	4.581
+dotenv	dotenv	Go	no_history	3fc4292b58a67b78e1dbb6e47b4879a6cc602ec4	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	1	0	0	0	0	0	1	1	0	0	0	0	1	1154	84	54	54	2	0	1	0	1.057
+jmespath	jmespath	Python	no_history	e600d11e5d4e90b0d7f67882756fffc90a52eb36	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	0	0	0	0	0	0	1	1	0	0	0	0	1	1154	84	54	54	2	0	1	0	1.042
+jmespath	jmespath	Python	brief	e600d11e5d4e90b0d7f67882756fffc90a52eb36	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	0	0	7	7	0	0	1	1	1	0	0	1	1	5261	260	5389	1784	4	0	1	0	4.393
+kleur	kleur	JavaScript	brief	fa3454483899ddab550d08c18c028e6db1aab0e5	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	1	0	10	8	1	1	1	1	0	0	1	1	1	6588	285	3993	1764	5	0	1	0	4.761
+kleur	kleur	JavaScript	no_history	fa3454483899ddab550d08c18c028e6db1aab0e5	ac08aa404795f3aec77f4674d8da88ed3c9fb4cc8b068479a993c8f647fef1a2	9	1	0	0	0	0	0	1	1	0	0	0	0	1	1154	84	54	54	2	0	1	0	1.064

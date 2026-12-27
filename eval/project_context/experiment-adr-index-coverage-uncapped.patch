@@ -1,0 +1,11 @@
+--- a/crates/knowledge/src/extract.rs
++++ b/crates/knowledge/src/extract.rs
+@@ -12,7 +12,7 @@
+ const MAX_DOC_NODES: usize = 200;
+ // Keep the existing section allowance. A separate, smaller allowance
+ // prevents long manuals from consuming the budget for decision records.
+-const MAX_ADR_RECORDS: usize = MAX_DOC_NODES / 2;
++const MAX_ADR_RECORDS: usize = usize::MAX;
+ 
+ pub fn build(store: &KnowledgeStore<'_>, now: i64) -> Result<BuildReport> {
+     let root = Path::new(store.project());

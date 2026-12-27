@@ -1,0 +1,16 @@
+suite	arm	repositories	rows	changed_non_latency_rows	changed_source_sets	current_hit_total	inactive_hit_total	compact_32k_tool_bytes
+adr-numbered-clauses	baseline	1	15	0	0	15	2	29540
+adr-numbered-clauses	candidate	1	15	0	0	15	2	29540
+adr-numbered-clauses	exact-line	1	15	0	0	15	2	29540
+adr-partial-supersession-confirmation	baseline	1	5	0	0	0	3	10468
+adr-partial-supersession-confirmation	candidate	1	5	0	0	0	3	10468
+adr-partial-supersession-confirmation	exact-line	1	5	0	0	0	3	10468
+adr-partial-supersession-development	baseline	1	15	0	0	10	12	32940
+adr-partial-supersession-development	candidate	1	15	0	0	10	12	32940
+adr-partial-supersession-development	exact-line	1	15	0	0	10	12	32940
+adr-recall-repository-holdout	baseline	5	85	0	0	67	0	170103
+adr-recall-repository-holdout	candidate	5	85	0	0	67	0	170103
+adr-recall-repository-holdout	exact-line	5	85	0	0	67	0	170103
+adr-status-history-cases	baseline	1	15	0	0	15	0	38726
+adr-status-history-cases	candidate	1	15	2	0	15	0	38735
+adr-status-history-cases	exact-line	1	15	1	0	15	0	38726

@@ -79,6 +79,9 @@ pub(super) struct Navigate {
 #[schemars(transform = guidance::optional_inputs)]
 pub(super) struct TaskQuery {
     pub(super) query: String,
+    /// Return verified code locations and read handles without inline source.
+    /// Fit locations and other evidence under the response budget.
+    pub(super) locations_only: Option<bool>,
     /// auto, what, why or should.
     pub(super) intent: Option<String>,
     /// Compact JSON bytes, 1024..65536.
@@ -242,6 +245,9 @@ pub(super) struct KnowledgePack {
     pub(super) symbols: Vec<String>,
     #[serde(default)]
     pub(super) include_candidates: bool,
+    /// Return the compact schema with shared findings and evidence.
+    #[serde(default)]
+    pub(super) compact: bool,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -508,6 +514,8 @@ pub(super) struct HandoffId {
 #[serde(deny_unknown_fields)]
 pub(super) struct HandoffResume {
     pub(super) id: String,
+    /// Return the brief and workspace status without attaching conversation history.
+    pub(super) brief_only: Option<bool>,
     /// Optional Continue On target: local, worktree, or bundle.
     pub(super) on: Option<String>,
     pub(super) name: Option<String>,
@@ -612,6 +620,40 @@ pub(super) struct DecisionArg {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct HistoricalValidationArg {
+    pub(super) name: String,
+    #[schemars(description = "Prior session reported passed, failed, or inconclusive.")]
+    pub(super) reported_outcome: String,
+    #[schemars(
+        description = "An opaque execution identifier. Memora does not resolve or execute it."
+    )]
+    pub(super) execution_ref: Option<String>,
+    #[schemars(
+        description = "Full Git commit ID for the reported inputs. Requires execution_ref."
+    )]
+    pub(super) source_commit: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "Optional tracked file paths relative to the repository. Empty compares the whole Git tree when a source commit is supplied."
+    )]
+    pub(super) input_paths: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HistoricalSourceReadArg {
+    /// Opaque identifier from the host's read event.
+    pub(super) read_ref: String,
+    /// Full Git commit ID at the source read. It must equal HEAD at prepare.
+    pub(super) source_commit: String,
+    pub(super) path: String,
+    pub(super) start_line: usize,
+    /// Contiguous complete lines from the read, without prefixes or line endings.
+    pub(super) lines: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct WorkspaceArg {
     pub(super) branch: Option<String>,
     pub(super) base_commit: Option<String>,
@@ -647,6 +689,10 @@ pub(super) struct WorkPrepare {
     pub(super) progress: ProgressArg,
     #[serde(default)]
     pub(super) decisions: Vec<DecisionArg>,
+    #[serde(default)]
+    pub(super) historical_validation: Vec<HistoricalValidationArg>,
+    #[serde(default)]
+    pub(super) source_reads: Vec<HistoricalSourceReadArg>,
     pub(super) workspace: Option<WorkspaceArg>,
     pub(super) context_request: Option<ContextArg>,
     pub(super) idempotency_key: Option<String>,

@@ -18,6 +18,8 @@ pub struct KnowledgeMemory {
     pub kind: Kind,
     pub content: String,
     pub state: State,
+    pub observed_at: i64,
+    pub valid_from: Option<i64>,
     pub valid_until: Option<i64>,
     pub sources: i64,
     pub missing_support: bool,
@@ -34,7 +36,11 @@ impl KnowledgeMemory {
 
     /// Same gate knowledge uses when extracting an approved node.
     pub fn approved_for_knowledge(&self, now: i64) -> bool {
-        self.state == State::Active && !self.expired(now) && !self.stale()
+        self.state == State::Active
+            && self.observed_at <= now
+            && self.valid_from.is_none_or(|from| from <= now)
+            && !self.expired(now)
+            && !self.stale()
     }
 
     /// Query-time validity for a previously extracted memory node.
@@ -81,14 +87,15 @@ pub fn list_extractable(db: &Connection, project: &str) -> Result<Vec<KnowledgeM
     };
     let sql = if view_exists(db, view)? {
         format!(
-            "SELECT m.id, m.kind, m.content, m.state, m.valid_until, m.sources, m.missing_support
+            "SELECT m.id, m.kind, m.content, m.state, m.valid_until, m.sources, m.missing_support,
+                    m.observed_at, m.valid_from
              FROM {view} m
              WHERE m.project=? AND m.kind IN {EXTRACTABLE_KINDS}
              ORDER BY m.id"
         )
     } else {
         format!(
-            "SELECT m.id, m.kind, m.content, m.state, m.valid_until, 1, 0
+            "SELECT m.id, m.kind, m.content, m.state, m.valid_until, 1, 0, m.observed_at, m.valid_from
              FROM memory m
              WHERE m.project=? AND m.kind IN {EXTRACTABLE_KINDS}
              ORDER BY m.id"
@@ -111,11 +118,11 @@ pub fn get(db: &Connection, project: &str, id: i64) -> Result<Option<KnowledgeMe
     };
     let sql = if view_exists(db, view)? {
         format!(
-            "SELECT state, valid_until, sources, missing_support, kind, content
+            "SELECT state, valid_until, sources, missing_support, kind, content, observed_at, valid_from
          FROM {view} WHERE project=? AND id=?"
         )
     } else {
-        "SELECT state, valid_until, 1, 0, kind, content
+        "SELECT state, valid_until, 1, 0, kind, content, observed_at, valid_from
          FROM memory WHERE project=? AND id=?"
             .to_string()
     };
@@ -125,6 +132,8 @@ pub fn get(db: &Connection, project: &str, id: i64) -> Result<Option<KnowledgeMe
             kind: decode(r, 4)?,
             content: r.get(5)?,
             state: decode(r, 0)?,
+            observed_at: r.get(6)?,
+            valid_from: r.get(7)?,
             valid_until: r.get(1)?,
             sources: r.get(2)?,
             missing_support: r.get::<_, i64>(3)? != 0,
@@ -147,6 +156,8 @@ fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeMemory> {
         kind: decode(r, 1)?,
         content: r.get(2)?,
         state: decode(r, 3)?,
+        observed_at: r.get(7)?,
+        valid_from: r.get(8)?,
         valid_until: r.get(4)?,
         sources: r.get(5)?,
         missing_support: r.get::<_, i64>(6)? != 0,
@@ -257,6 +268,8 @@ mod tests {
 
         let approved_row = listed.iter().find(|row| row.id == approved).unwrap();
         assert!(approved_row.approved_for_knowledge(3));
+        assert!(!approved_row.approved_for_knowledge(1));
+        assert!(!approved_row.approved_for_knowledge(0));
         assert!(currently_valid(
             store.connection(),
             store.project(),

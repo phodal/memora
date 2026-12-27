@@ -452,6 +452,103 @@ export default ready && function adapter() {
 }
 
 #[test]
+fn script_test_runner_bindings_own_nested_calls_without_guessing_receivers() -> Result<()> {
+    let node_suite = r#"import {test as exercise, type TestContext} from 'node:test';
+import {normalizeDose} from './doses.js';
+exercise('normalization', async (outer: TestContext) => {
+  await outer.test('negative measurements', {timeout: 100}, async (inner: TestContext) => {
+    normalizeDose(-1);
+    inner.test('empty measurements', () => {
+      normalizeDose(0);
+    });
+  });
+  unknown.test('unrelated registration', () => {});
+  function helper(outer) {
+    outer.test('shadowed receiver', () => {});
+  }
+});
+"#;
+    let (tmp, db) = project(&[
+        (
+            "doses.js",
+            "export function normalizeDose(x) { return Math.max(0, x); }",
+        ),
+        ("checks.ts", node_suite),
+        (
+            "checks.cjs",
+            r#"const clinic = require('tap');
+clinic.test('conversion', caseRunner => {
+  caseRunner.test('rounding', () => {});
+});
+clinic.test('reassigned callback', other => {
+  other = replacement;
+  other.test('unverified binding', () => {});
+});
+"#,
+        ),
+        (
+            "unknown.mjs",
+            r#"import counter from './library.js';
+counter.test('ordinary application method', () => {});
+const require = factory;
+const pretend = require('tap');
+pretend.test('shadowed module loader', () => {});
+"#,
+        ),
+    ])?;
+    let root = tmp.path().canonicalize()?;
+    let index = CodeIndex::new(&db, root.to_str().unwrap());
+    index.refresh()?;
+    let test_names = || -> Result<Vec<String>> {
+        let mut find =
+            db.prepare("SELECT qualified FROM code_symbol WHERE is_test=1 ORDER BY qualified")?;
+        Ok(find
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    assert_eq!(
+        test_names()?,
+        [
+            "conversion",
+            "conversion::rounding",
+            "normalization",
+            "normalization::negative measurements",
+            "normalization::negative measurements::empty measurements",
+            "reassigned callback",
+        ]
+    );
+    let impact = index.impact("normalizeDose", Some("doses.js"), 1)?;
+    let callers: std::collections::BTreeSet<_> = impact
+        .tests
+        .iter()
+        .map(|symbol| symbol.name.as_str())
+        .collect();
+    assert_eq!(
+        callers,
+        ["empty measurements", "negative measurements"].into()
+    );
+
+    // The recognized import is the evidence. Replacing it removes the test
+    // identities and their impact classification after an incremental refresh.
+    fs::write(
+        root.join("checks.ts"),
+        node_suite.replace("node:test", "./shim.js"),
+    )?;
+    index.refresh()?;
+    assert_eq!(
+        test_names()?,
+        ["conversion", "conversion::rounding", "reassigned callback"]
+    );
+    assert!(
+        index
+            .impact("normalizeDose", Some("doses.js"), 1)?
+            .tests
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
 fn rust_assertions_resolve_receivers_and_refresh_without_stale_edges() -> Result<()> {
     let source = "struct Allowed; impl Allowed { fn check(&self) -> bool { true } }
 struct Other; impl Other { fn check(&self) -> bool { false } }

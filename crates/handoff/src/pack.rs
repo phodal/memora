@@ -3,6 +3,7 @@ use crate::domain::{
     PackRevision, PackSafety, canonical_digest, digest_bytes,
 };
 use crate::error::HandoffError;
+use crate::source_read::SOURCE_OBSERVATIONS;
 use anyhow::Result;
 use serde_json::{Value, json};
 
@@ -56,7 +57,9 @@ fn apply_budget(content: &mut ContextPackContent, byte_limit: usize) -> Result<(
             || pop_section(content, "memory_context")
             || pop_section(content, "domain_context")
             || pop_section(content, "evidence")
+            || pop_section(content, SOURCE_OBSERVATIONS)
             || pop_section(content, "decisions")
+            || pop_section(content, "verification")
         {
             continue;
         }
@@ -101,6 +104,15 @@ fn pop_section(content: &mut ContextPackContent, section: &str) -> bool {
             .is_some(),
         "evidence" => content.evidence.pop().is_some(),
         "decisions" => content.decisions.pop().is_some(),
+        SOURCE_OBSERVATIONS => content.source_observations.pop().is_some(),
+        "verification"
+            if content
+                .verification
+                .last()
+                .is_some_and(|item| item.get("reported_at_handoff").is_some()) =>
+        {
+            content.verification.pop().is_some()
+        }
         _ => false,
     };
     if popped {
@@ -151,6 +163,7 @@ pub fn empty_content(handoff_id: &str, pack_id: &str, created_at: i64) -> Contex
             "execution_ref": null,
             "commit": null
         })],
+        source_observations: Vec::new(),
         coverage: PackCoverage {
             requested: Vec::new(),
             covered: Vec::new(),
@@ -184,6 +197,7 @@ pub fn section_value(content: &ContextPackContent, section: &str) -> Result<Valu
         "memory_context" => serde_json::to_value(&content.memory_context)?,
         "evidence" => serde_json::to_value(&content.evidence)?,
         "verification" => serde_json::to_value(&content.verification)?,
+        SOURCE_OBSERVATIONS => serde_json::to_value(&content.source_observations)?,
         "coverage" => serde_json::to_value(&content.coverage)?,
         _ => anyhow::bail!("unknown context section"),
     })
@@ -261,4 +275,43 @@ fn hex_decode(input: &str) -> Result<Vec<u8>> {
         .step_by(2)
         .map(|index| u8::from_str_radix(&input[index..index + 2], 16).map_err(Into::into))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_read::{HistoricalSourceRead, SourceObservation};
+
+    #[test]
+    fn source_observations_can_be_omitted_without_hiding_the_coverage_gap() -> Result<()> {
+        let mut content = empty_content("handoff", "pack", 1);
+        content.task = json!({ "goal": "Finish the review" });
+        content.progress = json!({ "next_steps": ["Review the changed implementation"] });
+        content.coverage.requested.push(SOURCE_OBSERVATIONS.into());
+        content.coverage.covered.push(SOURCE_OBSERVATIONS.into());
+        content.source_observations.push(SourceObservation {
+            reported_read: HistoricalSourceRead {
+                read_ref: "tool-call".into(),
+                source_commit: "a".repeat(40),
+                path: "src/lib.rs".into(),
+                start_line: 1,
+                lines: vec!["x".repeat(1_000)],
+            },
+        });
+        let (full, _, full_size, truncated) = seal_pack(content.clone(), 8_192)?;
+        assert!(!truncated);
+        let limit = full_size - 1;
+        let (reduced, _, size, truncated) = seal_pack(content, limit)?;
+        assert!(truncated);
+        assert_eq!(size, serde_json::to_vec(&reduced)?.len());
+        assert!(size <= limit);
+        assert!(reduced.source_observations.is_empty());
+        assert_eq!(reduced.coverage.requested, [SOURCE_OBSERVATIONS]);
+        assert_eq!(reduced.coverage.missing, [SOURCE_OBSERVATIONS]);
+        assert_eq!(reduced.coverage.omitted_by_budget, [SOURCE_OBSERVATIONS]);
+        assert!(reduced.coverage.covered.is_empty());
+        assert_eq!(reduced.task, full.task);
+        assert_eq!(reduced.progress, full.progress);
+        Ok(())
+    }
 }

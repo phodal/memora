@@ -47,6 +47,40 @@ fn approve(service: &mut MemoraService, content: &str, now: i64) -> Result<i64> 
     Ok(id)
 }
 
+#[test]
+fn recall_cannot_learn_decisions_observed_or_approved_after_the_cutoff() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut service = MemoraService::open(":memory:", dir.path())?;
+    let current = approve(&mut service, "Keep imports factored during migration", 10)?;
+    let future_approval = service.propose(
+        "local",
+        proposal("Preserve import order during migration"),
+        12,
+    )?;
+    service.review(future_approval, Review::Approve, "local", 35)?;
+    let future_observation = approve(
+        &mut service,
+        "Preserve import comments during migration",
+        40,
+    )?;
+
+    let task = "imports import migration";
+    let earlier = service.recall(&ContextRequest::new(task, 4096), 20)?;
+    assert_eq!(earlier.selected, vec![current]);
+    let pack = service.context_pack(&memora_context::PackRequest::new(task), 20)?;
+    assert_eq!(
+        pack.memory_context
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        vec![current]
+    );
+    let later = service.recall(&ContextRequest::new(task, 4096), 50)?;
+    assert!(later.selected.contains(&future_approval));
+    assert!(later.selected.contains(&future_observation));
+    Ok(())
+}
+
 fn bind_retry(service: &MemoraService, id: i64) -> Result<()> {
     service.engine().code_index().refresh()?;
     service.bind_locus(
@@ -57,6 +91,85 @@ fn bind_retry(service: &MemoraService, id: i64) -> Result<()> {
             ..Default::default()
         },
     )
+}
+
+#[test]
+fn ambiguous_named_loci_use_file_evidence_until_the_symbol_is_disambiguated() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    init_repo(dir.path(), "fn other() {}\n");
+    let path = "client.py";
+    let original = "class Primary:\n    def send(self):\n        return 1\n\nclass Secondary:\n    def send(self):\n        return 2\n";
+    fs::write(dir.path().join(path), original)?;
+    git(dir.path(), &["add", path]);
+    git(dir.path(), &["commit", "-qm", "two same-named methods"]);
+    let mut service = MemoraService::open(":memory:", dir.path())?;
+    let definitions = service.code_def("send", Some(path))?.definitions;
+    assert_eq!(definitions.len(), 2);
+    let primary = definitions
+        .iter()
+        .find(|d| d.qualified.contains("Primary"))
+        .unwrap();
+
+    let ambiguous = approve(
+        &mut service,
+        "Send results must retain the existing format.",
+        10,
+    )?;
+    service.bind_locus(
+        ambiguous,
+        &CodeLocus {
+            path: path.into(),
+            symbol_name: "send".into(),
+            ..Default::default()
+        },
+    )?;
+    let unresolved = service.loci(ambiguous)?.remove(0);
+    assert!(unresolved.stable_id.is_empty() && unresolved.body_hash.is_empty());
+    assert!(!unresolved.file_digest.is_empty());
+
+    let exact = approve(
+        &mut service,
+        "Send format in the primary client remains stable.",
+        20,
+    )?;
+    service.bind_locus(
+        exact,
+        &CodeLocus {
+            path: path.into(),
+            stable_id: primary.id.clone(),
+            ..Default::default()
+        },
+    )?;
+    let mut first_match = service.loci(exact)?.remove(0);
+    assert!(!first_match.body_hash.is_empty());
+
+    // Older binding code stored the first declaration's metadata along
+    // with the ambiguous name. That metadata alone is not proof.
+    let legacy = approve(&mut service, "Send format is shared by clients.", 30)?;
+    first_match.symbol_name = "send".into();
+    service.store().bind_locus(legacy, &first_match)?;
+
+    let read = || service.current_anchored(Some(path), None, Some("send"), 100);
+    assert_eq!(
+        read()?.iter().map(|r| r.memory_id).collect::<Vec<_>>(),
+        [ambiguous, legacy]
+    );
+    fs::write(
+        dir.path().join(path),
+        original.replace("return 2", "return 3"),
+    )?;
+    assert!(read()?.is_empty());
+    let request = ContextRequest::new("Send format", 4096);
+    let recalled = service.recall(&request, 100)?;
+    assert!(recalled.selected.contains(&exact));
+    for withheld in [ambiguous, legacy] {
+        assert!(!recalled.selected.contains(&withheld));
+    }
+    assert_eq!(
+        service.current_anchored(Some(path), Some(&primary.id), None, 100)?[0].memory_id,
+        exact
+    );
+    Ok(())
 }
 
 #[test]
@@ -513,6 +626,13 @@ fn task_context_and_task_evidence_withhold_stale_code_bound_memory() -> Result<(
             .flatten()
             .any(|item| item["ref"]["record"] == id_str.as_str()),
         "{current_ev_json:?}"
+    );
+    assert_eq!(current_ev_json["providers"][0]["source"], "approved_memory");
+    assert_eq!(current_ev_json["providers"][0]["lifecycle"], "current");
+    assert_eq!(current_ev_json["providers"][0]["grounding"], "approved");
+    assert_eq!(
+        current_ev_json["providers"][0]["verification_required"],
+        false
     );
 
     fs::write(dir.path().join("retry.rs"), "fn retry() {\n    9;\n}\n")?;

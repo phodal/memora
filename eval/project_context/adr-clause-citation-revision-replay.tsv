@@ -1,0 +1,7 @@
+repo	case	head	reserve	baseline_bytes	projected_bytes	checks	current_recalled	inactive_recalled	checked_inactive	target_path_checked	labeled_clause_checked	labeled_status_checked	approved_retired_claims	manifest_sha256
+testence	testence-amended-fsync	4648f3b69467e81883a9445e0303308575abca6f	0	7672	8103	2	0	0	0	0	0	0	1	2ef76d519a3d18963e5ccaea5ee50986ddcd57258620510a30efaf9eb026ab3b
+testence	testence-amended-fsync	4648f3b69467e81883a9445e0303308575abca6f	512	6886	7913	5	0	0	0	0	0	0	1	2ef76d519a3d18963e5ccaea5ee50986ddcd57258620510a30efaf9eb026ab3b
+testence	testence-amended-fsync	4648f3b69467e81883a9445e0303308575abca6f	1024	6886	7913	5	0	0	0	0	0	0	1	2ef76d519a3d18963e5ccaea5ee50986ddcd57258620510a30efaf9eb026ab3b
+testence	testence-retained-encoding	4648f3b69467e81883a9445e0303308575abca6f	0	7579	8183	3	1	0	0	0	0	0	1	2ef76d519a3d18963e5ccaea5ee50986ddcd57258620510a30efaf9eb026ab3b
+testence	testence-retained-encoding	4648f3b69467e81883a9445e0303308575abca6f	512	7579	8183	3	1	0	0	0	0	0	1	2ef76d519a3d18963e5ccaea5ee50986ddcd57258620510a30efaf9eb026ab3b
+testence	testence-retained-encoding	4648f3b69467e81883a9445e0303308575abca6f	1024	6807	7809	5	1	0	0	0	0	0	1	2ef76d519a3d18963e5ccaea5ee50986ddcd57258620510a30efaf9eb026ab3b

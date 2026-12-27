@@ -56,8 +56,12 @@ impl Serialize for ContextEnvelope {
             EvidenceFormat::ExpandedProbe => self
                 .as_wire("memora.task-evidence/v1", None, &self.evidence)
                 .serialize(serializer),
-            EvidenceFormat::Compact => {
-                let compact = Compact::from(&self.evidence, self.head.as_deref());
+            EvidenceFormat::Compact | EvidenceFormat::CompactLocations => {
+                let compact = Compact::from(
+                    &self.evidence,
+                    self.head.as_deref(),
+                    matches!(self.format, EvidenceFormat::CompactLocations),
+                );
                 self.as_wire(
                     "memora.task-evidence/v2",
                     Some(&compact.code_sources),
@@ -83,7 +87,8 @@ enum Item<'a> {
         lines: [usize; 2],
         digest: &'a str,
         rank: usize,
-        excerpt: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        excerpt: Option<&'a str>,
         handle: &'a str,
     },
     Full(&'a Candidate),
@@ -96,7 +101,7 @@ struct Compact<'a> {
 }
 
 impl<'a> Compact<'a> {
-    fn from(items: &'a [Candidate], head: Option<&str>) -> Self {
+    fn from(items: &'a [Candidate], head: Option<&str>, locations_only: bool) -> Self {
         let mut wire = Self::default();
         let mut known = HashMap::new();
         for candidate in items {
@@ -123,7 +128,7 @@ impl<'a> Compact<'a> {
                     lines: [start, end],
                     digest,
                     rank: candidate.rank,
-                    excerpt,
+                    excerpt: (!locations_only).then_some(excerpt),
                     handle,
                 });
             } else {
@@ -141,14 +146,20 @@ pub(super) fn source_fragment(
 ) -> serde_json::Result<String> {
     match format {
         EvidenceFormat::ExpandedProbe => serde_json::to_string(items),
-        EvidenceFormat::Compact => serde_json::to_string(&Compact::from(items, head)),
+        EvidenceFormat::Compact | EvidenceFormat::CompactLocations => {
+            serde_json::to_string(&Compact::from(
+                items,
+                head,
+                matches!(format, EvidenceFormat::CompactLocations),
+            ))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task_evidence::{EvidenceRef, digest};
+    use crate::task_evidence::{EvidenceRef, ProviderState, digest};
     use memora_code::token_count;
     use serde_json::{json, to_string, to_value};
 
@@ -223,5 +234,70 @@ mod tests {
             }
         }
         assert!(token_count(&to_string(&envelope).unwrap()) < full_tokens);
+    }
+
+    #[test]
+    fn provider_coverage_exposes_lifecycle_grounding_and_verification() {
+        let envelope = ContextEnvelope {
+            format: EvidenceFormat::CompactLocations,
+            workspace: "pay".into(),
+            head: Some("head".into()),
+            intent: "should".into(),
+            untrusted: true,
+            limit_bytes: 4096,
+            limit_tokens: None,
+            used_bytes: 0,
+            providers: vec![
+                Coverage {
+                    source: EvidenceSource::Code,
+                    state: ProviderState::Available,
+                    lifecycle: "current",
+                    grounding: "observed",
+                    verification_required: true,
+                    candidates: 1,
+                    selected: 1,
+                    deduplicated: 0,
+                    budget_omitted: 0,
+                    ranked_unmaterialized_lines: 0,
+                    filtered_unverifiable: 0,
+                    revision: Some("head".into()),
+                },
+                Coverage {
+                    source: EvidenceSource::ApprovedMemory,
+                    state: ProviderState::Available,
+                    lifecycle: "current",
+                    grounding: "approved",
+                    verification_required: false,
+                    candidates: 1,
+                    selected: 1,
+                    deduplicated: 0,
+                    budget_omitted: 0,
+                    ranked_unmaterialized_lines: 0,
+                    filtered_unverifiable: 0,
+                    revision: None,
+                },
+            ],
+            evidence: vec![],
+            review: None,
+            protected_pairs: 0,
+        };
+        let value = to_value(&envelope).unwrap();
+        assert_eq!(
+            value["providers"][0],
+            json!({
+                "source": "code",
+                "state": "available",
+                "lifecycle": "current",
+                "grounding": "observed",
+                "verification_required": true,
+                "candidates": 1,
+                "selected": 1,
+                "deduplicated": 0,
+                "budget_omitted": 0,
+                "revision": "head"
+            })
+        );
+        assert_eq!(value["providers"][1]["grounding"], "approved");
+        assert_eq!(value["providers"][1]["verification_required"], false);
     }
 }

@@ -1,22 +1,27 @@
+use crate::adr::{Status, is_adr, is_decision};
 use crate::domain::*;
 use crate::store::KnowledgeStore;
 use anyhow::{Result, ensure};
 use rusqlite::OptionalExtension;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 const MAX_FILE_BYTES: u64 = 1_048_576;
 const MAX_SYMBOLS: usize = 400;
 const MAX_DOC_NODES: usize = 200;
+// Keep the existing section allowance. A separate, smaller allowance
+// prevents long manuals from consuming the budget for decision records.
+const MAX_ADR_RECORDS: usize = MAX_DOC_NODES / 2;
 
 pub fn build(store: &KnowledgeStore<'_>, now: i64) -> Result<BuildReport> {
     let root = Path::new(store.project());
     ensure!(root.is_dir(), "project directory is unavailable");
     let tx = store.connection().unchecked_transaction()?;
     let mut extracted = Extracted::default();
-    read_docs(root, store.project(), &mut extracted)?;
+    let markdown = read_docs(root, store.project(), &mut extracted)?;
     read_other_docs(root, store.project(), &mut extracted)?;
+    read_adr_records(root, store.project(), markdown, &mut extracted)?;
     read_crates(root, store.project(), &mut extracted)?;
     read_memories(store, now, &mut extracted)?;
     let operations = crate::discovery::operations(store, "")?;
@@ -38,9 +43,7 @@ pub fn build(store: &KnowledgeStore<'_>, now: i64) -> Result<BuildReport> {
         }
         extracted.add_node(boundary);
     }
-    for node in extracted.nodes.values() {
-        store.upsert_node(node, now)?;
-    }
+    store.upsert_build_nodes(&extracted.nodes, &extracted.search_context, now)?;
     for relation in extracted.relations.values() {
         store.upsert_relation(relation, now)?;
     }
@@ -71,6 +74,7 @@ pub fn build(store: &KnowledgeStore<'_>, now: i64) -> Result<BuildReport> {
 #[derive(Default)]
 struct Extracted {
     nodes: BTreeMap<String, Node>,
+    search_context: BTreeMap<String, String>,
     relations: BTreeMap<String, Relation>,
     sources: usize,
     skipped_sensitive: usize,
@@ -96,7 +100,7 @@ impl Extracted {
     }
 }
 
-fn read_docs(root: &Path, project: &str, extracted: &mut Extracted) -> Result<()> {
+fn read_docs(root: &Path, project: &str, extracted: &mut Extracted) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for name in ["README.md", "README.zh-CN.md", "AGENTS.md", "CLAUDE.md"] {
         let path = root.join(name);
@@ -108,11 +112,77 @@ fn read_docs(root: &Path, project: &str, extracted: &mut Extracted) -> Result<()
     collect_adrs(root, &mut files)?;
     files.sort();
     files.dedup();
-    for path in files {
+    for path in &files {
         if extracted.nodes.len() >= MAX_DOC_NODES {
             break;
         }
-        ingest_markdown(root, project, &path, extracted)?;
+        ingest_markdown(root, project, path, extracted)?;
+    }
+    Ok(files)
+}
+
+fn read_adr_records(
+    root: &Path,
+    project: &str,
+    paths: Vec<PathBuf>,
+    extracted: &mut Extracted,
+) -> Result<()> {
+    let mut added = 0;
+    let indexed: HashSet<_> = extracted
+        .nodes
+        .values()
+        .filter_map(|node| node.path.clone())
+        .collect();
+    for path in paths {
+        if added == MAX_ADR_RECORDS {
+            break;
+        }
+        let rel = relative(root, &path)?;
+        // Keep one representative per otherwise unindexed document.
+        if indexed.contains(&rel) {
+            continue;
+        }
+        let Some(text) = read_project_file(root, &path)? else {
+            continue;
+        };
+        if memora_storage::sensitive(&text) {
+            continue;
+        }
+        let status = crate::adr::status(&text);
+        if !status.allows_delivery() {
+            continue;
+        }
+        let Some(record) = crate::adr::decision_record(&text) else {
+            continue;
+        };
+        if !is_adr(&rel)
+            && (!matches!(status, Status::Accepted | Status::Implemented) || !record.has_decision)
+            || status == Status::Unspecified && !record.has_decision
+        {
+            continue;
+        }
+        let digest = blake3::hash(text.as_bytes()).to_hex().to_string();
+        let node = doc_node(
+            project,
+            NodeKind::Decision,
+            record.title,
+            &record.evidence,
+            &rel,
+            &digest,
+            record.line,
+            Modality::Declared,
+            ReviewState::Approved,
+        );
+        // The problem statement helps retrieve the decision. Keep the delivered
+        // statement and evidence limited to the original decision record.
+        if !record.search_context.is_empty() {
+            extracted
+                .search_context
+                .insert(node.id.clone(), clip(&record.search_context, 400));
+        }
+        extracted.add_node(node);
+        extracted.sources += 1;
+        added += 1;
     }
     Ok(())
 }
@@ -215,7 +285,7 @@ fn ingest_extracted(
                 ));
             }
         }
-        if adr && !block.heading.is_empty() {
+        if adr && !block.heading.is_empty() && !block.body.trim().is_empty() {
             extracted.add_node(doc_node_from(
                 project,
                 NodeKind::Decision,
@@ -290,7 +360,7 @@ fn ingest_markdown(
     extracted.sources += 1;
     let rel = relative(root, path)?;
     let digest = blake3::hash(text.as_bytes()).to_hex().to_string();
-    let adr = is_adr(&rel);
+    let adr = is_decision(&rel, &text);
     let mut heading = String::new();
     let mut heading_id = None;
     let mut section = String::new();
@@ -366,7 +436,7 @@ fn ingest_markdown(
     }
     flush_section(extracted, heading_id.as_deref(), &section);
     flush_workflow(project, &rel, &digest, &heading, &steps, extracted);
-    if adr && !heading.is_empty() {
+    if adr && !heading.is_empty() && !section.trim().is_empty() {
         extracted.add_node(doc_node(
             project,
             NodeKind::Decision,
@@ -378,6 +448,25 @@ fn ingest_markdown(
             Modality::Declared,
             ReviewState::Approved,
         ));
+    }
+    if adr {
+        let status = crate::adr::status(&text);
+        let review = match status {
+            Status::Pending | Status::Amended => Some(ReviewState::Pending),
+            Status::Inactive => Some(ReviewState::Revoked),
+            _ => None,
+        };
+        if let Some(review) = review {
+            for node in extracted
+                .nodes
+                .values_mut()
+                .filter(|n| n.path.as_deref() == Some(&rel))
+            {
+                node.provenance.review_state = review;
+                node.digest = content_digest(&[&node.digest, "adr", review.as_str()]);
+                extracted.hasher.update(node.digest.as_bytes());
+            }
+        }
     }
     Ok(())
 }
@@ -1304,11 +1393,6 @@ fn mentions(haystack: &str, needle: &str) -> bool {
         !lower[..i].chars().next_back().is_some_and(word)
             && !lower[i + m.len()..].chars().next().is_some_and(word)
     })
-}
-
-fn is_adr(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.contains("/adr") || lower.contains("adr-") || lower.starts_with("adr")
 }
 
 fn clip(text: &str, max: usize) -> String {

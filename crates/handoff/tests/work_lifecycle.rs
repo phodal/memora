@@ -31,6 +31,8 @@ fn request(title: &str, key: Option<&str>) -> PrepareRequest {
             ..ProgressInput::default()
         },
         decisions: vec![],
+        historical_validation: vec![],
+        source_reads: vec![],
         workspace: None,
         context_request: ContextRequestInput::default(),
         idempotency_key: key.map(ToOwned::to_owned),
