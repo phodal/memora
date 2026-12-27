@@ -612,7 +612,7 @@ mod tests {
             store
                 .search("Use Redis", false, 8, 1)?
                 .iter()
-                .all(|n| n.summary.contains("Use Redis") == false
+                .all(|n| !n.summary.contains("Use Redis")
                     || n.provenance.review_state != ReviewState::Approved)
         );
         Ok(())
