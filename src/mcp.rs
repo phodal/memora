@@ -220,21 +220,49 @@ impl Server {
             .collect();
         let changed = {
             let mut listed = self.listed.lock().map_err(|_| "tool list unavailable")?;
+            if search::tracing() {
+                let visible = listed
+                    .names()
+                    .filter(|n| names[offset..end].contains(n))
+                    .count();
+                eprintln!(
+                    "tool.page offset={offset} returned={} visible={visible} later={}",
+                    tools.len(),
+                    names.len() - end
+                );
+            }
             listed.discover(tools.iter().map(|t| t.name.as_ref()))
         };
         if changed {
-            let _ = peer.notify_tool_list_changed().await;
+            let sent = peer.notify_tool_list_changed().await.is_ok();
+            if search::tracing() {
+                eprintln!("tool.changed sent={}", u8::from(sent));
+            }
         }
-        let callable: Vec<_> = tools
+        // Serialize each returned schema once. Building a JSON value tree
+        // first copies every nested property, especially on fuller pages.
+        #[derive(Serialize)]
+        struct Page<'a> {
+            callable: Vec<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            more_names: Option<&'a [&'a str]>,
+            next_offset: Option<usize>,
+            tools: &'a [rmcp::model::Tool],
+        }
+        let callable = tools
             .iter()
             .filter(|tool| self.grants.contains_key(tool.name.as_ref()))
-            .map(|tool| &tool.name)
+            .map(|tool| tool.name.as_ref())
             .collect();
-        let mut page = serde_json::json!({"tools": tools, "callable": callable, "next_offset": (end < names.len()).then_some(end)});
-        if end < names.len() && matches.page_size == search::SHORTLIST {
-            page["more_names"] = serde_json::json!(&names[end..names.len().min(end + 20)]);
-        }
-        Ok(page.to_string())
+        let more_names = (end < names.len() && matches.page_size == search::SHORTLIST)
+            .then(|| &names[end..names.len().min(end + 20)]);
+        serde_json::to_string(&Page {
+            callable,
+            more_names,
+            next_offset: (end < names.len()).then_some(end),
+            tools: &tools,
+        })
+        .map_err(|e| e.to_string())
     }
 }
 #[tool_handler(router = self.tool_router)]
@@ -304,6 +332,9 @@ impl ServerHandler for Server {
             self.profile.describe(tool);
         }
         tools.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        if search::tracing() {
+            eprintln!("tool.list visible={}", tools.len());
+        }
         Ok(rmcp::model::ListToolsResult::with_all_items(tools))
     }
 

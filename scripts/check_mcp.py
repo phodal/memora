@@ -220,6 +220,16 @@ def run(binary, root, server=None):
     configured(["--tool-task", "list memories", "--compact-tools", "--tool-window", "8",
                 "--allow-tool-call", "memory.list"], preloaded)
 
+    def localized(catalog, call, find):
+        assert "memory.list" in catalog()
+        denied = call("tool.search", call="memory.list", arguments={})
+        assert denied["isError"] and "discover" in denied["content"][0]["text"]
+        assert "memory.list" in find("列出已采纳的记忆")
+        assert not call("tool.search", call="memory.list", arguments={}).get("isError")
+        assert not find("检查点检查点")
+
+    configured(["--tool-task", "列出已采纳的记忆", "--allow-tool-call", "memory.list"], localized)
+
     def budgeted(catalog, call, find):
         initial = catalog()
         assert len(initial) == 5 and "checkpoint.list" in initial

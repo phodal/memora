@@ -6,14 +6,22 @@ use std::collections::HashSet;
 use tool_retrieval::Document;
 
 mod planner;
+mod terms;
 #[cfg(test)]
 use super::reads;
+
+pub(super) fn tracing() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MEMORA_TOOL_TRACE").as_deref() == Ok("1"))
+}
 
 pub(super) struct Index {
     names: Vec<String>,
     numeric: HashSet<String>,
     planner: planner::Planner,
     sparse: tool_retrieval::Index,
+    local_search: bool,
+    local_preload: bool,
     hybrid: Option<Hybrid>,
     reranker: Option<super::rerank::Reranker>,
 }
@@ -207,7 +215,15 @@ impl Index {
         if let Some(min) = min_cosine {
             sparse = sparse.with_min_cosine(min);
         }
+        // Read once per connection. Keep the exact same router and document
+        // IDs across startup preloading, search, pagination and fallbacks.
+        let local_search = std::env::var("MEMORA_TOOL_SEARCH_ZH").as_deref() != Ok("0");
+        let local_preload = std::env::var("MEMORA_TOOL_PRELOAD_ZH").as_deref() != Ok("0");
+        let labels = docs.iter().map(terms::localized).collect::<Vec<_>>();
+        sparse = sparse.with_localizations(&labels);
         Ok(Self {
+            local_search,
+            local_preload,
             names: docs.iter().map(|d| d.name.clone()).collect(),
             numeric,
             planner,
@@ -221,10 +237,26 @@ impl Index {
 
     pub fn search(&self, query: &str) -> Matches<'_> {
         let clean = without_assignments(&query.to_ascii_lowercase(), &self.numeric);
-        self.lookup(&clean)
+        self.lookup(&clean, self.local_search)
     }
 
-    fn lookup(&self, request: &str) -> Matches<'_> {
+    fn lookup(&self, request: &str, localize: bool) -> Matches<'_> {
+        if tracing() {
+            let start = std::time::Instant::now();
+            let result = self.retrieve(request, localize);
+            let us = start.elapsed().as_micros();
+            let overlap = self.sparse.overlap_count(destination(request), localize);
+            eprintln!(
+                "tool.lookup enabled={} lexical_overlap={overlap} ranked={} us={us}",
+                self.names.len(),
+                result.names.len()
+            );
+            return result;
+        }
+        self.retrieve(request, localize)
+    }
+
+    fn retrieve(&self, request: &str, localize: bool) -> Matches<'_> {
         // Shorten only for recall. The judge needs the sanitized request,
         // including exclusions and any preceding steps that establish scope.
         let query = destination(request);
@@ -280,11 +312,13 @@ impl Index {
             } else {
                 tokio::task::block_in_place(|| reranker.rank(request, &pool)).unwrap_or_else(|_| {
                     eprintln!("Tool reranker unavailable or invalid, using retrieval scores");
-                    self.sparse.search(query, dense.as_deref())
+                    self.sparse
+                        .search_localized(query, dense.as_deref(), localize)
                 })
             }
         } else {
-            self.sparse.search(query, dense.as_deref())
+            self.sparse
+                .search_localized(query, dense.as_deref(), localize)
         };
         // A later embedding outage must never move results across offsets.
         let limit = if self.hybrid.is_some() || self.reranker.is_some() {

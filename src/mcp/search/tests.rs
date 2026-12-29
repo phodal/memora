@@ -287,3 +287,28 @@ fn nested_schema_fields_are_searchable_but_instance_values_are_not() {
         assert!(idx.search(q).names.is_empty());
     }
 }
+
+#[test]
+fn translated_metadata_is_bound_to_the_connected_catalog() {
+    let tool = |name, description| Tool::new(name, description, serde_json::Map::new());
+    for (a, b) in [("one.alpha", "two.beta"), ("two.beta", "one.alpha")] {
+        let mut index = Index::new(vec![
+            tool(a, "List checkpoints. Verify unrelated work separately."),
+            tool(b, "Verify memory integrity."),
+        ]);
+        index.local_search = true;
+        index.local_preload = true;
+        assert_eq!(index.search("请列出检查点").names, [a]);
+        assert_eq!(index.preload("验证记忆完整性"), [b]);
+        assert!(index.search("检查点检查点").names.is_empty());
+        assert!(index.search("验证检查点").names.is_empty());
+        assert!(index.search("tag=请列出检查点").names.is_empty());
+        assert!(index.search("code.def").names.is_empty());
+        index.local_search = false;
+        assert!(index.search("请列出检查点").names.is_empty());
+        assert_eq!(index.preload("请列出检查点"), [a]);
+        index.local_preload = false;
+        assert!(index.preload("请列出检查点").is_empty());
+        assert_eq!(index.search("list checkpoints").names, [a]);
+    }
+}

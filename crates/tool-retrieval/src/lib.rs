@@ -40,6 +40,8 @@ enum Evidence {
 pub struct Index {
     fields: Vec<Field>,
     expansions: Field,
+    localized: Field,
+    max_label_chars: usize,
     size: usize,
     min_cosine: f64,
 }
@@ -73,6 +75,44 @@ fn tokens(text: &str) -> Vec<String> {
 }
 
 impl Field {
+    // A long translated noun alone can match several overlapping bigrams.
+    // Require two distinct, non-overlapping whole terms in the same document.
+    // Count only internal bigrams towards the existing lexical cutoff.
+    fn matches(&self, query: &str, size: usize, max_chars: usize) -> Vec<(f64, usize)> {
+        let mut matched = vec![Vec::new(); size];
+        for (start, c) in query.char_indices() {
+            if c.is_ascii() {
+                continue;
+            }
+            for (offset, last) in query[start..].char_indices().take(max_chars).skip(1) {
+                let end = start + offset + last.len_utf8();
+                let term = &query[start..end];
+                if let Some(postings) = self.0.get(term) {
+                    for &(id, weight) in postings {
+                        let seen = &mut matched[id];
+                        if seen.last().is_none_or(|&(_, stop, _)| start >= stop)
+                            && !seen.iter().any(|&(label, _, _)| label == term)
+                        {
+                            seen.push((term, end, weight));
+                        }
+                    }
+                }
+            }
+        }
+        matched
+            .into_iter()
+            .map(|labels| {
+                let score = if labels.len() < 2 {
+                    0.
+                } else {
+                    labels.iter().map(|(_, _, weight)| weight).sum()
+                };
+                let count = labels.iter().map(|(t, _, _)| t.chars().count() - 1).sum();
+                (score, count)
+            })
+            .collect()
+    }
+
     fn build(texts: impl Iterator<Item = Vec<String>>, weight: f64) -> Self {
         let mut postings = Self::default();
         let mut lengths = Vec::new();
@@ -122,9 +162,29 @@ impl Index {
         Self {
             fields,
             expansions: Field::build(docs.iter().map(|d| tokens(&d.queries.join(" "))), 1.),
+            localized: Field::default(),
+            max_label_chars: 0,
             size: docs.len(),
             min_cosine: 0.70,
         }
+    }
+
+    /// Add a lower-weight lexical metadata field, aligned to the original
+    /// document IDs. Its terms do not enter embedding requests or expansions.
+    pub fn with_localizations(mut self, docs: &[String]) -> Self {
+        assert_eq!(docs.len(), self.size);
+        self.max_label_chars = docs
+            .iter()
+            .flat_map(|d| d.split_whitespace())
+            .map(|s| s.chars().count())
+            .max()
+            .unwrap_or_default();
+        self.localized = Field::build(
+            docs.iter()
+                .map(|d| d.split_whitespace().map(str::to_owned).collect()),
+            0.55,
+        );
+        self
     }
 
     /// Set the global dense acceptance threshold, independent of lexical rank.
@@ -133,12 +193,37 @@ impl Index {
         self
     }
 
-    /// Unfiltered top ten for offline ranking evaluation.
-    pub fn bm25(&self, query: &str) -> Ranking {
-        self.lexical(query, Evidence::Any)
+    /// Count documents with any lexical overlap, before confidence filters.
+    /// Only used for local diagnostics. Never returns tool IDs or query text.
+    pub fn overlap_count(&self, query: &str, localize: bool) -> usize {
+        let mut seen = vec![false; self.size];
+        for term in tokens(query) {
+            for field in self.fields.iter().chain([&self.expansions]) {
+                if let Some(entries) = field.0.get(&term) {
+                    for &(id, _) in entries {
+                        seen[id] = true;
+                    }
+                }
+            }
+        }
+        if localize && !query.is_ascii() {
+            for (flag, (_, count)) in seen.iter_mut().zip(self.localized.matches(
+                query,
+                self.size,
+                self.max_label_chars,
+            )) {
+                *flag |= count > 0;
+            }
+        }
+        seen.into_iter().filter(|x| *x).count()
     }
 
-    fn lexical(&self, query: &str, evidence: Evidence) -> Ranking {
+    /// Unfiltered top ten for offline ranking evaluation.
+    pub fn bm25(&self, query: &str) -> Ranking {
+        self.lexical(query, Evidence::Any, false)
+    }
+
+    fn lexical(&self, query: &str, evidence: Evidence, localize: bool) -> Ranking {
         let terms: BTreeSet<_> = tokens(query).into_iter().collect();
         // Require independent term evidence on short requests. Count each
         // word once even when it occurs in multiple fields of the same tool.
@@ -173,12 +258,20 @@ impl Index {
                 }
             }
         }
+        let labels = (localize && !query.is_ascii()).then(|| {
+            self.localized
+                .matches(query, self.size, self.max_label_chars)
+        });
         top(scores
             .into_iter()
             .enumerate()
             .filter_map(|(id, (score, hits, native, _))| {
-                (score > 0. && hits >= minimum && (native >= minimum || hits >= threshold))
-                    .then_some((id, score))
+                // Do not count a translated term twice when the public
+                // description already contains part of the translation.
+                let (extra, count) = labels.as_ref().map_or((0., 0), |row| row[id]);
+                let enough = hits >= minimum && (native >= minimum || hits >= threshold);
+                let translated = extra > 0. && count >= minimum;
+                (score > 0. && enough || translated).then_some((id, score + extra))
             })
             .collect())
     }
@@ -186,12 +279,16 @@ impl Index {
     /// Independent recall with a minimum cosine and relative lexical cutoff.
     /// RRF alone has no absolute relevance signal, including on unrelated input.
     pub fn search(&self, query: &str, dense: Option<&[f64]>) -> Ranking {
+        self.search_localized(query, dense, false)
+    }
+
+    pub fn search_localized(&self, query: &str, dense: Option<&[f64]>, localize: bool) -> Ranking {
         let evidence = if dense.is_some_and(|s| s.len() == self.size) {
             Evidence::Hybrid
         } else {
             Evidence::LexicalOnly
         };
-        let mut sparse = self.lexical(query, evidence);
+        let mut sparse = self.lexical(query, evidence, localize);
         if let Some(&(_, best)) = sparse.first() {
             sparse.retain(|&(_, score)| score >= best * 0.45);
         }
@@ -233,6 +330,29 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn localized_terms_are_independent_of_public_and_dense_fields() {
+        let docs = [Document {
+            name: "sample".into(),
+            description: "知识".into(),
+            ..Default::default()
+        }];
+        let index = Index::new(&docs).with_localizations(&["知识 关系图 关系 项目".into()]);
+        assert!(
+            index
+                .search_localized("查询知识项目", None, true)
+                .is_empty()
+        );
+        assert!(index.search_localized("关系图", None, true).is_empty());
+        assert!(
+            index
+                .search_localized("知识项目关系", None, false)
+                .is_empty()
+        );
+        assert_eq!(index.search_localized("知识项目关系", None, true)[0].0, 0);
+        assert_eq!(docs[0].passages(), ["sample 知识"]);
+    }
 
     #[test]
     fn fields_and_expansions_retrieve_independently() {

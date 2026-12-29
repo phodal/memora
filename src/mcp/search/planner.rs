@@ -27,14 +27,14 @@ impl Index {
         let lower = query.to_ascii_lowercase();
         let clean = without_assignments(&lower, &self.numeric);
         let task = before_exclusions(&clean);
-        let mut names = self.lookup(&clean).names;
+        let mut names = self.lookup(&clean, self.local_preload).names;
         let Some(&first) = names.first() else {
             return names;
         };
         let planner = &self.planner;
         if let Some((head, _)) = split_steps(task) {
             if planner.reads.contains(first)
-                && let Some(&prior) = self.lookup(head).names.first()
+                && let Some(&prior) = self.lookup(head, self.local_preload).names.first()
                 && prior != first
                 && planner.reads.contains(prior)
             {
