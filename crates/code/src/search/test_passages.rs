@@ -229,17 +229,30 @@ fn test_in_evidence_list(prose: &str) -> bool {
     let mut test_item = false;
     let mut coordinated = false;
     while !rest.is_empty() {
+        let start = lower.len() - rest.len();
         let (len, tag) = intent::token(rest);
         let word = &rest[..len];
         rest = &rest[len..];
         if tag == "test" {
             // Test-first requests and lists of test categories can have
             // their own conjunctions. Keep ambiguous plural requests scoped.
-            let prefix = &lower[..lower.len() - rest.len() - word.len()];
+            let prefix = lower[..start].trim_end();
+            let suffix = rest.trim_start();
+            // When a coordinated phrase immediately follows the noun
+            // ("测试及其断言", "test and its assertions"), the test itself
+            // is the target. A prepositional phrase can end in "the test".
+            let test_subject = !suffix.is_empty()
+                && intent::token(suffix).1 == "cc"
+                && !prefix
+                    .split_whitespace()
+                    .rev()
+                    .find(|w| !matches!(*w, "a" | "the"))
+                    .is_some_and(|w| intent::token(w).1 == "adp");
             if !earlier_item
                 || test_item
                 || word == "tests"
-                || prefix.trim_end().ends_with('的')
+                || test_subject
+                || prefix.ends_with('的')
                 || rest.starts_with('并')
             {
                 return false;
@@ -253,7 +266,10 @@ fn test_in_evidence_list(prose: &str) -> bool {
                 coordinated = true;
             }
             if word.starts_with(['.', ';', '。', '；', '?', '？', '\n'])
-                || matches!(word, "that" | "where" | "which" | "for" | "covering")
+                || matches!(
+                    word,
+                    "that" | "where" | "which" | "for" | "with" | "covering"
+                )
             {
                 return coordinated;
             }
@@ -267,9 +283,8 @@ fn test_in_evidence_list(prose: &str) -> bool {
                 "," | "，" => {
                     // A parenthetical such as "Show me, in the test, ..."
                     // does not name a first field.
-                    if let Some(start) = list_start {
-                        let end = lower.len() - rest.len() - word.len();
-                        earlier_item = !matches!(lower[start..end].trim(), "" | "me" | "us");
+                    if let Some(first) = list_start {
+                        earlier_item = !matches!(lower[first..start].trim(), "" | "me" | "us");
                     }
                 }
                 // A conjunction before the test can finish a list of
@@ -348,6 +363,8 @@ mod tests {
             "Show the unit, integration or regression test verifying retries and backoff.",
             "Show me, in the retry test, the input and expected result.",
             "定位验证连接、重试的测试并返回文件和行号。",
+            "列出单元、集成测试及其断言。",
+            "Show unit, integration test cases with empty keys and values.",
             "不要看实现，只看测试。",
         ] {
             assert!(!super::test_in_evidence_list(q), "{q}");
