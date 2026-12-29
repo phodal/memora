@@ -47,13 +47,17 @@ def settle():
 """
 
 
-def run(binary, prompt, expected, port, focus=False):
+def run(binary, prompt, expected, port, focus=False, *, files=None, observe=None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         repo = root / 'billing'
         repo.mkdir()
-        (repo / 'ledger.py').write_text(SOURCE)
-        for command in [('init', '-q'), ('add', 'ledger.py'), ('commit', '-qm', 'Create billing helpers')]:
+        files = files or {"ledger.py": SOURCE.encode()}
+        for name, content in files.items():
+            target = repo / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        for command in [('init', '-q'), ('add', '-f', '.'), ('commit', '-qm', 'Create billing helpers')]:
             subprocess.run(['git', '-c', 'user.email=lab@example.invalid', '-c', 'user.name=Lab',
                             '-c', 'commit.gpgsign=false', *command], cwd=repo, check=True)
         home = root / 'home'
@@ -83,8 +87,14 @@ def run(binary, prompt, expected, port, focus=False):
             result = subprocess.run(['/usr/bin/sandbox-exec', '-p', SANDBOX, shutil.which('opencode'),
                                      'run', '--format', 'json', '-m', model, prompt], cwd=repo,
                                     env=env, capture_output=True, text=True, timeout=90)
-        except subprocess.TimeoutExpired:
-            return 'timeout', '', 0, 0, 0, 90
+        except subprocess.TimeoutExpired as exc:
+            if observe is None:
+                return 'timeout', '', 0, 0, 0, 90
+            result = exc
+        seconds = round(time.monotonic()-start, 2)
+        assert all((repo / name).read_bytes() == content for name, content in files.items())
+        if observe is not None:
+            return observe(result, seconds)
         calls, answers, business, rounds = [], [], [], 0
         for line in result.stdout.splitlines():
             if not line.startswith('{'):
@@ -105,7 +115,6 @@ def run(binary, prompt, expected, port, focus=False):
                 answers.append(part['text'])
             elif event['type'] == 'error':
                 calls.append('ERROR')
-        assert (repo / 'ledger.py').read_text() == SOURCE
         text = ' '.join(' '.join(answers).replace(tmp, '$RUN').split())
         first = bool(business and business[0][0])
         strict = expected in text and 'ledger.py' in text and any(x and y for x, y in business)
