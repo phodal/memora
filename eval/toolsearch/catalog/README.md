@@ -2,6 +2,8 @@
 
 [Issue #287](https://github.com/phodal/memora/issues/287) compares release binaries built with the same Cargo flags at `2a0e545a` and `22e38ed7`. The downstream memory and code implementations are held fixed. Discovery uses stdio without model expansion, embeddings, feedback or reranking.
 
+For the expanded 180-session English study, see [paired results, prior regressions and empty-answer diagnostics](english.md). The experiment remained opt-in.
+
 ## Reproduce
 
 Build each revision in a separate checkout with `cargo build --release --locked --bin memora`. From the candidate repo root set `BASE` and `NEW` to absolute binary paths. The replay needs Python with tiktoken 0.14 and the cached cl100k_base vocabulary.

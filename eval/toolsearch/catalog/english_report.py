@@ -50,6 +50,29 @@ def silent(group):
     )
 
 
+def failure(row):
+    if row["strict"] == "1":
+        return "pass"
+    if row["timeout"] == "1" or row["errors"]:
+        return "execution_error"
+    if row["empty"] == "1":
+        return "silent_with_evidence" if row["evidence"] == "1" else "silent_without_evidence"
+    if row["evidence"] == "0":
+        return "text_without_evidence"
+    if row["has_answer"] == "0":
+        return "missing_value"
+    return "missing_file"
+
+
+def failed_read_before_provider(row):
+    for call in row["calls"].split(","):
+        if call in ("code_context", "code_task"):
+            return False
+        if call == "code_read!":
+            return True
+    return False
+
+
 def report(directory):
     rows = indexed(directory / "english-traces.tsv")
     catalogs = indexed(directory / "english-catalogs.tsv")
@@ -83,8 +106,17 @@ def report(directory):
             totals = {key: sum(int(r[key]) for r in group) for key in metrics}
             print(arm, totals, "tool failures", sum(int(r["failed_tools"]) > 0 for r in group))
             print("empty/steps/last output tokens/evidence/failed tool", silent(group))
+            print("outcome buckets", Counter(failure(r) for r in group))
+            print(
+                "failed read before a completed handle provider",
+                sum(map(failed_read_before_provider, group)),
+            )
+            print(
+                "starts/silent/missing terminal text",
+                Counter((r["starts"], r["empty"], r["final_empty"]) for r in group),
+            )
         for a, b in (("main", "default"), ("default", "focus"), ("main", "focus")):
-            for metric in ("strict", "empty"):
+            for metric in ("first_evidence", "strict", "empty"):
                 pair(rows, ids, a, b, metric)
     for group in [
         changed,
