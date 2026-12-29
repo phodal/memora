@@ -784,3 +784,116 @@ fn withheld_top_ranked_memory_frees_budget_for_current_alternative() -> Result<(
     assert!(after.bytes <= req.budget, "{after:?}");
     Ok(())
 }
+
+fn dependency_fixture() -> Result<(tempfile::TempDir, MemoraService, i64)> {
+    let dir = tempfile::tempdir()?;
+    init_repo(
+        dir.path(),
+        "mod policy;\nuse policy::days;\nfn retry() -> i32 { window() }\nfn window()->i32 { days() }\n",
+    );
+    fs::write(dir.path().join("policy.rs"), "pub fn days()->i32 { 7 }\n")?;
+    git(dir.path(), &["add", "policy.rs"]);
+    let mut service = MemoraService::open(dir.path().join("lab.db"), dir.path())?;
+    let id = approve(&mut service, "The payment retry window is seven days.", 10)?;
+    bind_retry(&service, id)?;
+    Ok((dir, service, id))
+}
+
+#[test]
+fn dependency_confirmation_is_atomic_owned_and_revision_checked() -> Result<()> {
+    use memora_runtime::dependencies::review;
+    let (dir, mut service, id) = dependency_fixture()?;
+    let initial = review(&service, id, 20, None, &[], &[])?;
+    assert_eq!(initial.suggestions.len(), 2, "{initial:?}");
+    assert_eq!(service.loci(id)?.len(), 1);
+    let ids = initial
+        .suggestions
+        .iter()
+        .map(|s| s.locus.stable_id.clone())
+        .collect::<Vec<_>>();
+    let token = Some(initial.revision.as_str());
+    let other = tempfile::tempdir()?;
+    let wrong = MemoraService::open(dir.path().join("lab.db"), other.path())?;
+    assert!(review(&wrong, id, 20, None, &[], &[]).is_err());
+    assert!(
+        review(
+            &service,
+            id,
+            20,
+            token,
+            &[ids[0].clone(), "unknown".into()],
+            &[]
+        )
+        .is_err()
+    );
+    assert_eq!(service.loci(id)?.len(), 1);
+    fs::write(dir.path().join("policy.rs"), "pub fn days()->i32 { 8 }\n")?;
+    assert!(review(&service, id, 20, token, &ids, &[]).is_err());
+    fs::write(dir.path().join("policy.rs"), "pub fn days()->i32 { 7 }\n")?;
+    let saved = review(&service, id, 20, token, &ids, &[])?;
+    assert_eq!(saved.confirmed.len(), 2);
+    assert_eq!(service.loci(id)?.len(), 3);
+    assert!(review(&service, id, 20, token, &ids, &[]).is_err());
+    let removed = review(&service, id, 20, Some(&saved.revision), &[], &ids[..1])?;
+    assert_eq!(removed.confirmed.len(), 1);
+    assert_eq!(service.loci(id)?.len(), 2);
+    service.bind_locus(id, &initial.suggestions[1].locus)?;
+    let rebound = review(&service, id, 20, None, &[], &[])?;
+    assert!(rebound.confirmed.is_empty());
+    assert!(review(&service, id, 20, Some(&rebound.revision), &[], &ids[1..]).is_err());
+    assert_eq!(service.loci(id)?.len(), 2);
+    service.review(id, Review::Revoke, "local", 22)?;
+    assert!(review(&service, id, 23, Some(&rebound.revision), &ids[..1], &[]).is_err());
+    Ok(())
+}
+
+#[test]
+fn confirmed_dependency_follows_live_edits_recovery_visibility_and_revocation() -> Result<()> {
+    use memora_runtime::dependencies::review;
+    let (dir, mut service, id) = dependency_fixture()?;
+    let policy = dir.path().join("policy.rs");
+    let rule = approve(
+        &mut service,
+        "Payment retry requires a second reviewer.",
+        14,
+    )?;
+    let plan = review(&service, id, 20, None, &[], &[])?;
+    let selected = plan
+        .suggestions
+        .iter()
+        .find(|s| s.locus.path == "policy.rs")
+        .expect("two-hop import");
+    let ids = std::slice::from_ref(&selected.locus.stable_id);
+    review(&service, id, 20, Some(&plan.revision), ids, &[])?;
+    let check = |expected: bool| -> Result<()> {
+        let recall = service.recall(&ContextRequest::new("payment retry", 4096), 21)?;
+        assert_eq!(recall.selected.contains(&id), expected, "{recall:?}");
+        assert!(recall.selected.contains(&rule));
+        let pack = service.context_pack(&memora_context::PackRequest::new("payment retry"), 21)?;
+        assert_eq!(
+            pack.memory_context.iter().any(|m| m.id == id),
+            expected,
+            "{pack:?}"
+        );
+        let hook = service.hook_pre_edit(r#"{"tool_input":{"file_path":"retry.rs"}}"#, 21);
+        assert_eq!(hook.text.contains("seven days"), expected, "{}", hook.text);
+        Ok(())
+    };
+    check(true)?;
+    fs::write(&policy, "pub fn days()->i32 { 9 }\n")?;
+    check(false)?;
+    fs::write(&policy, "pub fn days()->i32 { 7 }\nfn other(){}\n")?;
+    check(true)?;
+    fs::write(dir.path().join(".gitignore"), "policy.rs\n")?;
+    check(false)?;
+    fs::remove_file(dir.path().join(".gitignore"))?;
+    check(true)?;
+    service.review(id, Review::Revoke, "local", 22)?;
+    assert!(
+        !service
+            .recall(&ContextRequest::new("payment retry", 4096), 23)?
+            .selected
+            .contains(&id)
+    );
+    Ok(())
+}

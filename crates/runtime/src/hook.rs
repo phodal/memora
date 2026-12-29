@@ -138,8 +138,6 @@ fn run_inner(
         }
         if matches!(applicability, Some(memora_memory::Applicability::Unchecked)) {
             line.push_str(" (code applicability unchecked)");
-        } else if matches!(applicability, Some(memora_memory::Applicability::Uncertain)) {
-            line.push_str(" (code applicability uncertain)");
         }
         let tokens = token_count(&line);
         if used + tokens > DEFAULT_TOKEN_BUDGET {

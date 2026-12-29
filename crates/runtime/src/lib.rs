@@ -18,6 +18,8 @@ mod connect;
 #[cfg(feature = "workbench")]
 mod context;
 #[cfg(feature = "code")]
+pub mod dependencies;
+#[cfg(feature = "code")]
 mod discovery;
 #[cfg(feature = "workbench")]
 mod host;
@@ -485,7 +487,7 @@ impl MemoraService {
                     evaluated
                 }
             };
-            if applicability != memora_memory::Applicability::Stale {
+            if !applicability.withheld_from_default_recall() {
                 current.push(anchor);
             }
         }

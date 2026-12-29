@@ -209,6 +209,25 @@ pub fn indexed_markdown(project: &Path, path: &str, expected: &str) -> Result<Op
     Ok(read(project, path)?.filter(|src| digest(src) == expected))
 }
 
+/// Recheck the current access scope before serving code-backed rules.
+/// Edits are allowed here; each locus still undergoes symbol drift detection.
+pub fn anchors_visible<'a>(project: &Path, paths: impl Iterator<Item = &'a str>) -> Result<bool> {
+    let Some((tracked, _)) = tree::visible(project, true)? else {
+        return Ok(false);
+    };
+    let visible = tracked
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+    for path in paths.collect::<std::collections::BTreeSet<_>>() {
+        if !visible.contains(path)
+            || read(project, path)?.is_none_or(|s| memora_storage::sensitive(&s))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Explicit offline previews only. Check visibility again and require the
 /// exact indexed bytes. Do not return a whole file or a sensitive source.
 pub fn indexed_source_lines<'a>(

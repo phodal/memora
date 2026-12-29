@@ -222,3 +222,19 @@ CREATE TABLE IF NOT EXISTS comparison_suggestion(
  advice TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
  created_at INTEGER NOT NULL, decided_at INTEGER, result INTEGER,
  UNIQUE(project,pair,target,digest));
+
+-- A dependency is an ordinary locus with removable, reviewer-owned provenance.
+-- Existing manual rows are never adopted by this table.
+CREATE TABLE IF NOT EXISTS memory_dependency(
+ memory_id INTEGER NOT NULL, path TEXT NOT NULL, stable_id TEXT NOT NULL,
+ symbol_name TEXT NOT NULL, origin TEXT NOT NULL, relation TEXT NOT NULL,
+ actor TEXT NOT NULL, revision TEXT NOT NULL, confirmed_at INTEGER NOT NULL,
+ PRIMARY KEY(memory_id,stable_id),
+ FOREIGN KEY(memory_id,path,stable_id,symbol_name)
+ REFERENCES memory_locus(memory_id,path,stable_id,symbol_name) ON DELETE CASCADE);
+-- An explicit manual rebind takes ownership even when the bytes are unchanged.
+CREATE TRIGGER IF NOT EXISTS dependency_manual_override AFTER UPDATE ON memory_locus
+BEGIN
+ DELETE FROM memory_dependency WHERE memory_id=old.memory_id AND path=old.path
+ AND stable_id=old.stable_id AND symbol_name=old.symbol_name;
+END;

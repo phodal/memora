@@ -51,9 +51,9 @@ impl Applicability {
         }
     }
 
-    /// Default recall and hook injection withhold stale code-bound memories.
+    /// Default recall and hook injection withhold stale and unverifiable code-bound memories.
     pub fn withheld_from_default_recall(self) -> bool {
-        matches!(self, Self::Stale)
+        matches!(self, Self::Stale | Self::Uncertain)
     }
 }
 

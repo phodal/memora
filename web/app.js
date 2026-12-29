@@ -368,6 +368,48 @@ function sessionView(session) {
     ${session.closing.length ? '<h3>会话末尾</h3>' + session.closing.map(m => message(m, false)).join('') : ''}
     </section>`;
 }
+function dependencyReview(panel, id, scope, plan) {
+  const reasons = {
+    direct_control_call: '直接调用，涉及返回值或条件',
+    indirect_control_call: '间接调用，涉及返回值或条件',
+    direct_call: '直接调用',
+    indirect_call: '间接调用',
+    relative_import_match: '相对导入推断，需核对',
+    imported_module_claim_match: '仅导入模块词项吻合，未证实调用关系',
+  };
+  const row = (item, op) => {
+    const source = op === 'remove'
+      ? '已确认，勾选后移除'
+      : esc(reasons[item.relation]) + ' · ' + esc(item.caller_path) + '#' + item.line + ' · 置信度 ' + Math.round(item.confidence * 100) + '%';
+    return `<p><label><input type="checkbox" name="${op}" value="${esc(item.stable_id)}">
+      <b>${esc(item.symbol_name)}</b> · ${esc(item.path)}<br><small>${source}</small></label></p>`;
+  };
+  const heading = plan.confirmed.length ? '已确认依赖' : '仅入口';
+  panel.innerHTML = `<h3>代码核对范围 · ${heading}</h3>
+    ${plan.entries.map(e => `<p>入口 · ${esc(e.path)} ${esc(e.symbol_name)}</p>`).join('')}
+    ${plan.confirmed.map(e => row(e, 'remove')).join('')}
+    ${plan.suggestions.length ? '<p>勾选要一同核对的依赖。依赖变更时将暂停提供这条记忆。</p>' : ''}
+    ${plan.suggestions.map(e => row(e, 'select')).join('')}
+    ${plan.gaps.length ? '<p>部分调用未能解析或建议不可用。请检查当前工作树与索引。</p>' : ''}
+    ${plan.confirmed.length + plan.suggestions.length ? '<button class="secondary" disabled>确认变更</button>' : ''}`;
+  const apply = panel.querySelector('button');
+  if (!apply) return;
+  panel.onchange = () => { apply.disabled = !panel.querySelector(':checked'); };
+  apply.onclick = async () => {
+    const chosen = name => Array.from(panel.querySelectorAll('input[name="' + name + '"]:checked'), el => el.value);
+    apply.disabled = true;
+    try {
+      const next = await api('dependencies', {
+        id, confirm: plan.revision, select: chosen('select'), remove: chosen('remove'),
+      }, scope);
+      if (panel.isConnected) dependencyReview(panel, id, scope, next);
+    } catch (error) {
+      panel.textContent = '未保存。请重新打开本条记忆，核对当前版本。';
+      showError(error);
+    }
+  };
+}
+
 async function openDetail(id, focus, turn) {
   const seq = ++detailSeq;
   const d = await api('detail', { id, occurrence: turn });
@@ -404,6 +446,7 @@ async function openDetail(id, focus, turn) {
   ${m.valid_until ? `<p>有效期至 ${time(m.valid_until)}</p>` : ''}
   ${conflict ? '<p class="error">当前版本有冲突，请核对关联记忆后再处理。</p>' : ''}
   ${related.length ? `<div>关联记忆 ${related.map((i) => `<button class="link" data-related="${i}">#${i}</button>`).join('')}</div>` : ''}
+  ${d.has_loci && (active || pending) ? '<div id="dependencyReview"><button class="secondary">检查代码依赖</button></div>' : ''}
   <h3>来源追溯 · ${d.evidence.length}</h3>
   <div class="sourceBlock">${d.evidence.map(evidence).join('')}</div>
   <h3>审核记录</h3>
@@ -425,6 +468,16 @@ async function openDetail(id, focus, turn) {
     const hit = detail.querySelector('.sessionMessage.current');
     const top = hit.getBoundingClientRect().top - body.getBoundingClientRect().top;
     if (top > body.clientHeight * 0.6) body.scrollTop = top - body.clientHeight * 0.2;
+  }
+  const panel = $('dependencyReview');
+  if (panel) {
+    const scope = projectId;
+    panel.querySelector('button').onclick = async () => {
+      try {
+        const plan = await api('dependencies', { id }, scope);
+        if (panel.isConnected) dependencyReview(panel, id, scope, plan);
+      } catch (error) { showError(error); }
+    };
   }
   $('copyBody').onclick = () => copy(m.content);
   if ($('back')) $('back').onclick = () => $('inbox').classList.remove('reading');

@@ -500,6 +500,20 @@ pub(super) enum Command {
         #[arg(long)]
         all: bool,
     },
+    /// Preview dependencies of existing memory anchors, or apply an explicit selection.
+    #[cfg(feature = "code")]
+    Dependencies {
+        id: i64,
+        /// Preview revision. Required for any mutation.
+        #[arg(long)]
+        confirm: Option<String>,
+        /// Stable ID from this preview. Repeat to select multiple dependencies.
+        #[arg(long, requires = "confirm")]
+        select: Vec<String>,
+        /// Release a previously confirmed dependency by stable ID.
+        #[arg(long, requires = "confirm")]
+        remove: Vec<String>,
+    },
     /// Bind an optional code locus to a memory record.
     Locus {
         id: i64,

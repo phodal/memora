@@ -194,6 +194,14 @@ pub enum Command {
         id: i64,
         occurrence: Option<i64>,
     },
+    Dependencies {
+        id: i64,
+        confirm: Option<String>,
+        #[serde(default)]
+        select: Vec<String>,
+        #[serde(default)]
+        remove: Vec<String>,
+    },
     Review {
         id: i64,
         action: Review,
@@ -513,6 +521,8 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
         Command::Detail { id, occurrence } => {
             let mut detail = serde_json::to_value(store.explain(id, now)?)?;
             detail["source_refs"] = json!(store.source_refs(id)?);
+            detail["has_loci"] =
+                json!(store.owned_memory(id, now).is_ok() && !store.loci(id)?.is_empty());
             if let Some(key) = occurrence {
                 let window = ContextEngine::for_store(store).session_window(key, 3, 4)?;
                 ensure!(
@@ -523,6 +533,19 @@ pub(crate) fn handle(store: &mut MemoryStore, command: Command, now: i64) -> Res
             }
             detail
         }
+        Command::Dependencies {
+            id,
+            confirm,
+            select,
+            remove,
+        } => serde_json::to_value(crate::dependencies::review(
+            store,
+            id,
+            now,
+            confirm.as_deref(),
+            &select,
+            &remove,
+        )?)?,
         Command::Review { id, action } => json!({"state":store.review(id,action,"local",now)?}),
         Command::Suggest {
             ids,

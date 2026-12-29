@@ -778,6 +778,20 @@ fn main() -> Result<()> {
             !all,
             t,
         )?),
+        #[cfg(feature = "code")]
+        Command::Dependencies {
+            id,
+            confirm,
+            select,
+            remove,
+        } => output(memora::runtime::dependencies::review(
+            service.store(),
+            id,
+            t,
+            confirm.as_deref(),
+            &select,
+            &remove,
+        )?),
         Command::Locus {
             id,
             path,

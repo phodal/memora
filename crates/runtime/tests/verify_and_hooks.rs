@@ -631,3 +631,36 @@ fn recall_without_code_feature_still_returns_selected() -> Result<()> {
     assert_eq!(context.selected, [id]);
     Ok(())
 }
+
+#[cfg(not(feature = "code"))]
+#[test]
+fn confirmed_dependency_requires_code_even_if_bytes_match() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::write(dir.path().join("billing.py"), "def fee(): return 7\n")?;
+    let mut service = MemoraService::open(":memory:", dir.path())?;
+    let id = service.propose(
+        "local",
+        proposal(Kind::Decision, "The billing fee is seven"),
+        1,
+    )?;
+    service.review(id, Review::Approve, "local", 2)?;
+    service.bind_locus(
+        id,
+        &CodeLocus {
+            path: "billing.py".into(),
+            symbol_name: "fee".into(),
+            stable_id: "method".into(),
+            ..Default::default()
+        },
+    )?;
+    let request = memora_context::ContextRequest::new("billing fee", 4096);
+    assert_eq!(service.recall(&request, 3)?.selected, [id]);
+    // Simulate a database written by a full build.
+    service.connection().execute(
+        "INSERT INTO memory_dependency VALUES(?,'billing.py','method','fee','entry','direct_call','local','revision',4)",
+        [id])?;
+    let recall = service.recall(&request, 5)?;
+    assert!(recall.withheld.contains(&id));
+    assert!(!recall.text.contains("seven"));
+    Ok(())
+}

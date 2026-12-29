@@ -1,6 +1,6 @@
 //! Evaluate working-tree applicability separately from review state.
 use crate::MemoraService;
-use crate::drift::detect_locus;
+
 use anyhow::Result;
 use memora_memory::{Applicability, CheckedLocus, MemoryApplicability, State};
 use std::collections::HashMap;
@@ -8,72 +8,7 @@ use std::collections::HashMap;
 pub fn evaluate(service: &MemoraService, id: i64, now: i64) -> Result<MemoryApplicability> {
     let memory = service.store().explain(id, now)?.memory;
     let review_state = review_state_name(memory.state);
-    let loci = service.loci(id)?;
-    if loci.is_empty() {
-        return Ok(MemoryApplicability::unchecked(id, review_state));
-    }
-    let mut checked = Vec::new();
-    let mut unchecked = Vec::new();
-    let mut stale = Vec::new();
-    let mut saw_stale = false;
-    let mut saw_uncertain = false;
-    let mut saw_current = false;
-    for locus in loci {
-        let hint = detect_locus(service, &locus)?;
-        checked.push(CheckedLocus {
-            path: hint.path.clone(),
-            stable_id: hint.stable_id.clone(),
-            symbol_name: hint.symbol_name.clone(),
-            kind: hint.kind.clone(),
-        });
-        match hint.kind.as_str() {
-            "current" => saw_current = true,
-            "unverifiable" => {
-                saw_uncertain = true;
-                unchecked.push(format!(
-                    "{} could not be verified against the current working tree",
-                    locus_label(&locus.path, &locus.symbol_name)
-                ));
-            }
-            other => {
-                saw_stale = true;
-                stale.push(format!(
-                    "{} is {other}",
-                    locus_label(&locus.path, &locus.symbol_name)
-                ));
-            }
-        }
-    }
-    let (applicability, reason) = if saw_stale {
-        (
-            Applicability::Stale,
-            "anchored code evidence no longer matches the current working tree".into(),
-        )
-    } else if saw_uncertain {
-        (
-            Applicability::Uncertain,
-            "one or more code anchors could not be fully checked".into(),
-        )
-    } else if saw_current {
-        (
-            Applicability::Current,
-            "checked code anchors match the current working tree".into(),
-        )
-    } else {
-        (
-            Applicability::Uncertain,
-            "code anchors were present but none could be confirmed current".into(),
-        )
-    };
-    Ok(MemoryApplicability {
-        id,
-        review_state,
-        applicability,
-        reason,
-        checked,
-        unchecked,
-        stale,
-    })
+    assess(service.connection(), service.project(), id, review_state)
 }
 
 pub fn stale_ids_at(
@@ -126,9 +61,46 @@ fn evaluate_scoped(
         rusqlite::params![project, now, id],
         |row| row.get(0),
     )?;
+    assess(db, project, id, review_state)
+}
+
+fn assess(
+    db: &rusqlite::Connection,
+    project: &str,
+    id: i64,
+    review_state: String,
+) -> Result<MemoryApplicability> {
     let loci = load_loci(db, id)?;
     if loci.is_empty() {
         return Ok(MemoryApplicability::unchecked(id, review_state));
+    }
+    if db.table_exists(None, "memory_dependency")?
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_dependency WHERE memory_id=?)",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        #[cfg(feature = "code")]
+        let allowed = memora_code::anchors_visible(
+            std::path::Path::new(project),
+            loci.iter().map(|l| l.path.as_str()),
+        )
+        .unwrap_or(false);
+        #[cfg(not(feature = "code"))]
+        let allowed = false;
+        if !allowed {
+            let reason = "cannot verify dependency visibility; restore tracked inputs and reindex"
+                .to_owned();
+            return Ok(MemoryApplicability {
+                id,
+                review_state,
+                applicability: Applicability::Uncertain,
+                unchecked: vec![reason.clone()],
+                reason,
+                ..Default::default()
+            });
+        }
     }
     let mut checked = Vec::new();
     let mut unchecked = Vec::new();
@@ -165,12 +137,12 @@ fn evaluate_scoped(
     let (applicability, reason) = if saw_stale {
         (
             Applicability::Stale,
-            "anchored code evidence no longer matches the current working tree".into(),
+            "anchored code evidence no longer matches the current working tree. Review the changed anchors before rebinding".into(),
         )
     } else if saw_uncertain {
         (
             Applicability::Uncertain,
-            "one or more code anchors could not be fully checked".into(),
+            "one or more code anchors could not be fully checked. Restore the source or refresh the code index".into(),
         )
     } else if saw_current {
         (
