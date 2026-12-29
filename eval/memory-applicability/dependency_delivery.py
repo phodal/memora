@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -53,7 +54,15 @@ def run(root, binary):
             assert all((fact in t) == expect and rule in t for t in texts), texts
 
         check("before", True)
-        (linked / "policy.py").write_text("def days(): return 8\n")
+        # Simulate a failed refresh while the previous index remains readable.
+        with sqlite3.connect(root / "db") as db:
+            for op in ("INSERT", "UPDATE", "DELETE"):
+                db.execute(f"CREATE TRIGGER fail_{op} BEFORE {op} ON code_file "
+                           "BEGIN SELECT RAISE(ABORT, 'index unavailable'); END")
+            (linked / "policy.py").write_text("def days(): return 8\n")
+            check("refresh_failed", False)
+            for op in ("INSERT", "UPDATE", "DELETE"):
+                db.execute(f"DROP TRIGGER fail_{op}")
         check("changed", False)
         assert fact in cli(main, "recall", "payment")["text"]
         git(linked, "restore", "policy.py")

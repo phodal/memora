@@ -108,9 +108,15 @@ fn column_ready(db: &Connection, column: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn load_symbols(db: &Connection, project: &str) -> Result<Vec<LiveSymbol>> {
+// Take the anchored file digest from the same SQLite snapshot as its symbols.
+// A failed or concurrent refresh can leave an older symbol table readable.
+fn load_symbols(
+    db: &Connection,
+    project: &str,
+    anchor: &str,
+) -> Result<(Vec<LiveSymbol>, Option<String>)> {
     if !table_ready(db) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     }
     let stable = if column_ready(db, "stable_id") {
         "COALESCE(s.stable_id,'')"
@@ -128,12 +134,17 @@ fn load_symbols(db: &Connection, project: &str) -> Result<Vec<LiveSymbol>> {
         "''"
     };
     let mut stmt = db.prepare(&format!(
-        "SELECT f.path,s.name,s.qualified,{stable},{signature},{body}
+        "SELECT f.path,s.name,s.qualified,{stable},{signature},{body},f.digest
          FROM code_symbol s JOIN code_file f ON f.id=s.file WHERE f.project=?"
     ))?;
+    let mut digest = None;
     let rows = stmt.query_map([project], |r| {
+        let path: String = r.get(0)?;
+        if digest.is_none() && path == anchor {
+            digest = Some(r.get(6)?);
+        }
         Ok(LiveSymbol {
-            path: r.get(0)?,
+            path,
             name: r.get(1)?,
             qualified: r.get(2)?,
             stable_id: r.get(3)?,
@@ -141,7 +152,7 @@ fn load_symbols(db: &Connection, project: &str) -> Result<Vec<LiveSymbol>> {
             body_hash: r.get(5)?,
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    Ok((rows.collect::<rusqlite::Result<Vec<_>>>()?, digest))
 }
 
 fn indexed_digest(db: &Connection, project: &str, path: &str) -> Result<Option<String>> {
@@ -199,7 +210,7 @@ pub fn detect(db: &Connection, project: &str, locus: &LocusRef) -> Result<DriftH
     }
     let live_bytes = read_worktree_bytes(project, &locus.path);
     if live_bytes.is_none() {
-        let symbols = load_symbols(db, project)?;
+        let (symbols, _) = load_symbols(db, project, &locus.path)?;
         if let Some(found) = find_moved_or_renamed(&symbols, locus, project)
             && read_worktree_bytes(project, &found.path).is_some()
             && (found.path != locus.path || !names_match(found, locus))
@@ -218,7 +229,7 @@ pub fn detect(db: &Connection, project: &str, locus: &LocusRef) -> Result<DriftH
         return Ok(hint);
     }
     let live_digest = file_digest_bytes(live_bytes.as_ref().unwrap());
-    let symbols = load_symbols(db, project)?;
+    let (symbols, snapshot) = load_symbols(db, project, &locus.path)?;
     if !parsed || (locus.stable_id.is_empty() && locus.symbol_name.is_empty()) {
         if !locus.file_digest.is_empty() && !digest_matches(&locus.file_digest, &live_digest) {
             hint.kind = DriftKind::BodyChanged;
@@ -228,6 +239,11 @@ pub fn detect(db: &Connection, project: &str, locus: &LocusRef) -> Result<DriftH
         {
             hint.kind = DriftKind::BodyChanged;
         }
+        return Ok(hint);
+    }
+
+    if snapshot.is_some_and(|digest| !digest_matches(&digest, &live_digest)) {
+        hint.kind = DriftKind::Unverifiable;
         return Ok(hint);
     }
 

@@ -488,3 +488,27 @@ fn python_retry_does_not_relax_file_or_other_language_anchors() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn unreadable_refresh_cannot_certify_an_old_symbol() -> Result<()> {
+    let (tmp, db, project) = repo("fn limit() -> u32 { 7 }\n")?;
+    let anchor = locus(&project, &db, "limit")?;
+    let path = tmp.path().join("lib.rs");
+    db.execute_batch("PRAGMA query_only = ON;")?;
+    fs::write(&path, "fn limit() -> u32 { 12 }\n")?;
+    assert_eq!(
+        detect_drift(&db, &project, &anchor)?.kind,
+        DriftKind::Unverifiable
+    );
+    db.execute_batch("PRAGMA query_only = OFF;")?;
+    assert_eq!(
+        detect_drift(&db, &project, &anchor)?.kind,
+        DriftKind::BodyChanged
+    );
+    fs::write(&path, "fn limit() -> u32 { 7 }\n")?;
+    assert_eq!(
+        detect_drift(&db, &project, &anchor)?.kind,
+        DriftKind::Current
+    );
+    Ok(())
+}

@@ -54,7 +54,9 @@ The Python leading-comment control previously failed in every arm. Rechecking th
 
 A separate mutation check on boltons `992a58c1` ran six strutils.py functions (slugify, unit_len, escape_shell_args, int_ranges_from_int_list, complement_int_list, cardinalize). Replacing a helper return changed each observed result. Entry-only delivered 6/6 obsolete facts, mechanical acceptance delivered 0/6. Both retained all six controls after an unrelated edit to camel2under and after restoration. These are injected edits in one real source file. Broader independent changes and reviewer time remain unmeasured.
 
-The delivery probe keeps a real MCP stdio connection open across edits in a linked Git worktree. It checks CLI, MCP and pre-edit hook output independently, including ignored files, recovery, revocation and a separate approved team rule with suggestions disabled.
+The delivery probe keeps a real MCP stdio connection open across edits in a linked Git worktree. It checks CLI, MCP and pre-edit hook output independently, including failed index writes, ignored files, recovery, revocation and a separate approved team rule with suggestions disabled.
+
+To reproduce a failed refresh the probe rejects writes to the temporary index while leaving previous rows readable. After the helper changes, all three channels must withhold the obsolete fact and keep the independent rule. The drift check reads the file digest and symbol rows from the same SQLite snapshot. If the source and snapshot disagree, the symbol is unverifiable until the index catches up or the original file is restored.
 
 ### Five-repository Python mutation stress test
 
