@@ -1,5 +1,0 @@
-repo	github	revision	scope
-Agentless	OpenAutoCoder/Agentless	5ce5888b9f149beaace393957a55ea8ee46c9f71	agentless
-graphiti	getzep/graphiti	736cc2a1bf96a375242c94d2642b5ecb1b1fe1e2	graphiti_core
-mem0	mem0ai/mem0	cae3d8cda89437863e047a311688d7f44cceef60	cli/python/src/mem0_cli
-graphify	Graphify-Labs/graphify	05849b4d4fca94a4cba8b70501346720246106ed	graphify
