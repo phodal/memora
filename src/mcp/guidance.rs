@@ -82,10 +82,10 @@ fn code_only_usage(tool: &Tool) -> Option<String> {
 pub(super) fn task_inputs(tool: &mut Tool) {
     let hint = match tool.name.as_ref() {
         "code.read" => {
-            "Requires a handle returned by code.context or code.task on this connection. A file path, symbol or search result is not a handle. Continue at next_offset. Rerun the original query if stale."
+            "Read missing source only with a handle from code.context or code.task on this connection. Never pass paths or symbols as handles. Continue at next_offset. Refresh stale handles with the original query."
         }
         "code.search" => {
-            "Find Git project definitions and source excerpts by symbol or keywords. For one named symbol pass its exact identifier as query. Results are excerpts, not handles."
+            "Find Git definitions and source excerpts by exact identifier or keywords. Results include paths, not read handles. When the excerpt answers the question, cite its path and finish without another lookup."
         }
         _ => return,
     };
