@@ -388,3 +388,103 @@ fn signature_only_anchor_still_uses_file_digest() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn python_drift_only_discounts_inert_function_edits() -> Result<()> {
+    let (dir, db, project) = repo("fn unrelated() {}")?;
+    let path = dir.path().join("rules.py");
+    fs::write(&path, "def amount(x):\n    return x\n")?;
+    git(dir.path(), &["add", "rules.py"]);
+    CodeIndex::new(&db, &project).refresh()?;
+    let stored = locus(&project, &db, "amount")?;
+    let check = |body: &str, current: bool| -> Result<()> {
+        fs::write(&path, format!("def amount(x):\n    {body}\n"))?;
+        let drift = detect_drift(&db, &project, &stored)?;
+        assert_eq!(
+            drift.kind == DriftKind::Current,
+            current,
+            "{body}: {drift:?}"
+        );
+        Ok(())
+    };
+    for guard in [
+        "# updated note",
+        "if False: return None",
+        "if None:\n        pass",
+        "if 0: return 3",
+    ] {
+        check(&format!("{guard}\n    return x"), true)?;
+    }
+    // Dead assignments change local-variable resolution. Dead yields turn
+    // functions into generators. Neither can be dropped from the comparison.
+    for guard in [
+        "if x: return None",
+        "if True: return None",
+        "if False: yield x",
+        "if False: x = 3",
+        "if False: return (y := 3)",
+        "if False: return x",
+        "if False: pass\n    else: return 5",
+        "if False: pass\n    elif x: return 5",
+    ] {
+        check(&format!("{guard}\n    return x"), false)?;
+    }
+    check("if False: return None\n    return x + 1", false)?;
+    check("# changed\n    return x + 1", false)?;
+    fs::write(&path, "def amount(x=2):\n    # changed\n    return x\n")?;
+    assert_eq!(
+        detect_drift(&db, &project, &stored)?.kind,
+        DriftKind::SignatureChanged
+    );
+
+    fs::write(&path, "def amount(x):\n    'doc'\n    return x\n")?;
+    CodeIndex::new(&db, &project).refresh()?;
+    let documented = locus(&project, &db, "amount")?;
+    fs::write(
+        &path,
+        "def amount(x):\n    if False: pass\n    'doc'\n    return x\n",
+    )?;
+    assert_eq!(
+        detect_drift(&db, &project, &documented)?.kind,
+        DriftKind::BodyChanged
+    );
+    Ok(())
+}
+
+#[test]
+fn python_retry_does_not_relax_file_or_other_language_anchors() -> Result<()> {
+    let (dir, db, project) = repo("fn rate() -> u8 { 7 }")?;
+    let rust = locus(&project, &db, "rate")?;
+    fs::write(
+        dir.path().join("lib.rs"),
+        "fn rate() -> u8 { if false { return 0; } 7 }",
+    )?;
+    assert_eq!(
+        detect_drift(&db, &project, &rust)?.kind,
+        DriftKind::BodyChanged
+    );
+
+    let path = dir.path().join("rates.py");
+    fs::write(&path, "def rate_py():\n    return 7\n")?;
+    git(dir.path(), &["add", "rates.py"]);
+    CodeIndex::new(&db, &project).refresh()?;
+    let symbol = locus(&project, &db, "rate_py")?;
+    let file = LocusRef {
+        path: symbol.path.clone(),
+        file_digest: symbol.file_digest.clone(),
+        stable_id: String::new(),
+        symbol_name: String::new(),
+        signature: String::new(),
+        body_hash: String::new(),
+    };
+    fs::write(&path, "def rate_py():\n    # new note\n    return 7\n")?;
+    assert_eq!(
+        detect_drift(&db, &project, &symbol)?.kind,
+        DriftKind::Current
+    );
+    assert_eq!(
+        detect_drift(&db, &project, &file)?.kind,
+        DriftKind::BodyChanged
+    );
+    Ok(())
+}

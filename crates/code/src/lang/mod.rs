@@ -522,8 +522,20 @@ pub fn legacy_fingerprint(node: Node, name_node: Node, src: &str, name: &str) ->
 /// the digest. The `ast1:` prefix versions this format against legacy raw-text
 /// hashes stored in older databases.
 pub fn symbol_body_hash(node: Node, src: &str, name: &str, name_node: Option<Node>) -> String {
+    body_hash_excluding(node, src, name, name_node, &[])
+}
+
+/// Drift can retry the same digest without narrowly proven inert syntax.
+/// Keep stored fingerprints and index cache keys unchanged.
+pub(crate) fn body_hash_excluding(
+    node: Node,
+    src: &str,
+    name: &str,
+    name_node: Option<Node>,
+    omitted: &[usize],
+) -> String {
     let mut tokens = Vec::new();
-    collect_body_tokens(node, src, name, name_node, None, &mut tokens);
+    collect_body_tokens(node, src, name, name_node, None, &mut tokens, omitted);
     format!(
         "{BODY_HASH_PREFIX}{}",
         blake3::hash(tokens.join(" ").as_bytes()).to_hex()
@@ -619,8 +631,9 @@ fn collect_body_tokens(
     name_node: Option<Node>,
     mask_target: Option<Node>,
     out: &mut Vec<String>,
+    omitted: &[usize],
 ) {
-    if is_comment_kind(node.kind()) {
+    if is_comment_kind(node.kind()) || omitted.contains(&node.id()) {
         return;
     }
     if is_literal_kind(node.kind()) {
@@ -658,7 +671,7 @@ fn collect_body_tokens(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_body_tokens(child, src, name, name_node, next_mask, out);
+        collect_body_tokens(child, src, name, name_node, next_mask, out, omitted);
     }
     if block {
         out.push("}".into());

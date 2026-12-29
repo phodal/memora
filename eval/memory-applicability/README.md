@@ -46,15 +46,37 @@ cargo test --locked -p memora-runtime --no-default-features --test verify_and_ho
 | Corpus | Only entry | Mechanical top 3 | Known dependencies |
 | --- | ---: | ---: | ---: |
 | Four languages, obsolete facts delivered | 8/12 | 0/12 | 0/12 |
-| Four languages, valid facts retained | 19/20 | 19/20 | 19/20 |
+| Four languages, valid facts retained | 20/20 | 20/20 | 20/20 |
 | Packaging, obsolete facts delivered | 2/2 | 0/2 | 0/2 |
 | Packaging, valid facts retained | 4/4 | 4/4 | 4/4 |
 
-The Python comment edit remains a false hold. Both packaging changes are development cases. The necessary symbols ranked second and third by tentative imported-module matches using the existing exception text. Direct call tracing alone missed both. The four synthetic entries each yielded two suggestions. No future revision or reference target was supplied to the recommender.
+The Python leading-comment control previously failed in every arm. Rechecking the declaration up to its syntax delimiter retains the fact in all three arms. Both packaging changes are development cases. The necessary symbols ranked second and third by tentative imported-module matches using the existing exception text. Direct call tracing alone missed both. The four synthetic entries each yielded two suggestions. No future revision or reference target was supplied to the recommender.
 
 A separate mutation check on boltons `992a58c1` ran six strutils.py functions (slugify, unit_len, escape_shell_args, int_ranges_from_int_list, complement_int_list, cardinalize). Replacing a helper return changed each observed result. Entry-only delivered 6/6 obsolete facts, mechanical acceptance delivered 0/6. Both retained all six controls after an unrelated edit to camel2under and after restoration. These are injected edits in one real source file. Broader independent changes and reviewer time remain unmeasured.
 
 The delivery probe keeps a real MCP stdio connection open across edits in a linked Git worktree. It checks CLI, MCP and pre-edit hook output independently, including ignored files, recovery, revocation and a separate approved team rule with suggestions disabled.
+
+### Five-repository Python mutation stress test
+
+[Per-edit observations](python-stress.tsv) include the original mechanical results and a repeat after the Python drift fix. Each project contained one extracted real module. For each of five callers, execution confirmed that four edits changed the result (return, exception, deletion, rename) and four preserved it (unrelated pass, comment, inert branch, unrelated deletion). The recommender saw only the initial version. We reindexed each subsequent edit and checked delivery, including restoring the original source.
+
+| Delivery | Entry only | Top 3 before | Top 3 after |
+| --- | ---: | ---: | ---: |
+| Obsolete facts sent | 20/20 | 0/20 | 0/20 |
+| Valid controls retained | 20/20 | 15/20 | 20/20 |
+| Restorations retained | 5/5 | 5/5 | 5/5 |
+
+All five false holds were insertions of a literal-false guard with a constant return. On a mismatching Python function, the drift check can retry the stored AST digest after omitting a limited set of top-level, statically false branches. It requires a unique function, a clean parse, no alternative and a single pass or simple literal return. Assignments, yields, alternative branches and possible docstring displacement remain significant. Persisted index fingerprints are unchanged. This retry handles additions to an existing anchor and does not infer general semantic equivalence.
+
+To replay, use Python 3.13 with the dependencies of Requests installed. Place trusted local checkouts of [psf/requests](https://github.com/psf/requests), [pallets/click](https://github.com/pallets/click), [more-itertools/more-itertools](https://github.com/more-itertools/more-itertools), [python-attrs/attrs](https://github.com/python-attrs/attrs) and [mahmoud/boltons](https://github.com/mahmoud/boltons) under FIXTURES by repository name. Check out the exact commits in [the runner](python_stress.py). It executes repository functions locally. Use a disposable environment. Pass a third argument pointing at a pre-fix binary built from this branch (e.g. c8492555) to regenerate the top3_before column as well.
+
+```sh
+python -B eval/memory-applicability/python_stress.py FIXTURES MEMORA > stress.tsv
+cut -f1-7,9 eval/memory-applicability/python-stress.tsv > expected.tsv
+diff -u expected.tsv stress.tsv
+```
+
+These are injected edits on five dependency pairs, with one boltons pair overlapping the separate mutation check. The results do not establish performance on independent historical changes or maintainer selections.
 
 ### Agent spot check on the external-callee edit
 

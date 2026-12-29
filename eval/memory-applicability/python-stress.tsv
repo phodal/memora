@@ -1,0 +1,51 @@
+module	revision	entry	helper	edit	observed	entry_sent	top3_before	top3_after
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	initial	'A'	1	1	1
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	return	'zzz'	1	0	0
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	exception	ValueError	1	0	0
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	delete	NameError	1	0	0
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	rename	NameError	1	0	0
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	unrelated_pass	'A'	1	1	1
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	comment	'A'	1	1	1
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	inert_branch	'A'	1	0	1
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	unrelated_delete	'A'	1	1	1
+requests.utils	76dfda3dbbe3	requote_uri	unquote_unreserved	restore	'A'	1	1	1
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	initial	'utf-8'	1	1	1
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	return	'ascii'	1	0	0
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	exception	ValueError	1	0	0
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	delete	NameError	1	0	0
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	rename	NameError	1	0	0
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	unrelated_pass	'utf-8'	1	1	1
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	comment	'utf-8'	1	1	1
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	inert_branch	'utf-8'	1	0	1
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	unrelated_delete	'utf-8'	1	1	1
+click._compat	874ca2bc1c30	get_best_encoding	is_ascii_encoding	restore	'utf-8'	1	1	1
+more_itertools.recipes	4998a257373f	unique	unique_justseen	initial	['a', 'b', 'c']	1	1	1
+more_itertools.recipes	4998a257373f	unique	unique_justseen	return	['x']	1	0	0
+more_itertools.recipes	4998a257373f	unique	unique_justseen	exception	ValueError	1	0	0
+more_itertools.recipes	4998a257373f	unique	unique_justseen	delete	NameError	1	0	0
+more_itertools.recipes	4998a257373f	unique	unique_justseen	rename	NameError	1	0	0
+more_itertools.recipes	4998a257373f	unique	unique_justseen	unrelated_pass	['a', 'b', 'c']	1	1	1
+more_itertools.recipes	4998a257373f	unique	unique_justseen	comment	['a', 'b', 'c']	1	1	1
+more_itertools.recipes	4998a257373f	unique	unique_justseen	inert_branch	['a', 'b', 'c']	1	0	1
+more_itertools.recipes	4998a257373f	unique	unique_justseen	unrelated_delete	['a', 'b', 'c']	1	1	1
+more_itertools.recipes	4998a257373f	unique	unique_justseen	restore	['a', 'b', 'c']	1	1	1
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	initial	True	1	1	1
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	return	False	1	0	0
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	exception	ValueError	1	0	0
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	delete	NameError	1	0	0
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	rename	NameError	1	0	0
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	unrelated_pass	True	1	1	1
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	comment	True	1	1	1
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	inert_branch	True	1	0	1
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	unrelated_delete	True	1	1	1
+attr._make	6771a0489378	attrib	_determine_attrib_eq_order	restore	True	1	1	1
+boltons.strutils	992a58c1036f	unit_len	pluralize	initial	'2 items'	1	1	1
+boltons.strutils	992a58c1036f	unit_len	pluralize	return	'2 mut'	1	0	0
+boltons.strutils	992a58c1036f	unit_len	pluralize	exception	ValueError	1	0	0
+boltons.strutils	992a58c1036f	unit_len	pluralize	delete	NameError	1	0	0
+boltons.strutils	992a58c1036f	unit_len	pluralize	rename	NameError	1	0	0
+boltons.strutils	992a58c1036f	unit_len	pluralize	unrelated_pass	'2 items'	1	1	1
+boltons.strutils	992a58c1036f	unit_len	pluralize	comment	'2 items'	1	1	1
+boltons.strutils	992a58c1036f	unit_len	pluralize	inert_branch	'2 items'	1	0	1
+boltons.strutils	992a58c1036f	unit_len	pluralize	unrelated_delete	'2 items'	1	1	1
+boltons.strutils	992a58c1036f	unit_len	pluralize	restore	'2 items'	1	1	1

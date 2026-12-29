@@ -1,5 +1,6 @@
 //! Recall-time comparison of a stored code locus against the working tree
 //! and the current project index. Detection never mutates review state.
+mod python;
 use crate::CodeIndex;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -318,12 +319,18 @@ fn classify_match(
         hint.kind = DriftKind::SymbolRenamed;
         return hint;
     }
-    if !locus.signature.is_empty() && current.signature != locus.signature {
-        hint.kind = DriftKind::SignatureChanged;
-        return hint;
-    }
-    if !locus.body_hash.is_empty() && !body_hash_matches(locus, current, project) {
-        hint.kind = DriftKind::BodyChanged;
+    let signature_changed = !locus.signature.is_empty() && current.signature != locus.signature;
+    if signature_changed
+        || (!locus.body_hash.is_empty() && !body_hash_matches(locus, current, project))
+    {
+        if python::equivalent(locus, current, project, live_digest) {
+            return hint;
+        }
+        hint.kind = if signature_changed {
+            DriftKind::SignatureChanged
+        } else {
+            DriftKind::BodyChanged
+        };
         return hint;
     }
     // Only a stored body hash can skip the file digest. Signature-only

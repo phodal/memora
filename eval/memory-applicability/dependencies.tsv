@@ -1,6 +1,6 @@
 case	edit	observed	entry_sent	top3_sent	manual_sent	suggestions
 py	clean	14	1	1	1	baseDays,policyDays
-py	comment	14	0	0	0	baseDays,policyDays
+py	comment	14	1	1	1	baseDays,policyDays
 py	sibling	14	1	1	1	baseDays,policyDays
 py	direct	21	0	0	0	baseDays,policyDays
 py	same_file_callee	21	1	0	0	baseDays,policyDays
