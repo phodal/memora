@@ -69,14 +69,15 @@ def run(binary, prompt, expected, port, focus=False):
                    mcp={'memora': {'type': 'local', 'enabled': True, 'command': [
                         str(binary), '--project', str(repo), '--home', str(root/'server'),
                         '--db', str(root/'server.db'), 'mcp', '--code', '--tool-task', prompt]}})
+        if focus:
+            # Set this on the MCP process even if the client filters its own environment.
+            cfg["mcp"]["memora"]["command"][:0] = ["/usr/bin/env", "MEMORA_TOOL_TASK_FOCUS=1"]
         (home / 'config.json').write_text(json.dumps(cfg))
         env = dict(PATH=os.environ['PATH'], HOME=str(home), LANG='en_US.UTF-8', TMPDIR=tmp,
                    OPENCODE_CONFIG=str(home/'config.json'), OPENCODE_DISABLE_MODELS_FETCH='1',
                    OPENCODE_DISABLE_AUTOUPDATE='1', OPENCODE_DISABLE_DEFAULT_PLUGINS='1',
                    OPENCODE_DISABLE_PROJECT_CONFIG='1', OPENCODE_DISABLE_CLAUDE_CODE='1',
                    OPENCODE_DISABLE_GIT='1', GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
-        if focus:
-            env["MEMORA_TOOL_TASK_FOCUS"] = "1"
         start = time.monotonic()
         try:
             result = subprocess.run(['/usr/bin/sandbox-exec', '-p', SANDBOX, shutil.which('opencode'),

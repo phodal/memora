@@ -82,3 +82,45 @@ A trailing `!` marks an unsuccessful tool event. First completed means the first
 | Total | 38 → 38 | 16 → 20 | 18 → 18 | 11 → 14 |
 
 Neither arm issued a discovery call in this experiment. It exercises task preloading, with no evidence of live refresh by OpenCode. No timeout or out-of-list tool event occurred and the fixture source stayed intact. A session can generate a plausible answer without tools, or complete a call without answering. First-call completion did **not** improve. The first evidence count rose, with three English regressions. Aggregate strict success was flat and empty answers increased. English ranking was unchanged in the protocol replay. These single runs do not establish causality for model variation. The issue's agent acceptance criterion remains open.
+
+## Follow-up on Agent failures
+
+The follow-up repeats the same 20 bilingual probes with a new 80-session crossover comparing the previous PR against a focused task planner. All three versions use the same downstream code. The original main measurements come from the first run, so only adjacent arms *within* each run are randomized pairs. See [original traces](traces.tsv), [follow-up traces](followup.tsv) and [task catalogs](startup.tsv). These tasks now serve as development data. They cover one synthetic Python repository.
+
+The old PR and main had identical `tools/list` responses on **all 20 English prompts** and 12 Chinese prompts. This makes the English difference in the first experiment weak evidence about the preloader. Failures include unsuccessful code.read calls before a handle provider appeared in the trace, tool calls without a final answer, and answers without any tool evidence. The redacted trace does not retain arguments. A completed search may already include the source. A definition result may contain just a signature and location.
+
+The experimental planner requires a symbol cue plus a unique operation from an enabled read with a required string `symbol`. It respects exclusions, explicit names, existing prerequisites, non-read plans and the task budget. It also clarifies input contracts for search and reading after the catalog index is built. Both changes share a switch. The task catalog changed tool names in 5/40 prompts (four Chinese, one English), adding one read each time. The two usage descriptions together add 122 UTF-8 bytes even when no new tool is visible. The changes cannot be attributed to a specific component. A zero additional-tool budget still applies to added schemas.
+
+### Reproduce the second run
+
+The observed arms were `ea59f679` and `e44d34ac`. The final guarded build keeps the previous default and puts the experiment behind `MEMORA_TOOL_TASK_FOCUS=1`. All 40 task catalogs matched the corresponding measured arm for each switch setting. The model server exited during session 30 and was restarted with unchanged parameters. OpenCode recovered within its existing timeout (48.77 seconds), and this observation remains in the sample. No row was replaced.
+
+```sh
+# PREVIOUS points to the previous PR release binary. NEW points to this guarded build.
+python3 -B eval/toolsearch/catalog/startup.py "$PREVIOUS" "$NEW" > /tmp/startup.tsv
+python3 -B eval/toolsearch/catalog/agent.py "$PREVIOUS" "$NEW" /tmp/followup-raw.tsv --focus-candidate
+python3 -B eval/toolsearch/catalog/redact.py /tmp/followup-raw.tsv /tmp/followup.tsv
+python3 -B eval/toolsearch/catalog/compare.py eval/toolsearch/catalog/traces.tsv /tmp/followup.tsv
+MEMORA_TOOL_TASK_FOCUS=1 python3 -B eval/toolsearch/catalog/replay.py "$BASE" "$NEW" /tmp/focus.tsv
+```
+
+### Results
+
+Each cell shows Chinese / English counts out of 20 each. A read error is a session containing at least one failed code.read event.
+
+| Run | First completed | First evidence | Strict | Empty | Read error |
+|---|---:|---:|---:|---:|---:|
+| Main, run 1 | 18 / 20 | 2 / 14 | 5 / 13 | 8 / 3 | 8 / 2 |
+| Previous PR, run 1 | 18 / 20 | 8 / 12 | 6 / 12 | 8 / 6 | 6 / 3 |
+| Previous PR, run 2 | 18 / 19 | 10 / 8 | 10 / 9 | 5 / 8 | 7 / 4 |
+| Focus enabled, run 2 | 20 / 19 | 12 / 11 | 13 / 12 | 5 / 4 | 4 / 2 |
+
+In run 2, first completion rose from 37 to 39 (+3/−1), first evidence from 18 to 23 (+10/−5) and strict success from 19 to 25 (+9/−3). Empty responses declined from 13 to 9 (four recovered, no new empties), read errors from 11 to 6. No timeout or discovery call occurred. All observed calls stayed within the allow-list and all source assertions passed.
+
+The observed strict change was +15 percentage points (95% bootstrap +2.5 to +30, 5,000 draws, seed 287, resample both languages together by intent). The interval reflects tasks within this run. It omits model variation across repeated runs. The unchanged prior version flipped strict outcomes on 9/40 prompts between runs. Relative to original main, focused English strict was still 12 versus 13 (+2/−3), empty 4 versus 3 and first evidence 11 versus 14. Despite improved overall strict (25 versus 18) and fewer empty answers (9 versus 11), keep focus **off by default** pending replication. The improvement is measured with the switch on only.
+
+### Protocol checks
+
+With the experiment enabled, first-page ranks and negative empty-page decisions matched the earlier results on all 653 questions. The only paired startup change was English row 50, which gained its target. English startup rose to 58/66 and Chinese stayed at 42/66. Correct empty negatives remained 59/60. Startup coverage is reported separately from discovery. Under shared load, historical warm P95 was 324.94 → 348.15 μs (+7.1%) and paired P95 304.65 → 299.00 μs (−1.9%) comparing main with the focused candidate.
+
+The startup test alternates 30 fresh process pairs per mode. Measure from fixture creation through initialization and first tools/list. The previous and guarded builds on the same external volume had identical no-task catalogs. After stopping the local model, default median/P95 was 46.24/57.10 → 44.64/63.37 ms and code mode 48.69/55.28 → 47.74/54.12 ms. An initial run comparing the previous and experimental binaries under concurrent model, build and replay load had severe scheduling outliers (default P95 103.63 → 304.14 ms, code 328.31 → 2899.34 ms). Each sample contains only 30 launches. Treat tails as noisy. The same script verifies reconnects, zero extra budget, permanent pins, a disabled namespace, delegated access denial before discovery and both rollback settings.
