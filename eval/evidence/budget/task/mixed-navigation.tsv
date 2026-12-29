@@ -1,0 +1,151 @@
+manifest	case	mode	family	base_rank	after_rank	base_bytes	after_bytes	base_verified	after_verified
+navigation-adr-repositories-validation.tsv	all-chat-ring-capacity-test	full	test mapping	1	1	4027	4027	3	3
+navigation-adr-repositories-validation.tsv	all-chat-ring-capacity-test	locations	test mapping	1	1	3761	3761	3	3
+navigation-adr-repositories-validation.tsv	all-chat-ring-publish	full	implementation	0	0	4037	4037	3	3
+navigation-adr-repositories-validation.tsv	all-chat-ring-publish	locations	implementation	8	8	3856	3856	3	3
+navigation-adr-repositories-validation.tsv	all-chat-ring-requeue	full	call-site	1	1	4060	4060	3	3
+navigation-adr-repositories-validation.tsv	all-chat-ring-requeue	locations	call-site	1	1	3769	3769	3	3
+navigation-adr-repositories-validation.tsv	log4brains-build-search	full	implementation	0	0	4091	4091	3	3
+navigation-adr-repositories-validation.tsv	log4brains-build-search	locations	implementation	1	1	3800	3800	3	3
+navigation-adr-repositories-validation.tsv	log4brains-load-search	full	call-site	2	2	3896	3896	3	3
+navigation-adr-repositories-validation.tsv	log4brains-load-search	locations	call-site	2	2	3795	3795	3	3
+navigation-adr-repositories-validation.tsv	log4brains-slug-test	full	test mapping	1	1	4016	4016	3	3
+navigation-adr-repositories-validation.tsv	log4brains-slug-test	locations	test mapping	1	1	3998	3998	3	3
+navigation-relative-clause-validation.tsv	attrs-frozen-inheritance	full	test mapping	2	2	4070	4070	3	3
+navigation-relative-clause-validation.tsv	attrs-frozen-inheritance	locations	test mapping	2	2	4067	4067	3	3
+navigation-relative-clause-validation.tsv	attrs-inherited-validator	full	test mapping	1	1	4092	4092	3	3
+navigation-relative-clause-validation.tsv	attrs-inherited-validator	locations	test mapping	1	1	4062	4062	3	3
+navigation-relative-clause-validation.tsv	cobra-bash-hidden	full	test mapping	2	2	4027	4027	3	3
+navigation-relative-clause-validation.tsv	cobra-bash-hidden	locations	test mapping	2	2	4014	4014	3	3
+navigation-relative-clause-validation.tsv	cobra-shadowed-persistent	full	test mapping	0	0	4079	4079	3	3
+navigation-relative-clause-validation.tsv	cobra-shadowed-persistent	locations	test mapping	28	28	4087	4087	3	3
+navigation-repository-holdout.tsv	afero-call	full	call-site	1	1	4078	4078	3	3
+navigation-repository-holdout.tsv	afero-call	locations	call-site	1	1	3747	3747	3	3
+navigation-repository-holdout.tsv	afero-impl	full	implementation	2	2	4052	4052	3	3
+navigation-repository-holdout.tsv	afero-impl	locations	implementation	2	2	3677	3677	3	3
+navigation-repository-holdout.tsv	afero-test	full	test mapping	0	0	3980	3980	3	3
+navigation-repository-holdout.tsv	afero-test	locations	test mapping	2	2	3864	3864	3	3
+navigation-repository-holdout.tsv	fastify-call	full	call-site	9	9	4081	4081	3	3
+navigation-repository-holdout.tsv	fastify-call	locations	call-site	1	1	3890	3890	3	3
+navigation-repository-holdout.tsv	fastify-impl	full	implementation	1	1	4063	4063	3	3
+navigation-repository-holdout.tsv	fastify-impl	locations	implementation	1	1	4015	4015	3	3
+navigation-repository-holdout.tsv	fastify-test	full	test mapping	0	0	3916	3916	3	3
+navigation-repository-holdout.tsv	fastify-test	locations	test mapping	23	23	3706	3706	3	3
+navigation-repository-holdout.tsv	p-limit-call	full	call-site	1	1	4089	4089	3	3
+navigation-repository-holdout.tsv	p-limit-call	locations	call-site	1	1	4059	4059	3	3
+navigation-repository-holdout.tsv	p-limit-impl	full	implementation	3	3	4082	4082	3	3
+navigation-repository-holdout.tsv	p-limit-impl	locations	implementation	1	1	3872	3872	3	3
+navigation-repository-holdout.tsv	p-limit-test	full	test mapping	1	1	4005	4005	3	3
+navigation-repository-holdout.tsv	p-limit-test	locations	test mapping	1	1	3901	3901	3	3
+navigation-repository-holdout.tsv	ripgrep-call	full	call-site	0	0	3947	3947	3	3
+navigation-repository-holdout.tsv	ripgrep-call	locations	call-site	0	0	3861	3861	3	3
+navigation-repository-holdout.tsv	ripgrep-impl	full	implementation	1	1	4091	4091	3	3
+navigation-repository-holdout.tsv	ripgrep-impl	locations	implementation	1	1	3854	3854	3	3
+navigation-repository-holdout.tsv	ripgrep-test	full	test mapping	0	0	4070	4070	3	3
+navigation-repository-holdout.tsv	ripgrep-test	locations	test mapping	12	12	4091	4091	3	3
+navigation-repository-holdout.tsv	werkzeug-call	full	call-site	1	1	4084	4084	3	3
+navigation-repository-holdout.tsv	werkzeug-call	locations	call-site	1	1	3984	3984	3	3
+navigation-repository-holdout.tsv	werkzeug-impl	full	implementation	0	0	4072	4072	3	3
+navigation-repository-holdout.tsv	werkzeug-impl	locations	implementation	1	1	4012	4012	3	3
+navigation-repository-holdout.tsv	werkzeug-test	full	test mapping	5	5	4077	4077	3	3
+navigation-repository-holdout.tsv	werkzeug-test	locations	test mapping	5	5	3986	3986	3	3
+navigation-script-adapter-cases.tsv	mp-impl-concat	full	implementation	2	2	4008	4008	3	3
+navigation-script-adapter-cases.tsv	mp-impl-concat	locations	implementation	2	2	4054	4054	3	3
+navigation-script-adapter-cases.tsv	mp-nested-read	full	test mapping	1	1	3877	3877	3	3
+navigation-script-adapter-cases.tsv	mp-nested-read	locations	test mapping	1	1	4045	4045	3	3
+navigation-script-adapter-cases.tsv	mp-test-concat	full	test mapping	4	4	4087	4087	3	3
+navigation-script-adapter-cases.tsv	mp-test-concat	locations	test mapping	3	3	4078	4078	3	3
+navigation-structural-cases.tsv	bb-call	full	call-site	1	1	4090	4090	3	3
+navigation-structural-cases.tsv	bb-call	locations	call-site	1	1	3995	3995	3	3
+navigation-structural-cases.tsv	bb-impl	full	implementation	0	0	4083	4083	3	3
+navigation-structural-cases.tsv	bb-impl	locations	implementation	4	4	3861	3861	3	3
+navigation-structural-cases.tsv	bb-test	full	test mapping	1	1	3951	3951	3	3
+navigation-structural-cases.tsv	bb-test	locations	test mapping	1	1	3699	3699	3	3
+navigation-structural-cases.tsv	bo-call	full	call-site	1	1	4014	4014	3	3
+navigation-structural-cases.tsv	bo-call	locations	call-site	1	1	4010	4010	3	3
+navigation-structural-cases.tsv	bo-impl	full	implementation	0	0	4072	4072	3	3
+navigation-structural-cases.tsv	bo-impl	locations	implementation	8	8	3795	3795	3	3
+navigation-structural-cases.tsv	bo-test	full	test mapping	0	0	3823	3823	3	3
+navigation-structural-cases.tsv	bo-test	locations	test mapping	12	12	4092	4092	3	3
+navigation-structural-cases.tsv	j5-call	full	call-site	1	1	4028	4028	3	3
+navigation-structural-cases.tsv	j5-call	locations	call-site	1	1	4052	4052	3	3
+navigation-structural-cases.tsv	j5-impl	full	implementation	0	0	4092	4092	3	3
+navigation-structural-cases.tsv	j5-impl	locations	implementation	1	1	4070	4070	3	3
+navigation-structural-cases.tsv	j5-test	full	test mapping	3	3	3915	3915	3	3
+navigation-structural-cases.tsv	j5-test	locations	test mapping	3	3	3852	3852	3	3
+navigation-structural-cases.tsv	mi-call	full	call-site	1	1	4086	4086	3	3
+navigation-structural-cases.tsv	mi-call	locations	call-site	1	1	3977	3977	3	3
+navigation-structural-cases.tsv	mi-impl	full	implementation	0	0	4006	4006	3	3
+navigation-structural-cases.tsv	mi-impl	locations	implementation	1	1	4072	4072	3	3
+navigation-structural-cases.tsv	mi-test	full	test mapping	0	0	4084	4084	3	3
+navigation-structural-cases.tsv	mi-test	locations	test mapping	7	7	3407	3407	3	3
+navigation-structural-cases.tsv	pf-call	full	call-site	1	1	3980	3980	3	3
+navigation-structural-cases.tsv	pf-call	locations	call-site	1	1	3922	3922	3	3
+navigation-structural-cases.tsv	pf-impl	full	implementation	1	1	4057	4057	3	3
+navigation-structural-cases.tsv	pf-impl	locations	implementation	1	1	3865	3865	3	3
+navigation-structural-cases.tsv	pf-test	full	test mapping	1	1	4089	4089	3	3
+navigation-structural-cases.tsv	pf-test	locations	test mapping	1	1	4016	4016	3	3
+navigation-test-anchor-confirmation.tsv	cachetools-zero-condition	full	test mapping	2	2	4007	4007	3	3
+navigation-test-anchor-confirmation.tsv	cachetools-zero-condition	locations	test mapping	2	2	4037	4037	3	3
+navigation-test-anchor-confirmation.tsv	cachetools-zero-lock	full	test mapping	0	0	4091	4091	3	3
+navigation-test-anchor-confirmation.tsv	cachetools-zero-lock	locations	test mapping	13	13	4078	4078	3	3
+navigation-test-anchor-confirmation.tsv	p-retry-callback-order	full	test mapping	0	0	4088	4088	3	3
+navigation-test-anchor-confirmation.tsv	p-retry-callback-order	locations	test mapping	10	10	3962	3962	3	3
+navigation-test-anchor-confirmation.tsv	p-retry-frozen-callbacks	full	test mapping	1	1	4057	4057	3	3
+navigation-test-anchor-confirmation.tsv	p-retry-frozen-callbacks	locations	test mapping	1	1	3918	3918	3	3
+navigation-test-anchor-confirmation.tsv	zerolog-reset-context	full	test mapping	0	0	3912	3912	3	3
+navigation-test-anchor-confirmation.tsv	zerolog-reset-context	locations	test mapping	20	20	4037	4037	3	3
+navigation-test-anchor-confirmation.tsv	zerolog-stacked-context	full	test mapping	0	0	3894	3894	3	3
+navigation-test-anchor-confirmation.tsv	zerolog-stacked-context	locations	test mapping	0	0	4030	4030	3	3
+navigation-test-anchor-holdout.tsv	flask-flashes	full	test mapping	1	1	4070	4070	3	3
+navigation-test-anchor-holdout.tsv	flask-flashes	locations	test mapping	1	1	3535	3535	3	3
+navigation-test-anchor-holdout.tsv	flask-stream-close	full	test mapping	1	1	4069	4069	3	3
+navigation-test-anchor-holdout.tsv	flask-stream-close	locations	test mapping	1	1	3497	3497	3	3
+navigation-test-anchor-holdout.tsv	flock-read-timeout	full	test mapping	1	1	3836	3836	3	3
+navigation-test-anchor-holdout.tsv	flock-read-timeout	locations	test mapping	1	1	3946	3946	3	3
+navigation-test-anchor-holdout.tsv	flock-write-timeout	full	test mapping	1	1	3960	3960	3	3
+navigation-test-anchor-holdout.tsv	flock-write-timeout	locations	test mapping	1	1	3884	3884	3	3
+navigation-test-anchor-holdout.tsv	memchr-iterator-count	full	test mapping	3	3	4069	4069	3	3
+navigation-test-anchor-holdout.tsv	memchr-iterator-count	locations	test mapping	3	3	3963	3963	3	3
+navigation-test-anchor-holdout.tsv	memchr-reverse-oneshot	full	test mapping	1	1	4089	4089	3	3
+navigation-test-anchor-holdout.tsv	memchr-reverse-oneshot	locations	test mapping	1	1	4010	4010	3	3
+navigation-test-anchor-holdout.tsv	p-map-foreign-map	full	test mapping	1	1	4061	4061	3	3
+navigation-test-anchor-holdout.tsv	p-map-foreign-map	locations	test mapping	1	1	4017	4017	3	3
+navigation-test-anchor-holdout.tsv	p-map-keyed-stop	full	test mapping	0	0	3950	3950	3	3
+navigation-test-anchor-holdout.tsv	p-map-keyed-stop	locations	test mapping	18	18	3781	3781	3	3
+navigation-test-anchor-holdout.tsv	p-map-queued-skip	full	test mapping	0	0	3962	3962	3	3
+navigation-test-anchor-holdout.tsv	p-map-queued-skip	locations	test mapping	0	0	3895	3895	3	3
+navigation-test-anchor-holdout.tsv	requests-drop-header	full	test mapping	2	2	4081	4081	3	3
+navigation-test-anchor-holdout.tsv	requests-drop-header	locations	test mapping	2	2	3992	3992	3	3
+navigation-test-anchor-holdout.tsv	requests-ordered-query	full	test mapping	1	1	4087	4087	3	3
+navigation-test-anchor-holdout.tsv	requests-ordered-query	locations	test mapping	1	1	3872	3872	3	3
+navigation-test-anchor-holdout.tsv	requests-override-hook	full	test mapping	2	2	4059	4059	3	3
+navigation-test-anchor-holdout.tsv	requests-override-hook	locations	test mapping	2	2	3872	3872	3	3
+navigation-test-body-ranking-validation.tsv	chi-at-capacity	full	test mapping	0	0	4076	4076	3	3
+navigation-test-body-ranking-validation.tsv	chi-at-capacity	locations	test mapping	0	0	3703	3703	3	3
+navigation-test-body-ranking-validation.tsv	chi-queued-clients-succeed	full	test mapping	1	1	3914	3914	3	3
+navigation-test-body-ranking-validation.tsv	chi-queued-clients-succeed	locations	test mapping	1	1	3794	3794	3	3
+navigation-test-body-ranking-validation.tsv	click-return-value	full	test mapping	2	2	4078	4078	3	3
+navigation-test-body-ranking-validation.tsv	click-return-value	locations	test mapping	2	2	3903	3903	3	3
+navigation-test-body-ranking-validation.tsv	click-temporary-directories	full	test mapping	5	5	4078	4078	3	3
+navigation-test-body-ranking-validation.tsv	click-temporary-directories	locations	test mapping	16	16	4045	4045	3	3
+navigation-test-body-ranking-validation.tsv	kleur-boolean-input	full	test mapping	1	1	4055	4055	3	3
+navigation-test-body-ranking-validation.tsv	kleur-boolean-input	locations	test mapping	1	1	3796	3796	3	3
+navigation-test-body-ranking-validation.tsv	kleur-missing-input	full	test mapping	1	1	4053	4053	3	3
+navigation-test-body-ranking-validation.tsv	kleur-missing-input	locations	test mapping	1	1	3682	3682	3	3
+navigation-test-body-ranking-validation.tsv	log-display-modifiers	full	test mapping	6	6	3974	3974	3	3
+navigation-test-body-ranking-validation.tsv	log-display-modifiers	locations	test mapping	16	16	3839	3839	3	3
+navigation-test-body-ranking-validation.tsv	log-option-names-shadowed	full	test mapping	0	0	4050	4050	3	3
+navigation-test-body-ranking-validation.tsv	log-option-names-shadowed	locations	test mapping	11	11	3743	3743	3	3
+navigation-test-passage-validation.tsv	badger-descending-seek	full	test mapping	0	0	4046	4046	3	3
+navigation-test-passage-validation.tsv	badger-descending-seek	locations	test mapping	17	17	4025	4025	3	3
+navigation-test-passage-validation.tsv	badger-merging-duplicates	full	test mapping	4	4	4028	4028	3	3
+navigation-test-passage-validation.tsv	badger-merging-duplicates	locations	test mapping	4	4	4037	4037	3	3
+navigation-test-passage-validation.tsv	librosa-lag-filter-argument	full	test mapping	1	1	3996	3996	3	3
+navigation-test-passage-validation.tsv	librosa-lag-filter-argument	locations	test mapping	1	1	4059	4059	3	3
+navigation-test-passage-validation.tsv	librosa-negative-bandwidth	full	test mapping	2	2	4056	4056	3	3
+navigation-test-passage-validation.tsv	librosa-negative-bandwidth	locations	test mapping	1	1	3809	3809	3	3
+navigation-test-passage-validation.tsv	raft-handler-direct	full	test mapping	1	1	4082	4082	3	3
+navigation-test-passage-validation.tsv	raft-handler-direct	locations	test mapping	1	1	3941	3941	3	3
+navigation-test-passage-validation.tsv	raft-listener-retries	full	test mapping	2	2	3864	3864	3	3
+navigation-test-passage-validation.tsv	raft-listener-retries	locations	test mapping	1	1	3821	3821	3	3

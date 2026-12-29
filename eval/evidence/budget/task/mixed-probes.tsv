@@ -1,0 +1,17 @@
+key	question	target	base	updated
+rust1en	Which test verifies a case insensitive override for foo.HTML?	src/overrides.rs:287	1	1
+rust1zh	哪一个测试验证不区分大小写的覆盖规则可以匹配 foo.HTML？	src/overrides.rs:287	1	1
+rust2en	Find the regression test for default case sensitivity of HTML glob overrides.	src/overrides.rs:302	1	1
+rust2zh	查找验证 HTML 扩展名覆盖规则默认区分大小写的测试。	src/overrides.rs:302	1	1
+rust3en	Show the test covering empty overrides for a.foo and the empty path.	src/overrides.rs:201	1	1
+rust3zh	定位同时验证 a.foo、空串两种输入的空覆盖规则测试用例。	src/overrides.rs:201	0	0
+rust4en	Find the incremental test where parent and custom ignore files interact.	src/incremental.rs:724	1	1
+rust4zh	找到增量忽略中验证父目录、自定义忽略文件共同生效的测试。	src/incremental.rs:724	1	1
+rust5en	For incremental matching, which test checks that glob overrides apply?	src/incremental.rs:744	1	1
+rust5zh	增量匹配中，哪条测试验证了 glob 覆盖生效？	src/incremental.rs:744	1	1
+rust6en	Locate the test showing that an anchored child rule uses its own root.	src/incremental.rs:693	1	1
+rust6zh	请查找以子目录为根匹配锚定规则的测试。	src/incremental.rs:693	0	0
+rust7en	List the test that checks file types, whitelist and ignored paths.	src/incremental.rs:779	1	1
+rust7zh	找出检查文件类型、白名单和忽略路径的测试。	src/incremental.rs:779	0	0
+rust8en	Which test covers not descending into an ignored directory?	src/incremental.rs:796	1	1
+rust8zh	验证直接忽略目录后不会继续下钻的测试在哪里？	src/incremental.rs:796	0	0

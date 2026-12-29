@@ -1,0 +1,229 @@
+suite	key	base_hits	after_hits	base_stages	after_stages	base_tokens	after_tokens	base_ranges	after_ranges
+rust	rust1en	11	11	++	++	4084	4084	30	30
+rust	rust1zh	11	11	++	++	4094	4094	39	39
+rust	rust2en	11	11	++	++	4093	4093	38	38
+rust	rust2zh	11	11	++	++	4090	4090	36	36
+rust	rust3en	11	11	++	++	4096	4096	24	24
+rust	rust3zh	00	00	CC	CC	4095	4095	40	40
+rust	rust4en	11	11	++	++	4090	4090	38	38
+rust	rust4zh	00	00	BB	BB	4085	4085	29	29
+rust	rust5en	11	11	++	++	4094	4094	41	41
+rust	rust5zh	11	11	++	++	4093	4093	42	42
+rust	rust6en	11	11	++	++	4056	4056	43	43
+rust	rust6zh	11	11	++	++	4096	4096	44	44
+rust	rust7en	11	11	++	++	4083	4083	34	34
+rust	rust7zh	11	11	++	++	4085	4085	39	39
+rust	rust8en	00	00	BB	BB	4092	4092	29	29
+rust	rust8zh	00	00	BB	BB	4092	4092	33	33
+rust	rust9en	11	11	++	++	4088	4088	40	40
+rust	rust9zh	11	11	++	++	4071	4071	37	37
+rust	rust10en	11	11	++	++	4025	4025	32	32
+rust	rust10zh	00	00	BB	BB	4058	4058	38	38
+rust	rust11en	111	111	+++	+++	4055	4055	32	32
+rust	rust11zh	110	110	++B	++B	4095	4095	43	43
+rust	rust12en	111	111	+++	+++	4046	4046	43	43
+rust	rust12zh	011	011	B++	B++	4086	4086	44	44
+rust	rust13en	001	001	CC+	CC+	4074	4074	34	34
+rust	rust13zh	001	001	CC+	CC+	4091	4091	41	41
+rust	rust14en	011	011	B++	B++	4053	4053	43	43
+rust	rust14zh	011	011	B++	B++	4064	4064	43	43
+rust	rust15en	111	111	+++	+++	4094	4094	46	46
+rust	rust15zh	111	111	+++	+++	4094	4094	47	47
+rust	rust16en	111	111	+++	+++	4095	4095	45	45
+rust	rust16zh	111	111	+++	+++	4095	4095	45	45
+rust	rust17en	111	111	+++	+++	4093	4093	40	40
+rust	rust17zh	111	111	+++	+++	4096	4096	40	40
+rust	rust18en	111	111	+++	+++	4096	4096	41	41
+rust	rust18zh	111	111	+++	+++	4088	4088	42	42
+rust	rust19en	000	000	CCB	CCB	4074	4074	33	33
+rust	rust19zh	111	111	+++	+++	4094	4094	48	48
+rust	rust20en	011	011	B++	B++	4096	4096	43	43
+rust	rust20zh	111	111	+++	+++	4091	4091	47	47
+rust	rust21en	111	111	+++	+++	4093	4093	39	39
+rust	rust21zh	000	000	CCC	CCC	4021	4021	38	38
+rust	rust22en	111	111	+++	+++	4082	4082	44	44
+rust	rust22zh	011	011	B++	B++	4079	4079	41	41
+rust	rust23en	111	111	+++	+++	4053	4053	39	39
+rust	rust23zh	000	000	CCC	CCC	4056	4056	41	41
+rust	rust24en	111	111	+++	+++	4092	4092	45	45
+rust	rust24zh	011	011	C++	C++	4077	4077	42	42
+rust	rust25en	111	111	+++	+++	4092	4092	44	44
+rust	rust25zh	000	000	BBB	BBB	4093	4093	47	47
+rust	rust26en	111	111	+++	+++	4094	4094	47	47
+rust	rust26zh	010	010	B+B	B+B	4094	4094	44	44
+rust	rust27en	001	001	BB+	BB+	4093	4093	38	38
+rust	rust27zh	111	111	+++	+++	4089	4089	44	44
+rust	rust28en	011	011	B++	B++	4096	4096	44	44
+rust	rust28zh	111	111	+++	+++	4086	4086	38	38
+rust	rust29en	111	111	+++	+++	4096	4096	31	31
+rust	rust29zh	111	111	+++	+++	4089	4089	35	35
+rust	rust30en	111	111	+++	+++	4095	4095	39	39
+rust	rust30zh	111	111	+++	+++	4095	4095	41	41
+rust	rust31en	001	001	BB+	BB+	4091	4091	42	42
+rust	rust31zh	001	001	CC+	CC+	4091	4091	44	44
+rust	rust32en	111	111	+++	+++	4096	4096	37	37
+rust	rust32zh	001	001	CC+	CC+	4093	4093	43	43
+rust	rust33en	111	111	+++	+++	4037	4037	40	40
+rust	rust33zh	110	110	++B	++B	4096	4096	40	40
+rust	rust34en	000	000	CBB	CBB	4092	4092	35	35
+rust	rust34zh	000	000	CCC	CCC	4093	4093	37	37
+rust	rust35en	111	111	+++	+++	4092	4092	40	40
+rust	rust35zh	000	000	BBB	BBB	4065	4065	32	32
+rust	rust36en	111	111	+++	+++	4087	4087	37	37
+rust	rust36zh	101	101	+B+	+B+	4092	4092	38	38
+rust	rust37en	111	111	+++	+++	4092	4092	45	45
+rust	rust37zh	111	111	+++	+++	4095	4095	44	44
+rust	rust38en	110	110	++C	++C	4096	4096	46	46
+rust	rust38zh	110	110	++B	++B	4096	4096	43	43
+rust	rust39en	011	011	B++	B++	4079	4079	38	38
+rust	rust39zh	011	011	B++	B++	4095	4095	37	37
+rust	rust40en	111	111	+++	+++	4060	4060	39	39
+rust	rust40zh	010	010	B+C	B+C	4065	4065	39	39
+rust	rust41en	111	111	+++	+++	4095	4095	37	37
+rust	rust41zh	111	111	+++	+++	4081	4081	40	40
+rust	rust42en	111	111	+++	+++	4066	4066	40	40
+rust	rust42zh	111	111	+++	+++	4060	4060	39	39
+rust	rust43en	111	111	+++	+++	4065	4065	31	31
+rust	rust43zh	111	111	+++	+++	4062	4062	35	35
+rust	rust44en	111	111	+++	+++	4096	4096	34	34
+rust	rust44zh	111	111	+++	+++	4092	4092	37	37
+rust	rust45en	111	111	+++	+++	4090	4090	31	31
+rust	rust45zh	111	111	+++	+++	4095	4095	34	34
+rust	rust46en	111	111	+++	+++	4057	4057	41	41
+rust	rust46zh	111	111	+++	+++	4029	4029	39	39
+rust	rust47en	111	111	+++	+++	4050	4050	43	43
+rust	rust47zh	111	111	+++	+++	4092	4092	40	40
+rust	rust48en	111	111	+++	+++	4067	4067	32	32
+rust	rust48zh	011	011	B++	B++	4090	4090	41	41
+rust	rust49en	111	111	+++	+++	4089	4089	39	39
+rust	rust49zh	111	111	+++	+++	4094	4094	37	37
+rust	rust50en	111	111	+++	+++	4053	4053	31	31
+rust	rust50zh	110	110	++B	++B	4095	4095	33	33
+rust	rust51en	011	111	B++	+++	4081	4091	20	33
+rust	rust51zh	011	111	B++	+++	4065	4074	18	24
+rust	rust52en	011	111	B++	+++	4091	4089	19	32
+rust	rust52zh	011	111	B++	+++	4064	4062	18	25
+rust	rust53en	111	111	+++	+++	4091	4091	37	37
+rust	rust53zh	000	111	BBB	+++	4083	4094	20	29
+rust	rust54en	111	111	+++	+++	4054	4054	28	28
+rust	rust54zh	111	111	+++	+++	4083	4083	30	30
+rust	rust55en	111	111	+++	+++	4086	4086	33	33
+rust	rust55zh	111	111	+++	+++	4095	4095	29	29
+rust	rust56en	111	111	+++	+++	4067	4067	35	35
+rust	rust56zh	011	011	C++	C++	4072	4072	26	26
+rust	rust57en	111	111	+++	+++	4094	4094	39	39
+rust	rust57zh	000	000	BBB	BBB	4092	4092	35	35
+rust	rust58en	011	011	B++	B++	4095	4095	43	43
+rust	rust58zh	000	000	BBC	BBC	4094	4094	42	42
+rust	rust59en	011	011	C++	C++	4088	4088	28	28
+rust	rust59zh	011	011	C++	C++	4079	4079	25	25
+rust	rust60en	011	011	B++	B++	4096	4096	33	33
+rust	rust60zh	011	011	B++	B++	4071	4071	25	25
+rust	rust61en	011	111	B++	+++	4091	4095	17	40
+rust	rust61zh	011	111	B++	+++	4088	4096	16	44
+rust	rust62en	111	111	+++	+++	4092	4092	43	43
+rust	rust62zh	011	011	B++	B++	4096	4096	43	43
+rust	rust63en	---	011	BBB	B++	4055	4090	19	40
+rust	rust63zh	000	000	BBB	BBB	4054	4081	19	32
+rust	rust64en	011	011	B++	B++	4069	4069	16	16
+rust	rust64zh	011	011	B++	B++	4054	4054	19	19
+rust	rust65en	011	011	B++	B++	4062	4094	18	28
+rust	rust65zh	011	011	C++	C++	4092	4092	28	28
+rust	rust66en	1111	1111	++++	++++	4094	4094	39	39
+rust	rust66zh	1110	1110	+++B	+++B	4094	4094	40	40
+rust	rust67en	1111	1111	++++	++++	4094	4094	39	39
+rust	rust67zh	1000	1000	+BBB	+BBB	4094	4094	40	40
+rust	rust68en	1010	1010	+B+C	+B+C	4094	4094	39	39
+rust	rust68zh	1001	1001	+BB+	+BB+	4094	4094	40	40
+rust	rust69en	1100	1100	++BB	++BB	4094	4094	39	39
+rust	rust69zh	1000	1000	+BBB	+BBB	4094	4094	40	40
+rust	rust70en	1100	1100	++BB	++BB	4094	4094	39	39
+rust	rust70zh	1000	1000	+BBB	+BBB	4094	4094	40	40
+rust	rust71en	1110	1110	+++B	+++B	4094	4094	39	39
+rust	rust71zh	1000	1000	+BBB	+BBB	4094	4094	40	40
+rust	rust72en	1111	1111	++++	++++	4092	4092	39	39
+rust	rust72zh	-000	-000	CBCC	CBCC	4095	4095	31	31
+rust	rust73en	1111	1111	++++	++++	4096	4096	37	37
+rust	rust73zh	0000	0000	CCCC	CCCC	4095	4095	35	35
+rust	rust74en	1110	1110	+++B	+++B	4055	4055	34	34
+rust	rust74zh	1000	1000	+CBB	+CBB	4095	4095	41	41
+rust	rust75en	0111	0111	B+++	B+++	4094	4094	32	32
+rust	rust75zh	0011	0011	CB++	CB++	4095	4095	36	36
+negative	rust76en					4037	4037	34	34
+negative	rust76zh					4096	4096	36	36
+negative	rust77en					4085	4085	41	41
+negative	rust77zh					4066	4066	42	42
+negative	rust78en					4034	4034	34	34
+negative	rust78zh					4092	4092	40	40
+negative	rust79en					4061	4061	35	35
+negative	rust79zh					4046	4046	36	36
+negative	rust80en					4069	4069	35	35
+negative	rust80zh					4096	4096	34	34
+base64	base641en	111	111	+++	+++	4092	4092	38	38
+base64	base641zh	111	111	+++	+++	4093	4093	32	32
+base64	base642en	110	110	++B	++B	4087	4087	33	33
+base64	base642zh	111	111	+++	+++	4033	4033	21	21
+base64	base643en	111	111	+++	+++	4094	4094	43	43
+base64	base643zh	111	111	+++	+++	4092	4092	36	36
+base64	base644en	011	011	C++	C++	4085	4085	34	34
+base64	base644zh	000	000	BBB	BBB	4075	4075	39	39
+base64	base645en					4049	4049	32	32
+base64	base645zh					4084	4084	32	32
+base64	base646en					4056	4056	29	29
+base64	base646zh					4093	4093	26	26
+base64	base647en					4096	4096	38	38
+base64	base647zh					4088	4088	36	36
+base64	base648en					4088	4088	36	36
+base64	base648zh					4075	4075	37	37
+base64	base649en					87	87	0	0
+base64	base649zh					4095	4095	30	30
+base64	base6410en					4019	4019	40	40
+base64	base6410zh					4092	4092	38	38
+semver	semver1en	111	111	+++	+++	4068	4068	27	27
+semver	semver1zh	111	111	+++	+++	4087	4087	29	29
+semver	semver2en	111	111	+++	+++	4094	4094	25	25
+semver	semver2zh	111	111	+++	+++	4090	4090	23	23
+semver	semver3en	001	001	BB+	BB+	4093	4093	30	30
+semver	semver3zh	111	111	+++	+++	4080	4080	33	33
+semver	semver4en	111	111	+++	+++	4096	4096	33	33
+semver	semver4zh	111	111	+++	+++	4095	4095	34	34
+semver	semver5en	111	111	+++	+++	4095	4095	40	40
+semver	semver5zh	111	111	+++	+++	4064	4064	33	33
+semver	semver6en	111	111	+++	+++	4045	4045	26	26
+semver	semver6zh	111	111	+++	+++	4091	4091	29	29
+semver	semver7en	111	111	+++	+++	4092	4092	32	32
+semver	semver7zh	111	111	+++	+++	4084	4084	32	32
+semver	semver8en	111	111	+++	+++	4095	4095	32	32
+semver	semver8zh	100	100	+BB	+BB	4063	4063	28	28
+semver	semver9en					4091	4091	32	32
+semver	semver9zh					4067	4067	28	28
+semver	semver10en					4095	4095	29	29
+semver	semver10zh					4066	4066	33	33
+semver	semver11en					4094	4094	17	17
+semver	semver11zh					4094	4094	18	18
+semver	semver12en					80	80	0	0
+semver	semver12zh					80	80	0	0
+semver	semver13en					4050	4050	34	34
+semver	semver13zh					4095	4095	25	25
+semver	semver14en					4095	4095	25	25
+semver	semver14zh					4070	4070	29	29
+semver	semver15en					4090	4090	24	24
+semver	semver15zh					80	80	0	0
+semver	semver16en					4053	4053	35	35
+semver	semver16zh					4082	4082	28	28
+tiny	tiny01en	11	11	++	++	4095	4095	35	35
+tiny	tiny01zh	11	11	++	++	4095	4095	35	35
+tiny	tiny02en	111	111	+++	+++	4084	4084	31	31
+tiny	tiny02zh	111	111	+++	+++	4095	4095	35	35
+tiny	tiny03en	11	11	++	++	4091	4091	40	40
+tiny	tiny03zh	11	11	++	++	4070	4070	40	40
+tiny	tiny04en	111	111	+++	+++	4022	4022	36	36
+tiny	tiny04zh	111	111	+++	+++	4092	4092	39	39
+tiny	tiny05en	01	01	B+	B+	4095	4095	35	35
+tiny	tiny05zh	01	01	B+	B+	4084	4084	37	37
+tiny	tiny06en	11	11	++	++	4093	4093	25	25
+tiny	tiny06zh	11	11	++	++	4033	4033	16	16
+tiny	tiny07en	111	111	+++	+++	4092	4092	41	41
+tiny	tiny07zh	111	111	+++	+++	4092	4092	32	32
+tiny	tiny08en	111	111	+++	+++	4096	4096	34	34
+tiny	tiny08zh	011	011	C++	C++	4096	4096	35	35
