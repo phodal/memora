@@ -21,7 +21,7 @@ pub(super) struct Index {
     planner: planner::Planner,
     sparse: tool_retrieval::Index,
     local_search: bool,
-    local_preload: bool,
+    pub(super) local_preload: bool,
     hybrid: Option<Hybrid>,
     reranker: Option<super::rerank::Reranker>,
 }

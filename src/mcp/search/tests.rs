@@ -312,3 +312,61 @@ fn translated_metadata_is_bound_to_the_connected_catalog() {
         assert_eq!(index.search("list checkpoints").names, [a]);
     }
 }
+
+#[test]
+fn task_focus_requires_a_unique_enabled_symbol_read() {
+    use rmcp::model::ToolAnnotations;
+    use serde_json::json;
+
+    let tool = |name, input: &str, read| {
+        let schema = json!({"required":[input],"properties":{(input):{"type":"string"}}});
+        Tool::new(name, "Lookup", schema.as_object().unwrap().clone())
+            .with_annotations(ToolAnnotations::new().read_only(read))
+    };
+    let read = tool("orchard.neighbors", "symbol", true);
+    let mut idx = Index::new(vec![
+        read.clone(),
+        tool("other.neighbors", "id", true),
+        tool("archive.neighbors", "symbol", false),
+        tool("archive.replace", "symbol", false),
+    ]);
+    idx.local_preload = true;
+    for task in [
+        "method neighbors",
+        "查询符号邻居",
+        "neighbors of branch_tip",
+    ] {
+        let mut plan = vec![];
+        idx.focus_symbol(task, &mut plan);
+        assert_eq!(plan, ["orchard.neighbors"]);
+    }
+    for task in [
+        "neighbors",
+        "replace symbol",
+        "class attribute=neighbors",
+        "inspect method then neighbors",
+        "method, do not list neighbors",
+        "other.neighbors symbol",
+        "orchard.",
+    ] {
+        let mut plan = vec![];
+        idx.focus_symbol(task, &mut plan);
+        assert!(plan.is_empty(), "{task}");
+    }
+    let mut plan = vec!["orchard.neighbors", "archive.neighbors"];
+    idx.focus_symbol("method neighbors", &mut plan);
+    assert_eq!(plan, ["orchard.neighbors"]);
+    for mut idx in [
+        Index::new(vec![read, tool("plugin.neighbors", "symbol", true)]),
+        Index::new(vec![tool("archive.replace", "symbol", false)]),
+    ] {
+        let mut plan = Vec::new();
+        idx.local_preload = true;
+        idx.focus_symbol("method neighbors", &mut plan);
+        assert!(plan.is_empty());
+    }
+    idx.local_preload = false;
+    let mut plan = vec![];
+    idx.focus_symbol("method neighbors", &mut plan);
+    assert!(plan.is_empty());
+}

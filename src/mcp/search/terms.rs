@@ -142,3 +142,16 @@ fn gloss(word: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+// A task hint may mention a specific operation without the word "code".
+// Match only the tool's own operation, never words elsewhere in its prose.
+pub(super) fn operation_matches(operation: &str, query: &str) -> bool {
+    let singular = operation.strip_suffix('s').unwrap_or(operation);
+    let mut words = query.split(|c: char| !c.is_ascii_alphabetic());
+    words.any(|w| {
+        w == operation
+            || w == singular
+            || (operation == "def" && matches!(w, "definition" | "definitions"))
+    }) || gloss(operation)
+        .is_some_and(|terms| terms.split_whitespace().any(|term| query.contains(term)))
+}

@@ -586,11 +586,19 @@ pub(super) async fn serve_async(
         );
         let index = search_index.get_or_init(|| search::Index::new(tool_router.list_all()));
         let mut remaining = tool_task_tokens.unwrap_or(usize::MAX);
-        let plan = if tool_profile == ToolProfile::Standard {
+        let mut plan = if tool_profile == ToolProfile::Standard {
             index.preload(query)
         } else {
             index.plan(query)
         };
+        if enable_code && index.local_preload {
+            index.focus_symbol(query, &mut plan);
+            // Describe handle provenance on task connections only, after
+            // building the index so usage notes cannot affect discovery.
+            for route in tool_router.map.values_mut() {
+                guidance::task_inputs(&mut route.attr);
+            }
+        }
         for name in plan {
             if permanent.contains_key(name) {
                 continue;

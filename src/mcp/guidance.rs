@@ -79,6 +79,19 @@ fn code_only_usage(tool: &Tool) -> Option<String> {
     ))
 }
 
+pub(super) fn task_inputs(tool: &mut Tool) {
+    let hint = match tool.name.as_ref() {
+        "code.read" => {
+            "Requires a handle returned by code.context or code.task on this connection. A file path, symbol or search result is not a handle. Continue at next_offset. Rerun the original query if stale."
+        }
+        "code.search" => {
+            "Find Git project definitions and source excerpts by symbol or keywords. For one named symbol pass its exact identifier as query. Results are excerpts, not handles."
+        }
+        _ => return,
+    };
+    tool.description = Some(hint.into());
+}
+
 pub(super) fn configure_code_only(tool: &mut Tool) {
     if let Some(usage) = code_only_usage(tool) {
         let description = tool.description.as_deref().unwrap_or_default();
