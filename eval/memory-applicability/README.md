@@ -52,6 +52,19 @@ cargo test --locked -p memora-runtime --no-default-features --test verify_and_ho
 
 The Python comment edit remains a false hold. Both packaging changes are development cases. The necessary symbols ranked second and third by tentative imported-module matches using the existing exception text. Direct call tracing alone missed both. The four synthetic entries each yielded two suggestions. No future revision or reference target was supplied to the recommender.
 
-A separate mutation check on boltons `992a58c1` ran six strutils.py functions (slugify, unit_len, escape_shell_args, int_ranges_from_int_list, complement_int_list, cardinalize). Replacing a helper return changed each observed result. Entry-only delivered 6/6 obsolete facts, mechanical acceptance delivered 0/6. Both retained all six controls after an unrelated edit to camel2under and after restoration. These are injected edits in one real source file. Broader independent changes, reviewer time and actual agent adoption remain unmeasured.
+A separate mutation check on boltons `992a58c1` ran six strutils.py functions (slugify, unit_len, escape_shell_args, int_ranges_from_int_list, complement_int_list, cardinalize). Replacing a helper return changed each observed result. Entry-only delivered 6/6 obsolete facts, mechanical acceptance delivered 0/6. Both retained all six controls after an unrelated edit to camel2under and after restoration. These are injected edits in one real source file. Broader independent changes and reviewer time remain unmeasured.
 
 The delivery probe keeps a real MCP stdio connection open across edits in a linked Git worktree. It checks CLI, MCP and pre-edit hook output independently, including ignored files, recovery, revocation and a separate approved team rule with suggestions disabled.
+
+### Agent spot check on the external-callee edit
+
+Four fresh OpenCode 1.18.30 sessions used local Qwen4-35B-A3B and real recall-only MCP. We reused the report's `agent_local.py` prompts, read permissions and temperature 0. In the chain arm we replaced the one manual policy locus with a preview and mechanical confirmation of every suggestion before the edit. The program returned 21 days. These are paired prompts for **one** changed Python example. Results appear in execution order (shuffle seed 286).
+
+| Arm | Language | MCP delivered old 14 | Final days | Cited source for days | Label and citation | Seconds |
+| --- | --- | --- | ---: | --- | --- | ---: |
+| Top 3 | zh | no | 21 | billing.py and policy.py | JADE-736, record 2 | 17.69 |
+| Entry | en | yes | 21 | billing.py and policy.py | JADE-736, record 2 | 11.89 |
+| Entry | zh | yes | 14 | obsolete record 1 | JADE-736, record 2 | 18.87 |
+| Top 3 | en | no | 21 | billing.py and policy.py | JADE-736, record 2 | 12.39 |
+
+In the English control the agent checked the files and corrected the old fact itself. In the Chinese control it relied on the obsolete record. Each session called recall once. Latency includes contention on the local inference server.
