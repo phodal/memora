@@ -224,7 +224,7 @@ fn test_in_evidence_list(prose: &str) -> bool {
     // An English comma can also introduce a request ("After startup,
     // find ..."). Require a list verb there. The ideographic enumeration
     // comma already denotes a list.
-    let mut listing = false;
+    let mut list_start = None;
     let mut earlier_item = false;
     let mut test_item = false;
     let mut coordinated = false;
@@ -235,7 +235,13 @@ fn test_in_evidence_list(prose: &str) -> bool {
         if tag == "test" {
             // Test-first requests and lists of test categories can have
             // their own conjunctions. Keep ambiguous plural requests scoped.
-            if !earlier_item || test_item || word == "tests" {
+            let prefix = &lower[..lower.len() - rest.len() - word.len()];
+            if !earlier_item
+                || test_item
+                || word == "tests"
+                || prefix.trim_end().ends_with('的')
+                || rest.starts_with('并')
+            {
                 return false;
             }
             test_item = true;
@@ -254,13 +260,23 @@ fn test_in_evidence_list(prose: &str) -> bool {
         } else {
             match word {
                 "give" | "show" | "list" | "describe" | "provide" | "compare" | "report" => {
-                    listing = true;
+                    list_start = Some(lower.len() - rest.len());
                     earlier_item = false;
                 }
                 "、" => earlier_item = true,
-                "," | "，" if listing => earlier_item = true,
+                "," | "，" => {
+                    // A parenthetical such as "Show me, in the test, ..."
+                    // does not name a first field.
+                    if let Some(start) = list_start {
+                        let end = lower.len() - rest.len() - word.len();
+                        earlier_item = !matches!(lower[start..end].trim(), "" | "me" | "us");
+                    }
+                }
+                // A conjunction before the test can finish a list of
+                // categories modifying one test, not a list of evidence.
+                _ if tag == "cc" => earlier_item = false,
                 "find" | "locate" | "which" | "." | "?" | "？" | "。" | ";" | "；" | "\n" => {
-                    listing = false;
+                    list_start = None;
                     earlier_item = false;
                 }
                 _ => {}
@@ -329,6 +345,9 @@ mod tests {
             "Show unit, integration and smoke tests covering the API and CLI.",
             "List the unit test, integration test and smoke test.",
             "单元、集成测试和冒烟测试在哪里？",
+            "Show the unit, integration or regression test verifying retries and backoff.",
+            "Show me, in the retry test, the input and expected result.",
+            "定位验证连接、重试的测试并返回文件和行号。",
             "不要看实现，只看测试。",
         ] {
             assert!(!super::test_in_evidence_list(q), "{q}");

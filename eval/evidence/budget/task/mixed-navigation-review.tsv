@@ -1,0 +1,11 @@
+question	target	main_2048	2766757c_2048	after_2048	main_4096	after_4096
+Show the unit, integration or regression test checking case insensitive globs and HTML overrides.	src/overrides.rs:287	1	1	1	1	1
+列出不区分大小写的单元、集成测试名称和位置。	src/overrides.rs:287	-	-	-	-	-
+Show me, in the test for default case sensitivity, the HTML glob and predicate.	src/overrides.rs:302	1	1	1	1	1
+定位校验默认大小写、HTML 覆盖规则的测试并显示路径和行号。	src/overrides.rs:302	1	1	1	1	1
+Show me, in the empty override test, the inputs and expected results.	src/overrides.rs:201	1	1	1	1	1
+请找出验证空路径、空规则的测试并给出文件和行号。	src/overrides.rs:201	-	-	-	-	-
+Show me, in the incremental test, the parent and custom ignore files.	src/incremental.rs:724	1	1	1	1	1
+查找父目录、自定义忽略文件共同生效的测试，返回路径和行号。	src/incremental.rs:724	1	1	1	1	1
+Show the unit, integration or regression test verifying overrides and incremental matching.	src/incremental.rs:744	1	0	1	1	1
+请列出匹配覆盖规则的单元、集成测试文件和行号。	src/incremental.rs:744	0	0	0	0	0
