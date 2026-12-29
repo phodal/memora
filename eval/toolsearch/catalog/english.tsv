@@ -1,0 +1,41 @@
+repo	file	expected	query
+Agentless	agentless/util/api_requests.py	gpt-3.5-turbo-0301	What is the default model parameter on num_tokens_from_messages?
+Agentless	agentless/util/api_requests.py	100	Inspect the function definition of request_chatgpt_engine. What is its default timeout?
+Agentless	agentless/util/api_requests.py	claude-2.1	Which model identifier is used by create_anthropic_config when none is supplied?
+Agentless	agentless/util/model.py	1024	Find the default max_tokens in the make_model factory.
+Agentless	agentless/util/compress_file.py	30	What is the total_lines threshold in the signature of compress_assign_stmts?
+Agentless	agentless/util/compress_file.py	get_skeleton	Which function directly calls compress_assign_stmts? Cite the caller file.
+Agentless	agentless/util/postprocess_data.py	is_just_new_function	Find the intermediate function in the call path from normalize_patch to get_functions.
+Agentless	agentless/util/postprocess_data.py	remove_empty_lines	In check_code_differ_by_just_empty_lines, which helper strips whitespace-only lines? Cite the calling file.
+Agentless	agentless/fl/Index.py	build_file_documents_complex	Identify the indexing function that calls parse_global_stmt_from_code. Give the caller file.
+Agentless	agentless/fl/localize.py	localize_instance	Who invokes check_contains_valid_loc in the localization flow? Cite the caller file.
+graphiti	graphiti_core/driver/record_parsers.py	EntityNode	Which class does the return annotation of entity_node_from_record specify?
+graphiti	graphiti_core/driver/record_parsers.py	parse_db_date	Which date conversion helper does episodic_node_from_record call? Cite the caller file.
+graphiti	graphiti_core/driver/relate/_session/_results.py	_normalize_temporal	Which temporal helper is between _normalize_value and _error in the call graph?
+graphiti	graphiti_core/driver/relate/_session/_results.py	UpdateStatistics	Report the declared return type of the _statistics function.
+graphiti	graphiti_core/driver/relate/_session/_results.py	QueryResult	Inspect materialize_result. Which return class does its definition promise?
+graphiti	graphiti_core/driver/relate_driver.py	ensure_utc	In _prepare_param_value, which helper handles time zones? Give the calling file.
+graphiti	graphiti_core/driver/relate_driver.py	_convert_result_value	Find the helper that _format_query_result invokes to convert individual values. Cite the caller file.
+graphiti	graphiti_core/tracer.py	graphiti	What span_prefix does create_tracer default to? Cite the file containing the function.
+graphiti	graphiti_core/ingestion/phases.py	WaitFn	Which type is returned according to the _default_wait signature?
+graphiti	graphiti_core/driver/relate/_session/_results.py	_graph_id	Within native graph normalization, find the identifier helper on the path from _normalize_native_graph to _error.
+mem0	cli/python/src/mem0_cli/commands/init_cmd.py	run_init	Find the caller of detect_agent_caller that initializes the CLI. Which function and caller file?
+mem0	cli/python/src/mem0_cli/app.py	capture_event	Which function does _fire_telemetry delegate actual event capture to? Cite the calling file.
+mem0	cli/python/src/mem0_cli/app.py	_get_backend_and_config	Which combined loader does _get_backend call before returning a backend? Give the caller file.
+mem0	cli/python/src/mem0_cli/branding.py	is_agent_mode	What helper does print_success use to check the current interaction mode? Cite the caller file.
+mem0	cli/python/src/mem0_cli/commands/init_cmd.py	5.0	Look up the default timeout of _ping_key. Include its decimal point.
+mem0	cli/python/src/mem0_cli/config.py	Mem0Config	Which type appears as the return annotation on load_config?
+mem0	cli/python/src/mem0_cli/output.py	memories	What is the default title string for format_memories_text?
+mem0	cli/python/src/mem0_cli/output.py	text	Which value is the default output parameter for format_single_memory?
+mem0	cli/python/src/mem0_cli/plugin_sync.py	_update_shell_rc	On the path from sync_api_key to _atomic_write_text, what is the intermediate function for shell startup files?
+mem0	cli/python/src/mem0_cli/commands/agent_mode_cmd.py	_validate_envelope	Which validation helper links bootstrap_via_backend to print_error in the call graph?
+graphify	graphify/__main__.py	_stale_stamp	Name the stamp helper on the call path from _refresh_stale_skills to _version_tuple.
+graphify	graphify/__main__.py	_copy_skill_file	Which file-copy helper is called by _refresh_one_skill? Cite the caller file.
+graphify	graphify/_louvain.py	_nx_matches_port	Which compatibility function is between louvain_communities and _nx_version_tuple?
+graphify	graphify/_louvain.py	_degrees	In _one_level, which helper computes node degrees? Cite the calling file.
+graphify	graphify/_minhash.py	128	Find the default value of n in the function definition of _lsh_integrate.
+graphify	graphify/analyze.py	10	What is the default top_n when god_nodes is called?
+graphify	graphify/benchmark.py	2000	Inspect the function _query_subgraph_tokens. What token_budget is used by default?
+graphify	graphify/affected.py	_normalize_label	What helper normalizes labels inside _bare_name? Cite the caller file.
+graphify	graphify/analyze.py	sanitize_label	Which helper sanitizes labels in format_import_cycles_text? Cite the caller file.
+graphify	graphify/build.py	_fold_confidence	Which confidence helper does _fold_edge_aliases call? Name the calling file.
