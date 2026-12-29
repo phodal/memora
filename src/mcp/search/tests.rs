@@ -324,7 +324,12 @@ fn task_focus_requires_a_unique_enabled_symbol_read() {
             .with_annotations(ToolAnnotations::new().read_only(read))
     };
     let read = tool("orchard.neighbors", "symbol", true);
+    let mut wrong_type = tool("integer.neighbors", "symbol", true);
+    std::sync::Arc::make_mut(&mut wrong_type.input_schema)
+        .get_mut("properties")
+        .unwrap()["symbol"]["type"] = json!("integer");
     let mut idx = Index::new(vec![
+        wrong_type,
         read.clone(),
         tool("other.neighbors", "id", true),
         tool("archive.neighbors", "symbol", false),

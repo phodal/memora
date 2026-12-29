@@ -47,7 +47,7 @@ def settle():
 """
 
 
-def run(binary, prompt, expected, port):
+def run(binary, prompt, expected, port, focus=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         repo = root / 'billing'
@@ -75,6 +75,8 @@ def run(binary, prompt, expected, port):
                    OPENCODE_DISABLE_AUTOUPDATE='1', OPENCODE_DISABLE_DEFAULT_PLUGINS='1',
                    OPENCODE_DISABLE_PROJECT_CONFIG='1', OPENCODE_DISABLE_CLAUDE_CODE='1',
                    OPENCODE_DISABLE_GIT='1', GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
+        if focus:
+            env["MEMORA_TOOL_TASK_FOCUS"] = "1"
         start = time.monotonic()
         try:
             result = subprocess.run(['/usr/bin/sandbox-exec', '-p', SANDBOX, shutil.which('opencode'),
@@ -115,6 +117,8 @@ def main():
     p.add_argument('candidate', type=Path)
     p.add_argument('output', type=Path)
     p.add_argument('--port', type=int, default=18886)
+    p.add_argument("--focus-candidate", action="store_true",
+                   help="Enable the optional symbol task profile in the candidate server only")
     args = p.parse_args()
     with (HERE/'agent-cases.tsv').open() as f:
         cases = list(csv.DictReader(f, delimiter='\t'))
@@ -126,7 +130,9 @@ def main():
         w.writerow('id language arm calls answer first_evidence strict discovery seconds'.split())
         for i, lang, arm in jobs:
             prompt = cases[i][lang] + (' 仅答结果与文件名。' if lang == 'zh' else ' Reply with the answer and filename only.')
-            w.writerow((i+1, lang, arm, *run(getattr(args, arm).resolve(), prompt, cases[i]['expected'], args.port)))
+            focus = args.focus_candidate and arm == "candidate"
+            result = run(getattr(args, arm).resolve(), prompt, cases[i]['expected'], args.port, focus)
+            w.writerow((i+1, lang, arm, *result))
             f.flush()
 
 

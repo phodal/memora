@@ -24,6 +24,10 @@ impl Planner {
                 .filter(|t| {
                     reads::is_read(t)
                         && t.input_schema
+                            .get("properties")
+                            .and_then(|props| props.get("symbol"))
+                            .is_some_and(|field| field["type"] == "string")
+                        && t.input_schema
                             .get("required")
                             .and_then(|v| v.as_array())
                             .is_some_and(|args| matches!(args.as_slice(), [key] if key == "symbol"))
@@ -72,6 +76,7 @@ impl Index {
         });
         if let Some(name) = possible.next()
             && possible.next().is_none()
+            && !self.planner.paths.contains_key(name)
         {
             if plan.is_empty() {
                 plan.push(name);

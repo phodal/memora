@@ -591,7 +591,10 @@ pub(super) async fn serve_async(
         } else {
             index.plan(query)
         };
-        if enable_code && index.local_preload {
+        if enable_code
+            && index.local_preload
+            && std::env::var("MEMORA_TOOL_TASK_FOCUS").as_deref() == Ok("1")
+        {
             index.focus_symbol(query, &mut plan);
             // Describe handle provenance on task connections only, after
             // building the index so usage notes cannot affect discovery.
