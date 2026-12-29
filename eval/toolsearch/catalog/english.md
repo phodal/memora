@@ -98,3 +98,24 @@ python3 -B "$P/english_report.py" "$OUT"
 The [startup snapshot](english-catalogs.tsv) is a separate stdio replay of the same hints. Each hash is SHA-256 of compact UTF-8 JSON with sorted object keys. `schema_hash` includes tool names and their input schemas. `catalog_hash` includes complete tools/list entries in returned order. A host may filter or format this list differently.
 
 A trailing `!` marks an unsuccessful tool event. `first_evidence` requires the expected value in the first completed business result at position one. `evidence` requires both value and file in one completed result anywhere. `strict` counts matching evidence plus value and file anywhere in text events. `final_strict` restricts the text check to events after the last tool. `final_empty` includes prefaces without a terminal answer. The comma-separated `reasons`, `output_tokens` and `reasoning_tokens` are step_finish data reported by OpenCode. They are not a direct capture of backend responses. `truncated_tools` counts explicit boolean truncation markers only. `stop_empty` means a reported normal stop without visible text. A one-token normal stop cannot by itself identify why generation stopped.
+
+## Four versus six configured steps
+
+This diagnostic changes only the OpenCode step setting on the default PR binary. We selected two fixed positions (3 and 8) per new project and six earlier ledger prompts that were silent at least twice across the four historical English runs. This deliberately overrepresents difficult questions. The subset was chosen during the 180-session run, before the additional 28 sessions. Each question gets two fresh sessions in random order, with the same local model, two parallel slots, read-only tools and 90-second timeout. A configured step count can differ from the actual number of step events.
+
+Run from the repository root with the same source directories, server and guarded CLI as above.
+
+```sh
+python3 -B eval/toolsearch/catalog/step_budget.py "$SOURCES" "$GUARDED" /tmp/step-budget.tsv --port 18887
+```
+
+[Paired observations](step-budget.tsv) include tool outcomes, stop reasons, text after the last tool and actual step counts. The [runner](step_budget.py) uses the same scoring as the larger comparison.
+
+| Default PR, 14 questions | Strict | No text | No terminal text | Evidence | Median seconds |
+|---|---:|---:|---:|---:|---:|
+| 4 configured steps | 7 | 6 | 7 | 11 | 8.3 |
+| 6 configured steps | 9 | 4 | 5 | 12 | 8.5 |
+
+Both strict gains (IDs 38 and 60) finished within two and four steps respectively. No strict pass was lost. The eight real-project questions went from 5 to 6 strict passes, with two silent runs in each arm. The six ledger questions went from 2 to 3 strict passes, with silence falling from 4 to 2. ID 56 gained only a preface and ID 33 lost only a preface. Both still lacked terminal text.
+
+All five sessions that actually ran past step four lacked a terminal answer. Four were silent and one emitted a preface. Both arms had six failed tool events and no process timeouts. This small selected sample cannot establish a benefit from a higher limit. Keep the default step budget. A follow-up should test whether the agent can stop searching and cite the filename once the value and file are available.

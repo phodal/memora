@@ -47,7 +47,7 @@ def settle():
 """
 
 
-def run(binary, prompt, expected, port, focus=False, *, files=None, observe=None):
+def run(binary, prompt, expected, port, focus=False, *, files=None, observe=None, steps=4):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         repo = root / 'billing'
@@ -65,7 +65,7 @@ def run(binary, prompt, expected, port, focus=False, *, files=None, observe=None
         model = 'local/' + MODEL
         cfg = dict(model=model, small_model=model, enabled_providers=['local'],
                    permission={'*': 'deny', **{'memora_'+name: 'allow' for name in READS}},
-                   agent={'build': {'steps': 4, 'temperature': 0}},
+                   agent={'build': {'steps': steps, 'temperature': 0}},
                    provider={'local': {'npm': '@ai-sdk/openai-compatible', 'name': 'Local',
                             'options': {'baseURL': f'http://127.0.0.1:{port}/v1', 'apiKey': 'local'},
                             'models': {MODEL: {'name': MODEL, 'limit': {'context': 24576, 'output': 384},
