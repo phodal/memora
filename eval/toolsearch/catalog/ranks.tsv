@@ -1,0 +1,654 @@
+mode	target	suite	id	lang	initial	base	base_task	off	off_task	search	search_task	preload	preload_task	both	both_task	base_us	both_us
+default	memory.recall	cases	1	zh	1	0		0		0		0		0		36.92	39.6
+default	memory.search	cases	2	en	1	1		1		1		1		1		35.35	34.54
+default	memory.list	cases	3	zh	0	0		0		1		0		1		26.69	42.62
+default	memory.verify	cases	4	en	0	1		1		1		1		1		31.56	30.85
+default	memory.explain	cases	5	zh	0	0		0		1		0		1		27.5	31.38
+default	memory.store	cases	6	zh	1	0		0		0		0		0		27.21	28.19
+default	memory.update	cases	7	zh	0	0		0		0		0		0		27.9	29.48
+default	memory.supersede	cases	8	en	0	1		1		1		1		1		46.87	42.65
+default	knowledge.build	cases	9	zh	0	0		0		1		0		1		28.6	33.12
+default	knowledge.query	cases	10	en	0	1		1		1		1		1		46.27	44.23
+default	knowledge.inspect	cases	11	zh	0	0		0		1		0		1		38.83	45.58
+default	knowledge.expand	cases	12	en	0	1		1		1		1		1		53.5	41.65
+default	knowledge.recall	cases	13	zh	0	0		0		1		0		1		33.19	41.85
+default	handoff.prepare	cases	14	zh	0	0		0		1		0		1		31.94	77.29
+default	handoff.get	cases	15	en	0	1		1		1		1		1		38.06	34.15
+default	handoff.list	cases	16	zh	0	0		0		1		0		1		27.88	50.4
+default	handoff.accept	cases	17	zh	0	0		0		1		0		1		26.81	34.15
+default	handoff.cancel	cases	18	en	0	1		1		1		1		1		43.29	40.83
+default	handoff.context	cases	19	zh	0	0		0		1		0		1		28.83	33.6
+default	handoff.refresh	cases	20	en	0	1		1		1		1		1		34.48	29.31
+default	handoff.reject	cases	21	zh	0	0		0		0		0		0		25.98	34.27
+default	handoff.complete	cases	22	en	0	1		1		1		1		1		63.9	52.08
+default	handoff.renew	cases	23	zh	0	0		0		1		0		1		27.0	38.21
+default	handoff.recover	cases	24	en	0	0		0		0		0		0		28.42	25.62
+default	session_handoff.create	cases	25	zh	0	0		0		0		0		0		27.67	29.71
+default	session_handoff.list	cases	26	en	0	1		1		1		1		1		30.79	29.1
+default	session_handoff.get	cases	27	zh	0	0		0		1		0		1		26.54	31.15
+default	session_handoff.accept	cases	28	en	0	1		1		1		1		1		46.77	46.04
+default	session_handoff.cancel	cases	29	zh	0	0		0		1		0		1		25.4	30.52
+default	session_handoff.consume	cases	30	en	0	1		1		1		1		1		37.21	35.33
+default	session_handoff.pull	cases	31	zh	0	0		0		1		0		1		36.48	43.77
+default	session_handoff.export	cases	32	en	0	1		1		1		1		1		46.79	41.54
+default	session_handoff.import	cases	33	zh	0	0		0		1		0		1		32.56	37.04
+default	session_handoff.resume	cases	34	en	0	1		1		1		1		1		40.12	36.52
+default	session.convert	cases	35	zh	0	0		0		0		0		0		26.1	26.48
+default	session.continue	cases	36	en	0	1		1		1		1		1		33.75	30.35
+default	checkpoint.list	cases	37	zh	0	0		0		1		0		1		26.33	31.98
+default	checkpoint.show	cases	38	en	0	1		1		1		1		1		31.21	28.08
+default	checkpoint.for_commit	cases	39	zh	0	0		0		1		0		1		27.08	41.69
+default	checkpoint.for_pr	cases	40	en	0	1		1		1		1		1		36.44	35.58
+default	checkpoint.record	cases	41	zh	0	0		0		2		0		2		30.56	41.02
+default	checkpoint.correlate	cases	42	en	0	1		1		1		1		1		32.02	31.1
+default	checkpoint.export	cases	43	zh	0	0		0		1		0		1		31.08	39.75
+code	code.context	cases	44	zh	1	0		0		0		0		0		53.58	51.75
+code	code.read	cases	45	en	1	1		1		1		1		1		130.38	90.12
+code	code.search	cases	46	zh	1	0		0		0		0		0		33.04	31.79
+code	code.def	cases	47	en	0	0		0		0		0		0		28.65	26.94
+code	code.explain	cases	48	zh	0	0		0		2		0		2		33.04	52.1
+code	code.neighbors	cases	49	en	0	1		1		1		1		1		46.83	40.52
+code	code.impact	cases	50	zh	0	0		0		1		0		1		27.92	38.35
+code	code.commit	cases	51	en	0	1		1		1		1		1		30.85	28.98
+code	code.diff	cases	52	zh	0	0		0		1		0		1		27.37	38.0
+code	code.snapshot	cases	53	en	0	1		1		1		1		1		57.52	51.0
+code	code.symbols	cases	54	zh	0	0		0		0		0		0		29.83	27.4
+code	code.edges	cases	55	en	0	1		1		1		1		1		38.54	37.69
+code	code.health	cases	56	zh	0	0		0		1		0		1		31.85	43.46
+code	code.capabilities	cases	57	en	0	1		1		1		1		1		34.88	35.12
+code	code.history	cases	58	zh	0	0		0		2		0		2		33.19	46.46
+default	-	cases	59	en	0	1		1		1		1		1		29.06	28.04
+default	-	cases	60	en	0	1		1		1		1		1		32.46	31.33
+default	-	cases	61	zh	0	1		1		1		1		1		34.77	34.71
+default	-	cases	62	en	0	1		1		1		1		1		31.88	33.81
+default	-	cases	63	zh	0	1		1		1		1		1		33.44	32.02
+default	-	cases	64	en	0	1		1		1		1		1		33.77	33.08
+default	-	cases	65	en	0	1		1		1		1		1		33.21	34.85
+code	-	cases	66	en	0	1		1		1		1		1		32.73	32.29
+code	-	cases	67	zh	0	1		1		1		1		1		35.71	33.85
+code	-	cases	68	en	0	1		1		1		1		1		49.77	47.67
+code	-	cases	69	en	0	1		1		1		1		1		43.92	40.67
+code	-	cases	70	en	0	1		1		1		1		1		43.81	44.12
+default	memory.explain	holdout	1	en	0	0		0		0		0		0		33.0	31.27
+default	memory.recall	holdout	2	zh	1	0		0		0		0		0		38.23	34.65
+default	memory.supersede	holdout	3	zh	0	0		0		0		0		0		36.6	35.6
+default	knowledge.query	holdout	4	en	0	0		0		0		0		0		34.17	36.77
+default	knowledge.inspect	holdout	5	zh	0	0		0		1		0		1		26.94	31.19
+default	handoff.accept	holdout	6	zh	0	0		0		1		0		1		30.79	38.58
+default	handoff.get	holdout	7	en	0	0		0		0		0		0		34.29	33.15
+default	handoff.context	holdout	8	en	0	0		0		0		0		0		41.0	38.81
+default	handoff.renew	holdout	9	zh	0	0		0		0		0		0		28.48	31.56
+default	session_handoff.resume	holdout	10	zh	0	0		0		2		0		2		32.38	50.81
+default	session_handoff.get	holdout	11	en	0	1		1		1		1		1		41.35	37.92
+default	session_handoff.pull	holdout	12	en	0	0		0		0		0		0		32.5	30.69
+default	checkpoint.for_commit	holdout	13	en	0	0		0		0		0		0		30.56	31.19
+default	checkpoint.for_pr	holdout	14	zh	0	0		0		1		0		1		40.94	50.58
+default	session.convert	holdout	15	zh	0	0		0		0		0		0		35.48	34.83
+code	code.neighbors	holdout	16	zh	0	0		0		0		0		0		44.44	50.85
+code	code.def	holdout	17	zh	0	0		0		0		0		0		37.92	39.92
+code	code.commit	holdout	18	zh	0	0		0		0		0		0		26.6	27.08
+code	code.history	holdout	19	en	0	0		0		0		0		0		32.6	29.94
+code	code.health	holdout	20	en	0	1		1		1		1		1		33.83	37.42
+default	-	holdout	21	zh	0	1		1		1		1		1		34.58	33.85
+default	-	holdout	22	en	0	1		1		1		1		1		32.17	31.77
+code	-	holdout	23	en	0	1		1		1		1		1		36.15	38.94
+code	-	holdout	24	zh	0	1		1		1		1		1		33.31	35.69
+default	memory.explain	challenge	1	en	0	0		0		0		0		0		33.92	31.96
+default	memory.recall	challenge	2	zh	1	0		0		0		0		0		39.65	41.56
+default	memory.verify	challenge	3	en	0	0		0		0		0		0		40.46	36.27
+default	memory.update	challenge	4	zh	0	0		0		0		0		0		32.33	36.12
+default	knowledge.query	challenge	5	en	0	0		0		0		0		0		34.02	34.1
+default	knowledge.expand	challenge	6	zh	0	0		0		0		0		0		35.02	34.35
+default	knowledge.inspect	challenge	7	en	0	1		1		1		1		1		37.94	36.17
+default	handoff.renew	challenge	8	en	0	0		0		0		0		0		32.29	32.69
+default	handoff.get	challenge	9	zh	0	0		0		0		0		0		33.56	33.56
+default	handoff.recover	challenge	10	zh	0	0		0		0		0		0		34.08	44.42
+default	session_handoff.resume	challenge	11	zh	0	0		0		1		0		1		44.69	54.85
+default	session_handoff.get	challenge	12	en	0	1		1		1		1		1		39.81	38.21
+default	session_handoff.export	challenge	13	zh	0	0		0		1		0		1		33.77	42.83
+default	checkpoint.for_pr	challenge	14	en	0	1		1		1		1		1		61.42	50.6
+default	checkpoint.record	challenge	15	zh	0	0		0		1		0		1		31.77	43.33
+default	checkpoint.for_commit	challenge	16	en	0	0		0		0		0		0		40.73	38.19
+default	session.continue	challenge	17	zh	0	0		0		0		0		0		37.33	36.6
+code	code.history	challenge	18	en	0	0		0		0		0		0		32.04	33.46
+code	code.neighbors	challenge	19	zh	0	1		1		1		1		1		79.23	69.15
+code	code.diff	challenge	20	en	0	1		1		1		1		1		52.29	46.79
+code	code.health	challenge	21	en	0	0		0		0		0		0		45.54	45.94
+code	code.impact	challenge	22	zh	0	0		0		0		0		0		35.56	36.65
+code	code.read	challenge	23	zh	1	0		0		0		0		0		34.73	36.35
+code	memory.recall	challenge	24	en	0	2		2		2		2		2		70.88	59.65
+default	-	challenge	25	en	0	0		0		0		0		0		106.94	74.31
+default	-	challenge	26	zh	0	1		1		1		1		1		34.15	34.0
+default	-	challenge	27	en	0	1		1		1		1		1		47.42	43.83
+default	-	challenge	28	en	0	1		1		1		1		1		34.77	34.98
+default	-	challenge	29	zh	0	1		1		1		1		1		32.92	32.25
+default	-	challenge	30	zh	0	1		1		1		1		1		33.46	31.44
+code	-	challenge	31	zh	0	1		1		1		1		1		48.04	48.04
+code	-	challenge	32	en	0	1		1		1		1		1		42.31	39.17
+code	-	challenge	33	en	0	0		0		0		0		0		103.85	85.79
+code	-	challenge	34	zh	0	1		1		1		1		1		37.02	35.54
+default	memory.explain	paraphrase	1	zh	0	0		0		0		0		0		31.0	33.31
+default	memory.verify	paraphrase	2	zh	0	0		0		0		0		0		39.52	39.29
+default	memory.recall	paraphrase	3	zh	1	0		0		0		0		0		41.94	47.42
+default	memory.search	paraphrase	4	en	1	0		0		0		0		0		53.9	51.15
+default	memory.list	paraphrase	5	en	0	0		0		0		0		0		53.56	45.88
+default	memory.update	paraphrase	6	en	0	0		0		0		0		0		43.33	44.56
+default	knowledge.inspect	paraphrase	7	zh	0	0		0		0		0		0		43.17	46.33
+default	knowledge.expand	paraphrase	8	zh	0	0		0		1		0		1		44.35	63.1
+default	knowledge.query	paraphrase	9	en	0	0		0		0		0		0		32.5	34.15
+default	checkpoint.for_commit	paraphrase	10	en	0	0		0		0		0		0		34.77	33.15
+default	checkpoint.for_pr	paraphrase	11	zh	0	0		0		0		0		0		32.71	33.4
+default	handoff.renew	paraphrase	12	en	0	0		0		0		0		0		32.48	29.77
+default	handoff.get	paraphrase	13	zh	0	0		0		0		0		0		33.67	34.54
+default	session_handoff.resume	paraphrase	14	zh	0	0		0		0		0		0		33.4	34.23
+default	session_handoff.get	paraphrase	15	en	0	1		1		1		1		1		43.25	38.67
+default	session.continue	paraphrase	16	en	0	0		0		0		0		0		41.83	38.58
+code	code.explain	paraphrase	17	en	0	0		0		0		0		0		35.19	34.54
+code	code.def	paraphrase	18	en	0	0		0		0		0		0		34.65	33.46
+code	code.history	paraphrase	19	zh	0	0		0		0		0		0		34.23	34.08
+code	code.impact	paraphrase	20	zh	0	0		0		0		0		0		35.12	35.21
+code	code.neighbors	paraphrase	21	en	0	2		2		2		2		2		86.54	72.42
+code	code.read	paraphrase	22	zh	1	0		0		0		0		0		39.5	37.58
+code	code.diff	paraphrase	23	en	0	0		0		0		0		0		87.94	67.04
+code	code.health	paraphrase	24	zh	0	0		0		1		0		1		38.19	41.65
+default	-	paraphrase	25	zh	0	1		1		1		1		1		34.96	36.9
+default	-	paraphrase	26	en	0	1		1		1		1		1		33.08	33.25
+default	-	paraphrase	27	en	0	0		0		0		0		0		49.69	47.94
+default	-	paraphrase	28	zh	0	1		1		1		1		1		35.71	33.65
+code	-	paraphrase	29	zh	0	1		1		1		1		1		33.48	35.75
+code	-	paraphrase	30	en	0	1		1		1		1		1		31.38	33.77
+code	-	paraphrase	31	en	0	1		1		1		1		1		33.92	33.1
+code	-	paraphrase	32	zh	0	1		1		1		1		1		45.9	47.33
+default	memory.explain	unseen	1	en	0	0		0		0		0		0		31.29	32.9
+default	memory.verify	unseen	2	en	0	0		0		0		0		0		34.52	34.29
+default	memory.recall	unseen	3	en	1	0		0		0		0		0		34.65	32.96
+default	memory.search	unseen	4	en	1	0		0		0		0		0		40.67	35.67
+default	memory.list	unseen	5	en	0	0		0		0		0		0		37.02	38.98
+default	memory.update	unseen	6	en	0	0		0		0		0		0		38.42	35.79
+default	knowledge.inspect	unseen	7	en	0	0		0		0		0		0		33.94	34.04
+default	knowledge.expand	unseen	8	en	0	1		1		1		1		1		58.9	54.08
+default	knowledge.query	unseen	9	en	0	0		0		0		0		0		39.73	36.65
+default	checkpoint.for_commit	unseen	10	en	0	0		0		0		0		0		33.0	33.6
+default	checkpoint.for_pr	unseen	11	en	0	1		1		1		1		1		43.08	40.08
+default	handoff.renew	unseen	12	en	0	0		0		0		0		0		33.62	32.83
+default	handoff.get	unseen	13	en	0	0		0		0		0		0		34.98	30.04
+default	session_handoff.resume	unseen	14	en	0	0		0		0		0		0		102.27	81.33
+default	session_handoff.get	unseen	15	en	0	1		1		1		1		1		38.42	35.48
+default	session.continue	unseen	16	en	0	0		0		0		0		0		33.92	31.23
+code	code.explain	unseen	17	en	0	0		0		0		0		0		39.12	40.1
+code	code.def	unseen	18	en	0	0		0		0		0		0		35.12	39.25
+code	code.history	unseen	19	en	0	0		0		0		0		0		35.85	37.69
+code	code.impact	unseen	20	en	0	0		0		0		0		0		34.77	36.17
+code	code.neighbors	unseen	21	en	0	2		2		2		2		2		88.71	74.81
+code	code.read	unseen	22	other	1	0		0		0		0		0		36.52	36.75
+code	code.diff	unseen	23	en	0	0		0		0		0		0		72.67	57.94
+code	code.health	unseen	24	en	0	1		1		1		1		1		49.73	45.12
+default	-	unseen	25	en	0	1		1		1		1		1		32.6	32.27
+default	-	unseen	26	zh	0	1		1		1		1		1		33.29	34.35
+default	-	unseen	27	zh	0	1		1		1		1		1		33.98	35.0
+default	-	unseen	28	en	0	1		1		1		1		1		30.9	33.08
+code	-	unseen	29	en	0	1		1		1		1		1		33.1	30.94
+code	-	unseen	30	en	0	1		1		1		1		1		33.52	32.29
+code	-	unseen	31	zh	0	1		1		1		1		1		32.19	34.92
+code	-	unseen	32	en	0	1		1		1		1		1		36.31	35.73
+default	memory.explain	transfer	1	en	0	0		0		0		0		0		31.29	32.13
+default	memory.verify	transfer	2	en	0	0		0		0		0		0		38.27	35.6
+default	memory.recall	transfer	3	en	1	0		0		0		0		0		26.38	27.42
+default	knowledge.inspect	transfer	4	en	0	0		0		0		0		0		35.48	34.62
+default	knowledge.expand	transfer	5	en	0	1		1		1		1		1		54.62	41.92
+default	checkpoint.for_pr	transfer	6	en	0	1		1		1		1		1		35.48	34.96
+default	handoff.get	transfer	7	en	0	0		0		0		0		0		28.19	26.0
+default	session_handoff.resume	transfer	8	en	0	0		0		0		0		0		39.48	37.15
+code	code.history	transfer	9	en	0	0		0		0		0		0		36.56	35.94
+code	code.impact	transfer	10	en	0	0		0		0		0		0		36.58	40.6
+code	code.read	transfer	11	other	1	0		0		0		0		0		65.79	57.44
+code	code.health	transfer	12	en	0	1		1		1		1		1		63.52	57.81
+default	-	transfer	13	en	0	1		1		1		1		1		34.0	34.58
+default	-	transfer	14	en	0	1		1		1		1		1		34.29	33.31
+code	-	transfer	15	en	0	1		1		1		1		1		38.6	36.56
+code	-	transfer	16	en	0	1		1		1		1		1		35.25	35.0
+default	memory.search	transfer	17	zh	1	0		0		0		0		0		32.9	53.52
+default	memory.list	transfer	18	zh	0	0		0		0		0		0		34.46	35.73
+default	memory.update	transfer	19	zh	0	0		0		0		0		0		35.04	36.04
+default	knowledge.query	transfer	20	zh	0	0		0		0		0		0		36.25	38.5
+default	checkpoint.for_commit	transfer	21	zh	0	0		0		3		0		3		33.77	46.77
+default	handoff.renew	transfer	22	zh	0	0		0		0		0		0		34.58	34.77
+default	session_handoff.get	transfer	23	zh	0	0		0		0		0		0		31.1	30.42
+default	session.continue	transfer	24	zh	0	0		0		0		0		0		25.88	28.25
+code	code.explain	transfer	25	zh	0	0		0		0		0		0		36.6	36.33
+code	code.def	transfer	26	zh	0	0		0		0		0		0		35.12	36.69
+code	code.neighbors	transfer	27	zh	0	0		0		1		0		1		43.42	81.46
+code	code.diff	transfer	28	zh	0	0		0		1		0		1		42.23	54.79
+default	-	transfer	29	zh	0	1		1		1		1		1		27.35	26.71
+default	-	transfer	30	zh	0	1		1		1		1		1		25.19	26.67
+code	-	transfer	31	zh	0	1		1		1		1		1		41.4	39.31
+code	-	transfer	32	zh	0	1		1		1		1		1		34.92	36.96
+default	memory.recall	fresh	1	en	1	0		0		0		0		0		25.79	26.0
+default	memory.update	fresh	2	en	0	1		1		1		1		1		32.21	29.77
+default	knowledge.expand	fresh	3	en	0	0		0		0		0		0		26.21	27.44
+default	handoff.get	fresh	4	en	0	0		0		0		0		0		30.06	31.44
+default	handoff.recover	fresh	5	other	0	0		0		0		0		0		28.98	28.69
+default	session_handoff.resume	fresh	6	en	0	0		0		0		0		0		27.67	27.0
+default	session_handoff.export	fresh	7	en	0	1		1		1		1		1		35.25	31.04
+default	checkpoint.record	fresh	8	en	0	0		0		0		0		0		25.48	25.83
+default	session.continue	fresh	9	en	0	0		0		0		0		0		28.58	25.33
+code	code.neighbors	fresh	10	en	0	2		2		2		2		2		68.73	62.96
+code	code.impact	fresh	11	en	0	0		0		0		0		0		39.73	41.06
+code	code.read	fresh	12	en	1	1		1		1		1		1		60.56	54.81
+default	-	fresh	13	en	0	1		1		1		1		1		33.33	35.1
+default	-	fresh	14	en	0	1		1		1		1		1		35.23	32.58
+default	-	fresh	15	en	0	1		1		1		1		1		31.71	32.17
+code	-	fresh	16	en	0	1		1		1		1		1		35.38	38.35
+code	-	fresh	17	en	0	1		1		1		1		1		34.54	33.54
+default	memory.explain	fresh	18	zh	0	0		0		0		0		0		34.81	34.52
+default	memory.verify	fresh	19	zh	0	0		0		0		0		0		33.04	30.81
+default	knowledge.query	fresh	20	zh	0	0		0		0		0		0		26.54	27.04
+default	knowledge.inspect	fresh	21	zh	0	0		0		1		0		1		27.44	32.44
+default	handoff.renew	fresh	22	zh	0	0		0		0		0		0		26.44	33.27
+default	session_handoff.get	fresh	23	zh	0	0		0		0		0		0		27.4	26.69
+default	checkpoint.for_pr	fresh	24	zh	0	0		0		0		0		0		26.9	27.73
+default	checkpoint.for_commit	fresh	25	zh	0	0		0		0		0		0		32.25	33.94
+code	code.history	fresh	26	zh	0	0		0		0		0		0		45.19	44.6
+code	code.diff	fresh	27	zh	0	0		0		0		0		0		55.21	51.46
+code	code.health	fresh	28	zh	0	0		0		0		0		0		50.85	56.02
+code	memory.recall	fresh	29	zh	0	0		0		0		0		0		41.21	44.46
+default	-	fresh	30	zh	0	1		1		1		1		1		29.92	28.87
+default	-	fresh	31	zh	0	1		1		1		1		1		26.56	27.98
+default	-	fresh	32	zh	0	1		1		1		1		1		27.29	27.83
+code	-	fresh	33	zh	0	1		1		1		1		1		36.44	36.31
+code	-	fresh	34	zh	0	1		1		1		1		1		34.9	36.31
+default	memory.recall	conversation	1	en	1	0		0		0		0		0		26.67	27.54
+default	memory.supersede	conversation	2	other	0	0		0		0		0		0		37.17	33.29
+default	knowledge.inspect	conversation	3	en	0	0		0		0		0		0		25.69	26.17
+default	handoff.accept	conversation	4	en	0	0		0		0		0		0		25.58	25.73
+default	handoff.renew	conversation	5	other	0	0		0		0		0		0		28.77	27.5
+default	session_handoff.resume	conversation	6	other	0	0		0		0		0		0		37.73	34.25
+default	checkpoint.for_pr	conversation	7	en	0	1		1		1		1		1		43.08	38.19
+default	session.convert	conversation	8	en	0	1		1		1		1		1		35.46	31.52
+code	code.neighbors	conversation	9	en	0	1		1		1		1		1		57.33	51.69
+code	code.def	conversation	10	en	0	0		0		0		0		0		32.48	33.85
+code	code.commit	conversation	11	en	0	1		1		1		1		1		39.48	40.29
+default	-	conversation	12	en	0	1		1		1		1		1		28.62	26.54
+code	-	conversation	13	en	0	1		1		1		1		1		34.62	34.85
+default	memory.explain	conversation	14	zh	0	0		0		0		0		0		27.6	27.9
+default	knowledge.query	conversation	15	zh	0	0		0		0		0		0		29.71	32.67
+default	handoff.get	conversation	16	zh	0	0		0		0		0		0		27.12	27.62
+default	handoff.context	conversation	17	zh	0	0		0		0		0		0		26.85	64.69
+default	session_handoff.get	conversation	18	zh	0	0		0		0		0		0		27.4	31.19
+default	session_handoff.pull	conversation	19	zh	0	0		0		0		0		0		28.73	30.0
+default	checkpoint.for_commit	conversation	20	zh	0	0		0		0		0		0		28.5	28.94
+code	code.history	conversation	21	zh	0	0		0		0		0		0		35.38	37.15
+code	code.health	conversation	22	zh	0	0		0		0		0		0		32.17	34.62
+default	-	conversation	23	zh	0	1		1		1		1		1		25.08	25.04
+code	-	conversation	24	zh	0	1		1		1		1		1		38.94	36.77
+default	memory.recall	generalization	1	en	1	1		1		1		1		1		37.02	35.38
+default	memory.list	generalization	2	en	0	0		0		0		0		0		41.21	36.12
+default	memory.explain	generalization	3	en	0	0		0		0		0		0		84.19	63.12
+default	memory.store	generalization	4	other	1	0		0		0		0		0		36.12	33.29
+default	memory.update	generalization	5	en	0	0		0		0		0		0		29.08	28.79
+default	knowledge.build	generalization	6	en	0	1		1		1		1		1		37.29	31.79
+default	knowledge.inspect	generalization	7	en	0	0		0		0		0		0		26.71	26.58
+default	knowledge.recall	generalization	8	en	0	1		1		1		1		1		45.1	39.21
+default	handoff.prepare	generalization	9	en	0	3		3		3		3		3		94.15	68.75
+default	handoff.list	generalization	10	en	0	1		1		1		1		1		32.62	32.33
+default	handoff.accept	generalization	11	en	0	1		1		1		1		1		43.73	38.02
+default	handoff.context	generalization	12	en	0	1		1		1		1		1		33.42	31.92
+default	handoff.reject	generalization	13	en	0	0		0		0		0		0		26.71	27.23
+default	handoff.renew	generalization	14	en	0	0		0		0		0		0		26.15	25.62
+default	session_handoff.create	generalization	15	en	0	1		1		1		1		1		41.75	36.52
+default	session_handoff.get	generalization	16	en	0	1		1		1		1		1		46.15	38.15
+default	session_handoff.cancel	generalization	17	en	0	0		0		0		0		0		27.35	25.69
+default	session_handoff.pull	generalization	18	en	0	1		1		1		1		1		29.94	27.77
+default	session_handoff.import	generalization	19	en	0	1		1		1		1		1		35.73	32.94
+default	session.convert	generalization	20	en	0	1		1		1		1		1		39.12	36.83
+default	checkpoint.list	generalization	21	en	0	0		0		0		0		0		26.69	25.56
+default	checkpoint.for_commit	generalization	22	en	0	0		0		0		0		0		49.6	40.85
+default	checkpoint.record	generalization	23	en	0	0		0		0		0		0		34.02	32.71
+default	checkpoint.export	generalization	24	en	0	1		1		1		1		1		35.9	31.06
+code	code.context	generalization	25	en	1	1		1		1		1		1		52.71	51.02
+code	code.search	generalization	26	en	1	1		1		1		1		1		42.69	41.58
+code	code.explain	generalization	27	en	0	0		0		0		0		0		37.0	36.96
+code	code.impact	generalization	28	en	0	0		0		0		0		0		32.25	33.5
+code	code.diff	generalization	29	en	0	1		1		1		1		1		43.62	43.4
+code	code.symbols	generalization	30	en	0	1		1		1		1		1		58.42	46.9
+code	code.health	generalization	31	en	0	1		1		1		1		1		50.04	54.15
+code	code.history	generalization	32	en	0	0		0		0		0		0		35.98	37.0
+default	-	generalization	33	en	0	1		1		1		1		1		25.81	26.21
+default	-	generalization	34	en	0	1		1		1		1		1		25.83	24.92
+code	-	generalization	35	en	0	1		1		1		1		1		27.0	27.4
+default	memory.search	generalization	36	zh	1	0		0		0		0		0		28.17	27.17
+default	memory.verify	generalization	37	zh	0	0		0		1		0		1		28.83	30.77
+default	memory.supersede	generalization	38	zh	0	0		0		0		0		0		27.44	26.85
+default	knowledge.query	generalization	39	zh	0	0		0		0		0		0		26.65	27.44
+default	knowledge.expand	generalization	40	zh	0	0		0		1		0		1		27.96	34.33
+default	handoff.get	generalization	41	zh	0	0		0		1		0		1		27.81	46.6
+default	handoff.cancel	generalization	42	zh	0	0		0		1		0		1		34.38	48.38
+default	handoff.refresh	generalization	43	zh	0	0		0		0		0		0		31.48	36.4
+default	handoff.complete	generalization	44	zh	0	0		0		2		0		2		30.1	52.48
+default	handoff.recover	generalization	45	zh	0	0		0		0		0		0		27.65	27.19
+default	session_handoff.list	generalization	46	zh	0	0		0		2		0		2		28.19	36.06
+default	session_handoff.accept	generalization	47	zh	0	0		0		1		0		1		28.75	35.73
+default	session_handoff.consume	generalization	48	zh	0	0		0		0		0		0		30.12	27.79
+default	session_handoff.export	generalization	49	zh	0	1		1		1		1		1		38.94	34.38
+default	session_handoff.resume	generalization	50	zh	0	0		0		0		0		0		30.19	31.73
+default	session.continue	generalization	51	zh	0	2		2		2		2		2		42.15	38.4
+default	checkpoint.show	generalization	52	zh	0	0		0		0		0		0		29.29	29.04
+default	checkpoint.for_pr	generalization	53	zh	0	0		0		0		0		0		27.17	27.35
+default	checkpoint.correlate	generalization	54	zh	0	0		0		1		0		1		32.04	40.19
+code	code.read	generalization	55	zh	1	0		0		0		0		0		26.54	28.27
+code	code.def	generalization	56	zh	0	0		0		0		0		0		28.65	27.31
+code	code.neighbors	generalization	57	zh	0	0		0		0		0		0		28.67	30.25
+code	code.commit	generalization	58	zh	0	1		1		1		1		1		42.46	40.08
+code	code.snapshot	generalization	59	zh	0	0		0		0		0		0		32.56	34.58
+code	code.edges	generalization	60	zh	0	0		0		0		0		0		33.19	36.5
+code	code.capabilities	generalization	61	zh	0	0		0		0		0		0		33.79	32.08
+default	-	generalization	62	zh	0	1		1		1		1		1		26.56	27.1
+default	-	generalization	63	zh	0	1		1		1		1		1		26.02	26.67
+default	-	generalization	64	zh	0	1		1		1		1		1		27.71	28.6
+default	-	generalization	65	zh	0	1		1		1		1		1		27.5	25.42
+default	-	generalization	66	zh	0	1		1		1		1		1		32.21	32.94
+code	-	generalization	67	zh	0	1		1		1		1		1		34.5	31.17
+code	-	generalization	68	zh	0	1		1		1		1		1		31.83	32.94
+code	-	generalization	69	zh	0	1		1		1		1		1		29.19	30.17
+code	-	generalization	70	zh	0	1		1		1		1		1		32.62	33.44
+default	memory.recall	reworded	1	en	1	1		1		1		1		1		62.94	52.81
+default	memory.list	reworded	2	en	0	0		0		0		0		0		38.27	34.94
+default	memory.explain	reworded	3	en	0	0		0		0		0		0		28.17	28.1
+default	memory.store	reworded	4	en	1	0		0		0		0		0		26.06	26.33
+default	memory.update	reworded	5	en	0	0		0		0		0		0		27.46	27.58
+default	knowledge.build	reworded	6	en	0	1		1		1		1		1		36.27	33.12
+default	knowledge.inspect	reworded	7	en	0	1		1		1		1		1		29.42	28.98
+default	knowledge.recall	reworded	8	en	0	1		1		1		1		1		42.02	33.6
+default	handoff.prepare	reworded	9	en	0	1		1		1		1		1		92.12	68.25
+default	handoff.list	reworded	10	en	0	1		1		1		1		1		30.25	30.06
+default	handoff.accept	reworded	11	en	0	1		1		1		1		1		42.44	36.48
+default	handoff.context	reworded	12	en	0	1		1		1		1		1		37.48	35.77
+default	handoff.reject	reworded	13	en	0	0		0		0		0		0		29.5	28.79
+default	handoff.renew	reworded	14	en	0	0		0		0		0		0		27.69	25.5
+default	session_handoff.create	reworded	15	en	0	0		0		0		0		0		29.04	29.85
+default	session_handoff.get	reworded	16	en	0	1		1		1		1		1		34.08	33.35
+default	session_handoff.cancel	reworded	17	en	0	0		0		0		0		0		34.12	31.0
+default	session_handoff.pull	reworded	18	en	0	1		1		1		1		1		33.38	34.38
+default	session_handoff.import	reworded	19	en	0	1		1		1		1		1		34.9	33.06
+default	session.convert	reworded	20	en	0	1		1		1		1		1		34.56	32.83
+default	checkpoint.list	reworded	21	en	0	0		0		0		0		0		28.33	31.67
+default	checkpoint.for_commit	reworded	22	en	0	0		0		0		0		0		28.44	28.44
+default	checkpoint.record	reworded	23	en	0	0		0		0		0		0		34.42	33.17
+default	checkpoint.export	reworded	24	en	0	1		1		1		1		1		36.17	31.9
+code	code.context	reworded	25	en	1	1		1		1		1		1		55.17	48.17
+code	code.search	reworded	26	en	1	1		1		1		1		1		65.58	56.94
+code	code.explain	reworded	27	en	0	1		1		1		1		1		56.02	60.75
+code	code.impact	reworded	28	en	0	0		0		0		0		0		38.85	39.52
+code	code.diff	reworded	29	en	0	1		1		1		1		1		43.1	41.29
+code	code.symbols	reworded	30	en	0	1		1		1		1		1		65.75	64.38
+code	code.health	reworded	31	en	0	1		1		1		1		1		53.0	44.83
+code	code.history	reworded	32	en	0	0		0		0		0		0		32.81	33.52
+default	-	reworded	33	en	0	1		1		1		1		1		27.4	26.58
+default	-	reworded	34	en	0	1		1		1		1		1		29.65	34.0
+code	-	reworded	35	en	0	1		1		1		1		1		31.46	30.1
+default	graph.traverse	reworded	36	en	0	1		1		1		1		1		45.12	39.85
+default	graph.anchored	reworded	37	en	0	1		1		1		1		1		47.06	38.98
+default	graph.backfill	reworded	38	en	0	3		3		3		3		3		42.35	35.25
+default	memory.search	reworded	39	zh	1	0		0		1		0		1		27.38	43.6
+default	memory.verify	reworded	40	zh	0	0		0		1		0		1		30.56	31.94
+default	memory.supersede	reworded	41	zh	0	0		0		1		0		1		34.92	41.88
+default	knowledge.query	reworded	42	zh	0	0		0		1		0		1		42.62	53.71
+default	knowledge.expand	reworded	43	zh	0	0		0		1		0		1		30.23	36.4
+default	handoff.get	reworded	44	zh	0	0		0		1		0		1		28.77	33.62
+default	handoff.cancel	reworded	45	zh	0	0		0		0		0		0		29.56	29.38
+default	handoff.refresh	reworded	46	zh	0	0		0		0		0		0		29.4	29.42
+default	handoff.complete	reworded	47	zh	0	0		0		0		0		0		33.5	31.65
+default	handoff.recover	reworded	48	zh	0	0		0		0		0		0		27.27	27.69
+default	session_handoff.list	reworded	49	zh	0	0		0		0		0		0		28.75	29.29
+default	session_handoff.accept	reworded	50	zh	0	2		2		2		2		2		43.08	35.94
+default	session_handoff.consume	reworded	51	zh	0	0		0		1		0		1		27.33	32.42
+default	session_handoff.export	reworded	52	zh	0	0		0		0		0		0		27.25	28.17
+default	session_handoff.resume	reworded	53	zh	0	0		0		1		0		1		28.21	33.52
+default	session.continue	reworded	54	zh	0	0		0		0		0		0		26.5	27.31
+default	checkpoint.show	reworded	55	zh	0	0		0		1		0		1		30.92	30.19
+default	checkpoint.for_pr	reworded	56	zh	0	0		0		1		0		1		35.73	38.15
+default	checkpoint.correlate	reworded	57	zh	0	0		0		1		0		1		41.56	56.85
+code	code.read	reworded	58	zh	1	0		0		0		0		0		37.33	39.56
+code	code.def	reworded	59	zh	0	0		0		0		0		0		33.69	36.0
+code	code.neighbors	reworded	60	zh	0	0		0		0		0		0		33.98	34.02
+code	code.commit	reworded	61	zh	0	0		0		1		0		1		34.98	45.46
+code	code.snapshot	reworded	62	zh	0	0		0		0		0		0		34.17	34.02
+code	code.edges	reworded	63	zh	0	0		0		0		0		0		33.94	33.54
+code	code.capabilities	reworded	64	zh	0	0		0		0		0		0		32.23	34.56
+default	-	reworded	65	zh	0	1		1		1		1		1		29.12	29.71
+default	-	reworded	66	zh	0	1		1		1		1		1		26.88	31.08
+default	-	reworded	67	zh	0	1		1		1		1		1		26.27	28.54
+default	-	reworded	68	zh	0	1		1		1		1		1		26.44	28.46
+default	-	reworded	69	zh	0	1		1		1		1		1		26.06	25.71
+code	-	reworded	70	zh	0	1		1		1		1		1		32.58	33.67
+code	-	reworded	71	zh	0	1		1		1		1		1		34.25	31.06
+code	-	reworded	72	zh	0	1		1		1		1		1		34.15	32.06
+code	-	reworded	73	zh	0	1		1		1		1		1		33.69	33.38
+default	checkpoint.for_symbol	reworded	74	zh	0	0		0		1		0		1		25.75	35.31
+default	memory.anchored	reworded	75	zh	0	0		0		1		0		1		28.65	39.94
+default	memory.recall	unfamiliar	1	en	1	0		0		0		0		0		33.33	32.33
+default	memory.update	unfamiliar	2	en	0	1		1		1		1		1		33.12	30.96
+default	knowledge.expand	unfamiliar	3	en	0	0		0		0		0		0		26.33	26.35
+default	handoff.get	unfamiliar	4	en	0	0		0		0		0		0		26.67	26.42
+default	handoff.recover	unfamiliar	5	en	0	1		1		1		1		1		30.06	29.73
+default	session_handoff.resume	unfamiliar	6	en	0	0		0		0		0		0		26.73	27.21
+default	session_handoff.export	unfamiliar	7	en	0	1		1		1		1		1		38.15	33.52
+default	checkpoint.record	unfamiliar	8	en	0	0		0		0		0		0		26.4	25.02
+default	session.continue	unfamiliar	9	en	0	0		0		0		0		0		35.71	30.69
+code	code.neighbors	unfamiliar	10	en	0	2		2		2		2		2		74.1	66.92
+code	code.impact	unfamiliar	11	en	0	0		0		0		0		0		38.81	35.56
+code	code.read	unfamiliar	12	en	1	1		1		1		1		1		65.0	60.48
+default	-	unfamiliar	13	en	0	1		1		1		1		1		30.06	30.58
+default	-	unfamiliar	14	en	0	1		1		1		1		1		42.58	44.67
+default	-	unfamiliar	15	en	0	1		1		1		1		1		35.19	34.5
+code	-	unfamiliar	16	en	0	0		0		0		0		0		68.81	60.98
+code	-	unfamiliar	17	en	0	1		1		1		1		1		37.4	34.96
+default	memory.explain	unfamiliar	18	zh	0	0		0		0		0		0		28.31	48.42
+default	memory.verify	unfamiliar	19	zh	0	0		0		1		0		1		33.67	38.29
+default	knowledge.query	unfamiliar	20	zh	0	0		0		0		0		0		27.17	32.88
+default	knowledge.inspect	unfamiliar	21	zh	0	0		0		1		0		1		26.94	31.88
+default	handoff.renew	unfamiliar	22	zh	0	0		0		0		0		0		26.54	37.25
+default	session_handoff.get	unfamiliar	23	zh	0	0		0		0		0		0		28.83	30.27
+default	checkpoint.for_pr	unfamiliar	24	zh	0	0		0		1		0		1		28.35	32.25
+default	checkpoint.for_commit	unfamiliar	25	zh	0	0		0		2		0		2		27.85	34.31
+code	code.history	unfamiliar	26	zh	0	0		0		0		0		0		35.85	35.83
+code	code.diff	unfamiliar	27	zh	0	0		0		0		0		0		38.75	39.23
+code	code.health	unfamiliar	28	zh	0	0		0		0		0		0		47.4	39.81
+code	memory.recall	unfamiliar	29	zh	0	0		0		2		0		2		37.69	63.42
+default	-	unfamiliar	30	zh	0	1		1		1		1		1		26.67	27.88
+default	-	unfamiliar	31	zh	0	1		1		1		1		1		25.48	26.15
+default	-	unfamiliar	32	zh	0	1		1		1		1		1		26.27	27.4
+code	-	unfamiliar	33	zh	0	1		1		1		1		1		34.48	33.58
+code	-	unfamiliar	34	zh	0	1		1		1		1		1		34.85	37.02
+code	session_handoff.create	pairs	1	zh	0	0	0	0	0	1	0	0	1	1	1	35.27	52.25
+code	session_handoff.create	pairs	1	en	0	1	1	1	1	1	1	1	1	1	1	57.52	49.92
+code	session_handoff.list	pairs	2	zh	0	0	0	0	0	0	0	0	0	0	0	32.92	46.56
+code	session_handoff.list	pairs	2	en	0	1	1	1	1	1	1	1	1	1	1	53.58	45.58
+code	session_handoff.get	pairs	3	zh	0	0	0	0	0	1	0	0	1	1	1	35.19	40.19
+code	session_handoff.get	pairs	3	en	0	1	1	1	1	1	1	1	1	1	1	64.17	55.0
+code	session_handoff.accept	pairs	4	zh	0	0	0	0	0	1	0	0	1	1	1	28.73	35.85
+code	session_handoff.accept	pairs	4	en	0	1	1	1	1	1	1	1	1	1	1	45.58	39.21
+code	session_handoff.consume	pairs	5	zh	0	0	0	0	0	0	0	0	0	0	0	48.65	49.81
+code	session_handoff.consume	pairs	5	en	0	1	1	1	1	1	1	1	1	1	1	39.17	34.5
+code	session_handoff.cancel	pairs	6	zh	0	0	0	0	0	1	0	0	1	1	1	37.52	34.73
+code	session_handoff.cancel	pairs	6	en	0	0	0	0	0	0	0	0	0	0	0	46.21	42.1
+code	session_handoff.export	pairs	7	zh	0	0	0	0	0	1	0	0	1	1	1	32.19	36.48
+code	session_handoff.export	pairs	7	en	0	1	1	1	1	1	1	1	1	1	1	50.08	39.4
+code	session_handoff.import	pairs	8	zh	0	0	0	0	0	0	0	0	0	0	0	33.73	31.92
+code	session_handoff.import	pairs	8	en	0	1	1	1	1	1	1	1	1	1	1	35.5	31.48
+code	session_handoff.pull	pairs	9	zh	0	0	0	0	0	1	0	0	1	1	1	29.0	33.67
+code	session_handoff.pull	pairs	9	en	0	1	1	1	1	1	1	1	1	1	1	33.9	32.87
+code	session_handoff.resume	pairs	10	zh	0	0	0	0	0	1	0	0	1	1	1	30.17	34.58
+code	session_handoff.resume	pairs	10	en	0	1	1	1	1	1	1	1	1	1	1	48.02	37.15
+code	session.convert	pairs	11	zh	0	0	0	0	0	0	0	0	0	0	0	42.19	39.31
+code	session.convert	pairs	11	en	0	1	1	1	1	1	1	1	1	1	1	43.4	33.46
+code	session.continue	pairs	12	zh	0	0	0	0	0	1	0	0	1	1	1	28.65	35.83
+code	session.continue	pairs	12	en	0	1	1	1	1	1	1	1	1	1	1	52.81	48.33
+code	handoff.prepare	pairs	13	zh	0	0	0	0	0	1	0	0	1	1	1	34.52	98.96
+code	handoff.prepare	pairs	13	en	0	1	1	1	1	1	1	1	1	1	1	86.04	64.4
+code	handoff.get	pairs	14	zh	0	0	0	0	0	0	0	0	0	0	0	28.6	50.15
+code	handoff.get	pairs	14	en	0	1	1	1	1	1	1	1	1	1	1	38.38	35.79
+code	handoff.accept	pairs	15	zh	0	0	0	0	0	1	0	0	1	1	1	27.56	33.33
+code	handoff.accept	pairs	15	en	0	1	1	1	1	1	1	1	1	1	1	41.21	36.44
+code	handoff.context	pairs	16	zh	0	0	0	0	0	1	0	0	1	1	1	34.54	90.73
+code	handoff.context	pairs	16	en	0	1	1	1	1	1	1	1	1	1	1	48.75	46.29
+code	handoff.complete	pairs	17	zh	0	0	0	0	0	1	0	0	1	1	1	37.02	60.77
+code	handoff.complete	pairs	17	en	0	1	1	1	1	1	1	1	1	1	1	78.92	63.38
+code	handoff.list	pairs	18	zh	0	0	0	0	0	3	0	0	1	3	1	40.33	62.46
+code	handoff.list	pairs	18	en	0	1	1	1	1	1	1	1	1	1	1	45.62	43.5
+code	handoff.reject	pairs	19	zh	0	0	0	0	0	0	0	0	0	0	0	33.25	58.94
+code	handoff.reject	pairs	19	en	0	0	0	0	0	0	0	0	0	0	0	33.19	30.52
+code	handoff.cancel	pairs	20	zh	0	0	0	0	0	1	0	0	1	1	1	32.98	55.94
+code	handoff.cancel	pairs	20	en	0	0	0	0	0	0	0	0	0	0	0	32.17	28.48
+code	handoff.refresh	pairs	21	zh	0	0	0	0	0	1	0	0	1	1	1	32.88	80.52
+code	handoff.refresh	pairs	21	en	0	1	1	1	1	1	1	1	1	1	1	47.58	43.9
+code	handoff.renew	pairs	22	zh	0	0	0	0	0	0	0	0	0	0	0	37.21	44.81
+code	handoff.renew	pairs	22	en	0	0	0	0	0	0	0	0	0	0	0	35.42	38.65
+code	handoff.recover	pairs	23	zh	0	0	0	0	0	1	0	0	1	1	1	34.19	49.44
+code	handoff.recover	pairs	23	en	0	1	1	1	1	1	1	1	1	1	1	39.31	36.46
+code	checkpoint.list	pairs	24	zh	0	0	0	0	0	1	0	0	1	1	1	34.6	55.37
+code	checkpoint.list	pairs	24	en	0	1	1	1	1	1	1	1	1	1	1	37.29	37.25
+code	checkpoint.show	pairs	25	zh	0	0	0	0	0	3	0	0	1	3	1	34.08	53.54
+code	checkpoint.show	pairs	25	en	0	1	1	1	1	1	1	1	1	1	1	61.1	52.46
+code	checkpoint.correlate	pairs	26	zh	0	0	0	0	0	1	0	0	1	1	1	47.27	70.9
+code	checkpoint.correlate	pairs	26	en	0	1	1	1	1	1	1	1	1	1	1	62.6	46.31
+code	checkpoint.for_commit	pairs	27	zh	0	0	0	0	0	1	0	0	1	1	1	46.6	58.17
+code	checkpoint.for_commit	pairs	27	en	0	1	1	1	1	1	1	1	1	1	1	41.6	37.73
+code	checkpoint.for_pr	pairs	28	zh	0	0	0	0	0	1	0	0	1	1	1	34.58	46.54
+code	checkpoint.for_pr	pairs	28	en	0	1	1	1	1	1	1	1	1	1	1	57.48	50.71
+code	checkpoint.for_symbol	pairs	29	zh	0	0	0	0	0	1	0	0	1	1	1	46.0	53.83
+code	checkpoint.for_symbol	pairs	29	en	0	1	1	1	1	1	1	1	1	1	1	40.6	39.15
+code	checkpoint.record	pairs	30	zh	0	0	0	0	0	1	0	0	1	1	1	37.02	56.62
+code	checkpoint.record	pairs	30	en	0	1	1	1	1	1	1	1	1	1	1	47.62	41.17
+code	checkpoint.export	pairs	31	zh	0	0	0	0	0	1	0	0	1	1	1	34.52	42.23
+code	checkpoint.export	pairs	31	en	0	1	1	1	1	1	1	1	1	1	1	43.98	40.21
+code	knowledge.build	pairs	32	zh	0	0	0	0	0	0	0	0	0	0	0	53.31	51.92
+code	knowledge.build	pairs	32	en	0	1	1	1	1	1	1	1	1	1	1	62.98	55.4
+code	knowledge.query	pairs	33	zh	0	0	0	0	0	0	0	0	0	0	0	45.81	54.58
+code	knowledge.query	pairs	33	en	0	1	1	1	1	1	1	1	1	1	1	47.48	50.65
+code	knowledge.inspect	pairs	34	zh	0	0	0	0	0	1	0	0	1	1	1	40.19	48.0
+code	knowledge.inspect	pairs	34	en	0	1	1	1	1	1	1	1	1	1	1	47.79	37.33
+code	knowledge.expand	pairs	35	zh	0	0	0	0	0	1	0	0	1	1	1	40.21	46.38
+code	knowledge.expand	pairs	35	en	0	1	1	1	1	1	1	1	1	1	1	44.56	34.92
+code	knowledge.recall	pairs	36	zh	0	0	0	0	0	1	0	0	1	1	1	37.31	59.73
+code	knowledge.recall	pairs	36	en	0	1	1	1	1	1	1	1	1	1	1	52.77	47.08
+code	memory.list	pairs	37	zh	0	0	0	0	0	0	0	0	0	0	0	38.02	41.52
+code	memory.list	pairs	37	en	0	0	0	0	0	0	0	0	0	0	0	32.81	34.46
+code	memory.anchored,graph.anchored	pairs	38	zh	0	0	0	0	0	0	0	0	0	0	0	33.85	35.21
+code	memory.anchored,graph.anchored	pairs	38	en	0	1	1	1	1	1	1	1	1	1	1	45.73	41.81
+code	memory.verify	pairs	39	zh	0	0	0	0	0	1	0	0	1	1	1	36.0	38.96
+code	memory.verify	pairs	39	en	0	1	1	1	1	1	1	1	1	1	1	35.71	32.62
+code	memory.lifecycle	pairs	40	zh	0	0	0	0	0	1	0	0	1	1	1	34.31	39.52
+code	memory.lifecycle	pairs	40	en	0	1	1	1	1	1	1	1	1	1	1	41.15	38.65
+code	memory.lifecycle_sweep	pairs	41	zh	0	0	0	0	0	0	0	0	0	0	0	34.85	47.31
+code	memory.lifecycle_sweep	pairs	41	en	0	1	1	1	1	1	1	1	1	1	1	50.62	43.31
+code	memory.explain	pairs	42	zh	0	0	0	0	0	0	0	0	0	0	0	47.52	47.77
+code	memory.explain	pairs	42	en	0	0	0	0	0	0	0	0	0	0	0	121.15	87.88
+code	memory.update	pairs	43	zh	0	0	0	0	0	0	0	0	0	0	0	41.81	45.88
+code	memory.update	pairs	43	en	0	1	1	1	1	1	1	1	1	1	1	56.33	57.12
+code	memory.supersede	pairs	44	zh	0	0	0	0	0	1	0	0	1	1	1	36.96	47.12
+code	memory.supersede	pairs	44	en	0	1	1	1	1	1	1	1	1	1	1	45.23	40.44
+code	graph.backfill	pairs	45	zh	0	0	0	0	0	1	0	0	1	1	1	40.27	48.96
+code	graph.backfill	pairs	45	en	0	1	1	1	1	1	1	1	1	1	1	59.62	49.75
+code	graph.traverse	pairs	46	zh	0	0	0	0	0	0	0	0	0	0	0	34.77	37.23
+code	graph.traverse	pairs	46	en	0	1	1	1	1	1	1	1	1	1	1	56.33	53.15
+code	patterns.distill	pairs	47	zh	0	0	0	0	0	1	0	0	1	1	1	38.71	41.65
+code	patterns.distill	pairs	47	en	0	1	1	1	1	1	1	1	1	1	1	40.71	38.5
+code	patterns.list	pairs	48	zh	0	0	0	0	0	1	0	0	1	1	1	50.58	50.15
+code	patterns.list	pairs	48	en	0	1	1	1	1	1	1	1	1	1	1	50.56	42.5
+code	code.task	pairs	49	zh	0	0	0	0	0	1	0	0	1	1	1	51.42	67.17
+code	code.task	pairs	49	en	0	1	1	1	1	1	1	1	1	1	1	63.62	61.79
+code	code.def	pairs	50	zh	0	0	0	0	0	0	0	0	0	0	0	36.23	35.65
+code	code.def	pairs	50	en	0	0	0	0	0	0	0	0	0	0	0	37.69	36.1
+code	code.explain	pairs	51	zh	0	0	0	0	0	1	0	0	1	1	1	36.96	48.33
+code	code.explain	pairs	51	en	0	0	0	0	0	0	0	0	0	0	0	59.88	55.67
+code	code.neighbors	pairs	52	zh	0	0	0	0	0	1	0	0	1	1	1	42.0	56.0
+code	code.neighbors	pairs	52	en	0	1	1	1	1	1	1	1	1	1	1	58.94	53.17
+code	code.architecture	pairs	53	zh	0	0	0	0	0	1	0	0	1	1	1	35.1	52.29
+code	code.architecture	pairs	53	en	0	1	1	1	1	1	1	1	1	1	1	52.35	44.12
+code	code.path	pairs	54	zh	0	0	0	0	0	0	0	0	0	0	0	45.67	43.58
+code	code.path	pairs	54	en	0	1	1	1	1	1	1	1	1	1	1	68.35	61.54
+code	code.outline	pairs	55	zh	0	0	0	0	0	1	0	0	1	1	1	34.46	43.96
+code	code.outline	pairs	55	en	0	1	1	1	1	1	1	1	1	1	1	55.02	47.88
+code	code.callers	pairs	56	zh	0	0	0	0	0	0	0	0	0	0	0	43.81	52.75
+code	code.callers	pairs	56	en	0	1	1	1	1	1	1	1	1	1	1	60.83	51.65
+code	code.pr_overlap	pairs	57	zh	0	0	0	0	0	1	0	0	1	1	1	48.15	60.56
+code	code.pr_overlap	pairs	57	en	0	1	1	1	1	1	1	1	1	1	1	47.73	43.35
+code	code.impact	pairs	58	zh	0	0	0	0	0	1	0	0	1	1	1	36.4	49.23
+code	code.impact	pairs	58	en	0	1	1	1	1	1	1	1	1	1	1	48.54	41.94
+code	code.commit	pairs	59	zh	0	0	0	0	0	0	0	0	0	0	0	33.04	34.75
+code	code.commit	pairs	59	en	0	1	1	1	1	1	1	1	1	1	1	34.27	29.56
+code	code.diff	pairs	60	zh	0	0	0	0	0	0	0	0	0	0	0	27.1	28.75
+code	code.diff	pairs	60	en	0	1	1	1	1	1	1	1	1	1	1	46.19	39.54
+code	code.snapshot	pairs	61	zh	0	0	0	0	0	0	0	0	0	0	0	29.12	30.4
+code	code.snapshot	pairs	61	en	0	1	1	1	1	1	1	1	1	1	1	52.6	40.92
+code	code.symbols	pairs	62	zh	0	0	0	0	0	0	0	0	0	0	0	26.85	28.02
+code	code.symbols	pairs	62	en	0	1	1	1	1	1	1	1	1	1	1	33.52	32.21
+code	code.edges	pairs	63	zh	0	0	0	0	0	0	0	0	0	0	0	26.85	27.35
+code	code.edges	pairs	63	en	0	1	1	1	1	1	1	1	1	1	1	37.83	34.83
+code	code.health	pairs	64	zh	0	0	0	0	0	0	0	0	0	0	0	28.35	29.58
+code	code.health	pairs	64	en	0	1	1	1	1	1	1	1	1	1	1	47.88	37.79
+code	code.capabilities	pairs	65	zh	0	0	0	0	0	1	0	0	1	1	1	40.29	46.12
+code	code.capabilities	pairs	65	en	0	0	0	0	0	0	0	0	0	0	0	41.58	37.71
+code	code.history	pairs	66	zh	0	0	0	0	0	1	0	0	1	1	1	45.83	62.46
+code	code.history	pairs	66	en	0	1	1	1	1	1	1	1	1	1	1	52.27	43.85
+code	-	pairs	67	zh	0	1	4	1	4	1	4	1	4	1	4	34.5	34.77
+code	-	pairs	67	en	0	1	4	1	4	1	4	1	4	1	4	33.02	33.1
+code	-	pairs	68	zh	0	1	4	1	4	1	4	1	4	1	4	34.29	32.58
+code	-	pairs	68	en	0	1	4	1	4	1	4	1	4	1	4	32.29	34.02
+code	-	pairs	69	zh	0	1	4	1	4	1	4	1	4	1	4	31.54	32.77
+code	-	pairs	69	en	0	1	4	1	4	1	4	1	4	1	4	34.67	33.67
+code	-	pairs	70	zh	0	1	4	1	4	1	4	1	4	1	4	38.08	39.44
+code	-	pairs	70	en	0	1	4	1	4	1	4	1	4	1	4	33.27	33.42
+code	-	pairs	71	zh	0	1	4	1	4	1	4	1	4	1	4	33.48	33.65
+code	-	pairs	71	en	0	1	4	1	4	1	4	1	4	1	4	32.81	31.56
+code	-	pairs	72	zh	0	1	4	1	4	1	4	1	4	1	4	33.0	33.88
+code	-	pairs	72	en	0	1	4	1	4	1	4	1	4	1	4	32.73	33.96
+code	-	pairs	73	zh	0	1	4	1	4	1	4	1	4	1	4	34.33	34.79
+code	-	pairs	73	en	0	1	4	1	4	1	4	1	4	1	4	34.62	34.67
+code	-	pairs	74	zh	0	1	4	1	4	1	4	1	4	1	4	32.9	33.67
+code	-	pairs	74	en	0	1	4	1	4	1	4	1	4	1	4	38.62	42.81
+code	-	pairs	75	zh	0	1	4	1	4	1	4	1	4	1	4	32.17	33.48
+code	-	pairs	75	en	0	1	4	1	4	1	4	1	4	1	4	31.79	32.73
+code	-	pairs	76	zh	0	1	4	1	4	1	4	1	4	1	4	31.23	29.83
+code	-	pairs	76	en	0	1	4	1	4	1	4	1	4	1	4	25.71	24.98
+code	-	pairs	77	zh	0	1	4	1	4	1	4	1	4	1	4	25.75	26.4
+code	-	pairs	77	en	0	1	4	1	4	1	4	1	4	1	4	26.88	24.77
+code	-	pairs	78	zh	0	1	4	1	4	1	4	1	4	1	4	25.6	25.35
+code	-	pairs	78	en	0	1	4	1	4	1	4	1	4	1	4	26.29	29.25
+code	-	pairs	79	zh	0	1	4	1	4	1	4	1	4	1	4	27.31	27.9
+code	-	pairs	79	en	0	1	4	1	4	1	4	1	4	1	4	26.48	26.0
+code	-	pairs	80	zh	0	1	4	1	4	1	4	1	4	1	4	25.75	26.54
+code	-	pairs	80	en	0	1	4	1	4	1	4	1	4	1	4	25.52	25.69
+code	-	pairs	81	zh	0	1	4	1	4	1	4	1	4	1	4	25.27	25.1
+code	-	pairs	81	en	0	1	4	1	4	1	4	1	4	1	4	31.94	30.92
+code	-	pairs	82	zh	0	1	4	1	4	1	4	1	4	1	4	34.19	35.81
+code	-	pairs	82	en	0	1	4	1	4	1	4	1	4	1	4	28.25	25.83
+code	-	pairs	83	zh	0	1	4	1	4	1	4	1	4	1	4	30.69	31.19
+code	-	pairs	83	en	0	0	5	0	5	0	5	0	5	0	5	35.42	32.65
+code	-	pairs	84	zh	0	1	4	1	4	1	4	1	4	1	4	26.71	26.92
+code	-	pairs	84	en	0	1	4	1	4	1	4	1	4	1	4	25.58	24.83
+code	-	pairs	85	zh	0	1	4	1	4	1	4	1	4	1	4	25.69	26.9
+code	-	pairs	85	en	0	1	4	1	4	1	4	1	4	1	4	36.44	37.25
+code	-	pairs	86	zh	0	1	4	1	4	1	4	1	4	1	4	36.65	34.85
+code	-	pairs	86	en	0	1	4	1	4	1	4	1	4	1	4	42.25	40.81
+code	-	pairs	87	zh	0	1	4	1	4	1	4	1	4	1	4	36.29	35.83
+code	-	pairs	87	en	0	1	4	1	4	1	4	1	4	1	4	38.17	37.52
+code	-	pairs	88	zh	0	1	4	1	4	1	4	1	4	1	4	26.19	25.31
+code	-	pairs	88	en	0	1	4	1	4	1	4	1	4	1	4	26.02	24.88
+code	-	pairs	89	zh	0	1	4	1	4	1	4	1	4	1	4	26.35	26.02
+code	-	pairs	89	en	0	1	4	1	4	1	4	1	4	1	4	25.73	24.35
+code	-	pairs	90	zh	0	1	4	1	4	1	4	1	4	1	4	26.94	26.54
+code	-	pairs	90	en	0	1	4	1	4	1	4	1	4	1	4	27.31	28.52
+code	-	pairs	91	zh	0	1	4	1	4	1	4	1	4	1	4	33.94	34.42
+code	-	pairs	91	en	0	1	4	1	4	1	4	1	4	1	4	33.88	32.29
+code	-	pairs	92	zh	0	1	4	1	4	1	4	1	4	1	4	31.54	33.29
+code	-	pairs	92	en	0	1	4	1	4	1	4	1	4	1	4	33.52	31.48
+code	-	pairs	93	zh	0	1	4	1	4	1	4	1	4	1	4	34.54	32.19
+code	-	pairs	93	en	0	1	4	1	4	1	4	1	4	1	4	37.83	37.08
+code	-	pairs	94	zh	0	1	4	1	4	1	4	1	4	1	4	33.96	36.35
+code	-	pairs	94	en	0	1	4	1	4	1	4	1	4	1	4	35.96	33.1
+code	-	pairs	95	zh	0	1	4	1	4	1	4	1	4	1	4	33.25	32.88
+code	-	pairs	95	en	0	1	4	1	4	1	4	1	4	1	4	36.79	38.96
+code	-	pairs	96	zh	0	1	4	1	4	1	4	1	4	1	4	33.15	32.44
+code	-	pairs	96	en	0	1	4	1	4	1	4	1	4	1	4	34.79	33.23

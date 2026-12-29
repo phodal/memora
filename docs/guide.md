@@ -469,6 +469,19 @@ If a client caches its initial list, pin frequently used tools by exact name. Fo
 
 When the host starts a connection for a specific task, try `memora mcp --code --tool-task "code.explain" --compact-tools`. The host supplies a short hint (1–256 UTF-8 bytes). Keep secrets out of command lines. Up to three results enter the discovery window before the first list. They still require an explicit search for delegated reads.
 
+For a static client, choose a launch configuration and reconnect after changing it.
+
+| Task | Command |
+|---|---|
+| Recall conventions only | `memora mcp --recall-only` |
+| Code and supporting knowledge | `memora mcp --context-only` |
+| General code navigation | `memora mcp --code` |
+| Keep the complete task entry visible | `memora mcp --code --pin-tool code.task` |
+
+Both discovery and task preloading can match Chinese terms derived locally from the enabled tool names and descriptions. For example, try `memora mcp --tool-task "列出已采纳的记忆"`. This lookup is conservative. A single noun may return nothing. To roll back independently set `MEMORA_TOOL_SEARCH_ZH=0` for search or `MEMORA_TOOL_PRELOAD_ZH=0` for startup. Set both to disable the additional evidence. A configured external reranker keeps its existing candidate pool. Local matching applies on reranker failure.
+
+For local diagnostics set `MEMORA_TOOL_TRACE=1` before launching the server. On stderr compare the enabled catalog size and lexical overlap with ranked counts. Check visible and later-page counts, then look for a list request after a change notification. A missing request can indicate a cached client. Counts cannot identify a particular disabled tool. Check that tool against the selected launch profile separately. Exact names and prefixes bypass relevance filtering. [Bilingual evaluation and replay](../eval/toolsearch/catalog/README.md)
+
 - Repeat `--tool-group` to pin curated sets. Choose `code` (requires `--code`), `memory`, `session` (portable handoffs), or `graph` (domain knowledge plus four Markdown and code queries when `--code` is enabled). Groups and individual pins share one permanent list.
 - `--compact-tools` drops the repeated schema dialect declaration and shortens discovery help. With no grants, both modes require `query` and hide the delegated inputs `call` and `arguments`. Server validation stays in place.
 - Errors point to the input schema or tool discovery. Selected successful calls include read suggestions in `_meta["memora.dev/nextTools"]`. Clients decide whether to show them. Suggestions never run or load a tool.
