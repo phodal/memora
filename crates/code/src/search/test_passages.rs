@@ -227,13 +227,15 @@ fn test_in_evidence_list(prose: &str) -> bool {
     let mut listing = false;
     let mut earlier_item = false;
     let mut test_item = false;
+    let mut coordinated = false;
     while !rest.is_empty() {
         let (len, tag) = intent::token(rest);
         let word = &rest[..len];
         rest = &rest[len..];
         if tag == "test" {
-            // If the test came first, later lists describe that test.
-            if !earlier_item {
+            // Test-first requests and lists of test categories can have
+            // their own conjunctions. Keep ambiguous plural requests scoped.
+            if !earlier_item || test_item || word == "tests" {
                 return false;
             }
             test_item = true;
@@ -242,12 +244,12 @@ fn test_in_evidence_list(prose: &str) -> bool {
             // "list unit, integration and smoke tests for X and Y" scoped
             // to tests instead of treating X and Y as separate evidence.
             if tag == "cc" || word == "、" {
-                return true;
+                coordinated = true;
             }
             if word.starts_with(['.', ';', '。', '；', '?', '？', '\n'])
-                || matches!(word, "that" | "where" | "which" | "for")
+                || matches!(word, "that" | "where" | "which" | "for" | "covering")
             {
-                return false;
+                return coordinated;
             }
         } else {
             match word {
@@ -265,7 +267,7 @@ fn test_in_evidence_list(prose: &str) -> bool {
             }
         }
     }
-    false
+    coordinated
 }
 
 // An English docstring or imperative can start with a bare verb, as in
@@ -323,6 +325,10 @@ mod tests {
             "查找验证空键、空值和超时的测试。",
             "定位校验异常、超时的测试用例。",
             "Show unit, integration and smoke tests for the API and CLI.",
+            "Show unit, integration tests and smoke tests for normalize.",
+            "Show unit, integration and smoke tests covering the API and CLI.",
+            "List the unit test, integration test and smoke test.",
+            "单元、集成测试和冒烟测试在哪里？",
             "不要看实现，只看测试。",
         ] {
             assert!(!super::test_in_evidence_list(q), "{q}");
