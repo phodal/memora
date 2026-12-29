@@ -897,3 +897,119 @@ fn confirmed_dependency_follows_live_edits_recovery_visibility_and_revocation() 
     );
     Ok(())
 }
+
+#[test]
+fn dependency_preserves_tracked_manual_file_anchors_outside_index_formats() -> Result<()> {
+    use memora_runtime::dependencies::review;
+    let (dir, service, id) = dependency_fixture()?;
+    let config = dir.path().join("config.json");
+    let contents = r#"{"days":7}"#;
+    fs::write(&config, contents)?;
+    git(dir.path(), &["add", "config.json"]);
+    service.bind_locus(
+        id,
+        &CodeLocus {
+            path: "config.json".into(),
+            ..Default::default()
+        },
+    )?;
+    let plan = review(&service, id, 20, None, &[], &[])?;
+    let key = &plan.suggestions[0].locus.stable_id;
+    review(
+        &service,
+        id,
+        20,
+        Some(&plan.revision),
+        std::slice::from_ref(key),
+        &[],
+    )?;
+    let check = |state: Applicability| -> Result<()> {
+        let result = service.recall(&ContextRequest::new("payment retry", 4096), 21)?;
+        assert_eq!(
+            service
+                .explain(id, 21)?
+                .applicability
+                .unwrap()
+                .applicability,
+            state
+        );
+        assert_eq!(
+            result.selected.contains(&id),
+            state == Applicability::Current
+        );
+        Ok(())
+    };
+    check(Applicability::Current)?;
+    fs::write(&config, r#"{"days":9}"#)?;
+    check(Applicability::Stale)?;
+    fs::write(&config, contents)?;
+    fs::write(dir.path().join(".gitignore"), "config.json\n")?;
+    check(Applicability::Uncertain)?;
+    fs::remove_file(dir.path().join(".gitignore"))?;
+    check(Applicability::Current)?;
+    git(dir.path(), &["rm", "--cached", "config.json"]);
+    check(Applicability::Uncertain)
+}
+
+#[test]
+fn revision_inherits_confirmed_dependencies_and_can_remove_them_independently() -> Result<()> {
+    use memora_runtime::dependencies::review;
+    let (dir, mut service, id) = dependency_fixture()?;
+    let peer = approve(
+        &mut service,
+        "Review the payment window with operations.",
+        14,
+    )?;
+    let plan = review(&service, id, 20, None, &[], &[])?;
+    let selected = plan
+        .suggestions
+        .iter()
+        .find(|s| s.locus.path == "policy.rs")
+        .unwrap();
+    let keys = std::slice::from_ref(&selected.locus.stable_id);
+    let saved = review(&service, id, 20, Some(&plan.revision), keys, &[])?;
+    let db = service.connection();
+    let pair = db.query_row(
+        "INSERT INTO memory_comparison(project,lhs,rhs,revision,relation,state,updated_at)
+         VALUES(?,?,?,'old','related','pending',21) RETURNING id",
+        rusqlite::params![service.project(), id, peer],
+        |r| r.get::<_, i64>(0),
+    )?;
+    let advice = serde_json::json!({
+        "action": "review_revision",
+        "revision": "Payment retries are allowed for seven days."
+    });
+    let suggestion = db.query_row(
+        "INSERT INTO comparison_suggestion(project,pair,target,digest,advice,created_at)
+         VALUES(?,?,?,'digest',?,22) RETURNING id",
+        rusqlite::params![service.project(), pair, id, advice.to_string()],
+        |r| r.get::<_, i64>(0),
+    )?;
+    let version = db.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+    let revised = service
+        .store()
+        .confirm_suggestion(suggestion, "digest", version, 23)?
+        .unwrap();
+    let inherited = review(&service, revised, 24, None, &[], &[])?;
+    assert_eq!(
+        serde_json::to_value(&inherited.confirmed)?,
+        serde_json::to_value(&saved.confirmed)?
+    );
+    assert_eq!(inherited.entries.len(), 1);
+    fs::write(dir.path().join(".gitignore"), "policy.rs\n")?;
+    assert_eq!(
+        service
+            .explain(revised, 25)?
+            .applicability
+            .unwrap()
+            .applicability,
+        Applicability::Uncertain
+    );
+    fs::remove_file(dir.path().join(".gitignore"))?;
+    let refreshed = review(&service, revised, 26, None, &[], &[])?;
+    let removed = review(&service, revised, 26, Some(&refreshed.revision), &[], keys)?;
+    assert!(removed.confirmed.is_empty());
+    assert_eq!(service.loci(revised)?.len(), 1);
+    assert_eq!(service.loci(id)?.len(), 2);
+    Ok(())
+}

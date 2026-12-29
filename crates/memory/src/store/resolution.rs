@@ -79,6 +79,15 @@ impl MemoryStore {
                     ],
                 )?;
                 tx.execute("INSERT INTO memory_locus SELECT ?,path,stable_id,symbol_name,body_hash,file_digest,signature FROM memory_locus WHERE memory_id=?",params![new,target])?;
+                // Preserve the original confirmation receipt after its parent
+                // locus exists. Manual anchors have no provenance row to copy.
+                tx.execute(
+                    "INSERT INTO memory_dependency
+                     (memory_id,path,stable_id,symbol_name,origin,relation,actor,revision,confirmed_at)
+                     SELECT ?,path,stable_id,symbol_name,origin,relation,actor,revision,confirmed_at
+                     FROM memory_dependency WHERE memory_id=?",
+                    params![new, target],
+                )?;
                 decide(&tx, &self.project, new, Review::Approve, actor, now)?;
                 Some(new)
             }

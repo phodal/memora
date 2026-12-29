@@ -212,16 +212,20 @@ pub fn indexed_markdown(project: &Path, path: &str, expected: &str) -> Result<Op
 /// Recheck the current access scope before serving code-backed rules.
 /// Edits are allowed here; each locus still undergoes symbol drift detection.
 pub fn anchors_visible<'a>(project: &Path, paths: impl Iterator<Item = &'a str>) -> Result<bool> {
-    let Some((tracked, _)) = tree::visible(project, true)? else {
+    // Manual anchors can be arbitrary tracked inputs, e.g. config.json.
+    // Apply Git and safety rules without restricting them to parser formats.
+    let requested = paths.collect::<std::collections::HashSet<_>>();
+    let Some((visible, _)) = tree::list_visible(project, |path| {
+        path.to_str().is_some_and(|name| requested.contains(name))
+    })?
+    else {
         return Ok(false);
     };
-    let visible = tracked
-        .into_iter()
-        .collect::<std::collections::HashSet<_>>();
-    for path in paths.collect::<std::collections::BTreeSet<_>>() {
-        if !visible.contains(path)
-            || read(project, path)?.is_none_or(|s| memora_storage::sensitive(&s))
-        {
+    if visible.len() != requested.len() {
+        return Ok(false);
+    }
+    for path in visible {
+        if read(project, &path)?.is_none_or(|s| memora_storage::sensitive(&s)) {
             return Ok(false);
         }
     }
