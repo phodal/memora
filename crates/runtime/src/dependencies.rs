@@ -123,6 +123,9 @@ fn find_roots(
     }
     #[cfg(feature = "code")]
     {
+        if !crate::graph::table_exists(service.connection(), "code_symbol")? {
+            return Ok(Vec::new());
+        }
         let mut stmt = service.connection().prepare(
             "SELECT s.id,f.path,s.stable_id,s.name,s.qualified,f.digest
              FROM code_symbol s JOIN code_file f ON f.id=s.file
@@ -200,12 +203,16 @@ fn recommend_roots(
             queue.push_back((root.id, 0usize));
             seen.insert(root.id);
         }
+        let entries = seen.clone();
         let mut candidates: HashMap<i64, DependencySuggestion> = HashMap::new();
         while let Some((source, depth)) = queue.pop_front() {
             if depth >= 2 {
                 continue;
             }
             for edge in outgoing_edges(service, source)? {
+                if entries.contains(&edge.target) {
+                    continue;
+                }
                 let next_depth = depth + 1;
                 let Some(target) = target_symbol(service, edge.target)? else {
                     continue;
@@ -252,6 +259,7 @@ fn recommend_roots(
                 .then(a.depth.cmp(&b.depth))
                 .then(a.path.cmp(&b.path))
                 .then(a.symbol_name.cmp(&b.symbol_name))
+                .then(a.stable_id.cmp(&b.stable_id))
         });
         suggestions.truncate(limit.clamp(1, 3));
         Ok(DependencyRecommendation {
@@ -344,6 +352,8 @@ mod tests {
         let service = MemoraService::open(":memory:", dir.path())?;
         let result = recommend_for_memory(&service, 42, 3)?;
         assert!(result.suggestions.is_empty());
+        let preview = recommend_for_locus(&service, "worker.rs", None, Some("work"), 3)?;
+        assert_eq!(preview.unresolved, ["worker.rs#work"]);
         Ok(())
     }
 }

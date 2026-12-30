@@ -139,7 +139,7 @@ fn schema_text(schema: &serde_json::Map<String, Value>) -> String {
     words.join(" ")
 }
 
-fn bilingual_aliases(name: &str, read_only: bool) -> Vec<String> {
+fn bilingual_aliases(name: &str) -> Vec<String> {
     let mut action = Vec::new();
     let mut object = Vec::new();
     for part in name.split(['.', '_', '-']) {
@@ -157,6 +157,7 @@ fn bilingual_aliases(name: &str, read_only: bool) -> Vec<String> {
             "update" => action.push("更新"),
             "create" | "record" => action.push("创建"),
             "bind" => action.push("绑定"),
+            "recommend" => action.push("推荐"),
             "approve" | "accept" => action.push("批准"),
             "reject" | "dismiss" => action.push("拒绝"),
             "delete" | "remove" => action.push("删除"),
@@ -177,7 +178,6 @@ fn bilingual_aliases(name: &str, read_only: bool) -> Vec<String> {
         aliases.push(format!("{}{}", action.join(""), object.join("")));
         aliases.push(format!("{}{}", object.join(""), action.join("")));
     }
-    let _ = read_only;
     aliases.sort();
     aliases.dedup();
     aliases
@@ -239,16 +239,10 @@ impl Index {
                     .as_deref()
                     .map(schema_text)
                     .unwrap_or_default(),
-                queries: bilingual_aliases(
-                    &tool.name,
-                    tool.annotations
-                        .as_ref()
-                        .and_then(|a| a.read_only_hint)
-                        .unwrap_or(false),
-                ),
+                queries: bilingual_aliases(&tool.name),
             };
             if let Some(generator) = &mut expansion {
-                doc.queries = generator.queries(&doc)?;
+                doc.queries.extend(generator.queries(&doc)?);
             }
             docs.push(doc);
         }

@@ -641,9 +641,20 @@ impl MemoraService {
     }
 
     pub fn bind_locus(&self, memory_id: i64, locus: &memora_memory::CodeLocus) -> Result<()> {
-        let mut filled = locus.clone();
-        drift::populate_locus(self, &mut filled)?;
-        self.store.bind_locus(memory_id, &filled)?;
+        self.bind_loci(memory_id, vec![locus.clone()])
+    }
+
+    /// Bind one confirmed set atomically and refresh derived state once.
+    pub fn bind_loci(&self, memory_id: i64, mut loci: Vec<memora_memory::CodeLocus>) -> Result<()> {
+        anyhow::ensure!(!loci.is_empty(), "dependencies cannot be empty");
+        for locus in &mut loci {
+            drift::populate_locus(self, locus)?;
+        }
+        let tx = self.connection().unchecked_transaction()?;
+        for locus in &loci {
+            self.store.bind_locus(memory_id, locus)?;
+        }
+        tx.commit()?;
         let now = memora_storage::unix_now();
         let _ = self.graph_sync(now);
         let _ = lifecycle::refresh(&self.store, now);

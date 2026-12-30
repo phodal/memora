@@ -63,7 +63,27 @@ mod catalog {
                 true,
             ),
             tool("memory.store", "Store memory", "Propose a memory", false),
+            tool(
+                "memory.recommend_dependencies",
+                "Suggest dependencies",
+                "Preview dependencies",
+                true,
+            ),
+            tool(
+                "memory.bind_dependencies",
+                "Bind dependencies",
+                "Bind dependencies",
+                false,
+            ),
         ]);
+        assert_eq!(
+            index.search("推荐记忆依赖").names.first(),
+            Some(&"memory.recommend_dependencies")
+        );
+        assert_eq!(
+            index.search("绑定记忆依赖").names.first(),
+            Some(&"memory.bind_dependencies")
+        );
         assert_eq!(
             index.search("搜索记忆").names.first(),
             Some(&"memory.search")

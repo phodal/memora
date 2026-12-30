@@ -1169,7 +1169,8 @@ def run(binary, root, server=None):
                        "reject", "cancel", "refresh", "renew", "recover")}
         memory_tools = {"memory." + s for s in
                         ("list", "search", "recall", "explain", "store", "update", "supersede", "verify",
-                         "anchored", "lifecycle", "lifecycle_sweep")}
+                         "anchored", "lifecycle", "lifecycle_sweep", "recommend_dependencies",
+                         "bind_dependencies")}
         checkpoint_tools = {"checkpoint." + s for s in
                             ("list", "show", "correlate", "for_commit", "for_pr", "for_symbol",
                              "record", "export")}
@@ -1256,8 +1257,11 @@ def run(binary, root, server=None):
            pins=("code.def", "memory.list", "checkpoint.list"))
     client("window", window=8)
     client("granted-window", window=8, grants=("memory.list",))
-    enabled, *_ = client("project", code=True, grants=(
+    enabled, project_memory, *_ = client("project", code=True, grants=(
         "code.def", "code.explain", "code.neighbors", "code.impact", "memory.list"))
+    preview = project_memory("recommend_dependencies", path="lib.rs", symbol="entry")
+    assert [item["symbol_name"] for item in preview["suggestions"]] == ["middle", "project_marker"], preview
+    project_memory("recommend_dependencies", True, id=1, path="lib.rs", symbol="entry")
     enabled.stdin.close()
     assert enabled.wait(timeout=5) == 0
     writer, write, write_handoff, write_work, write_checkpoint, write_session, delegated, write_graph, write_patterns = client(
@@ -1320,6 +1324,13 @@ def run(binary, root, server=None):
         assert "src/store.rs" not in stale_applicability and "src/" not in stale_applicability, stale_explain
         assert str(root) not in json.dumps(stale_explain)
         (root / "src" / "store.rs").write_text("pub struct MemoryStore;\n")
+        write("bind_dependencies", True, id=rule, dependencies=[])
+        dependency = dict(path="lib.rs", symbol="middle")
+        write("bind_dependencies", True, id=rule, dependencies=[dependency, dict(path="../other.rs")])
+        assert not read("anchored", path="lib.rs", symbol="middle")
+        bound = write("bind_dependencies", id=rule, dependencies=[dependency])
+        assert {locus["path"] for locus in bound} == {"src/store.rs", "lib.rs"}, bound
+        assert read("anchored", path="lib.rs", symbol="middle")[0]["memory_id"] == rule
         cli("review", rule, "revoke")
         assert read("recall", **hints)["selected"] == []
         created = write_handoff(

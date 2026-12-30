@@ -217,21 +217,20 @@ impl Server {
     )]
     fn bind_dependencies(&self, Parameters(p): Parameters<BindDependencies>) -> Reply {
         self.call(|db: &mut MemoraService| {
-            ensure!(!p.dependencies.is_empty(), "dependencies cannot be empty");
-            for dependency in p.dependencies {
-                db.bind_locus(
-                    p.id,
-                    &memora_memory::CodeLocus {
-                        path: dependency.path,
-                        stable_id: dependency.stable_id.unwrap_or_default(),
-                        symbol_name: dependency.symbol.unwrap_or_default(),
-                        body_hash: dependency.body_hash.unwrap_or_default(),
-                        file_digest: dependency.file_digest.unwrap_or_default(),
-                        signature: dependency.signature.unwrap_or_default(),
-                    },
-                )?;
-            }
-            Ok(db.loci(p.id)?)
+            let loci = p
+                .dependencies
+                .into_iter()
+                .map(|dependency| memora_memory::CodeLocus {
+                    path: dependency.path,
+                    stable_id: dependency.stable_id.unwrap_or_default(),
+                    symbol_name: dependency.symbol.unwrap_or_default(),
+                    body_hash: dependency.body_hash.unwrap_or_default(),
+                    file_digest: dependency.file_digest.unwrap_or_default(),
+                    signature: dependency.signature.unwrap_or_default(),
+                })
+                .collect();
+            db.bind_loci(p.id, loci)?;
+            db.loci(p.id)
         })
     }
 

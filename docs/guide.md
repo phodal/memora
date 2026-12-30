@@ -505,6 +505,8 @@ The server does not scan or approve records.
 | `code.task`, `code.read` | With `--code`, gather task evidence within a token or byte budget and read verified source ranges |
 | `memory.search`, `memory.list` | Read approved memories for the bound project |
 | `memory.recall` | Assemble approved context within a UTF-8 byte budget, with applicability, withheld stale anchors, and optional drift hints |
+| `memory.recommend_dependencies` | Preview up to three resolved code dependencies for a bound memory or explicit entry locus. Preview results do not change memory state |
+| `memory.bind_dependencies` | Bind a human-confirmed set of dependency loci. Each bound locus is rechecked with the existing recall-time drift policy |
 | `memory.lifecycle`, `memory.lifecycle_sweep` | Inspect confirmed-memory health and queue drifted or stale records for review without deleting them |
 | `memory.anchored`, `graph.anchored` | List approved memories and decisions anchored to a file path or symbol |
 | `memory.verify` | Check evidence hashes, code loci and store integrity without changing review state |

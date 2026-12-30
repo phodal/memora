@@ -29,7 +29,7 @@ fn recommends_resolved_calls_and_keeps_confirmation_explicit() -> Result<()> {
     git(dir.path(), &["config", "user.email", "memora@example.com"]);
     git(dir.path(), &["config", "user.name", "Memora"]);
     fs::write(dir.path().join("worker.rs"), "fn work() { retry(); }\n")?;
-    fs::write(dir.path().join("retry.rs"), "fn retry() { }\n")?;
+    fs::write(dir.path().join("retry.rs"), "fn retry() { work(); }\n")?;
     git(dir.path(), &["add", "."]);
     git(dir.path(), &["commit", "-qm", "seed"]);
 
@@ -71,14 +71,28 @@ fn recommends_resolved_calls_and_keeps_confirmation_explicit() -> Result<()> {
             .all(|locus| locus.path == "worker.rs")
     );
 
-    service.bind_locus(
-        memory,
-        &CodeLocus {
-            path: "retry.rs".into(),
-            symbol_name: "retry".into(),
-            ..Default::default()
-        },
-    )?;
+    assert!(
+        !preview
+            .suggestions
+            .iter()
+            .any(|item| item.symbol_name == "work")
+    );
+    let retry = CodeLocus {
+        path: "retry.rs".into(),
+        symbol_name: "retry".into(),
+        ..Default::default()
+    };
+    let invalid = CodeLocus {
+        path: "../other.rs".into(),
+        ..Default::default()
+    };
+    assert!(
+        service
+            .bind_loci(memory, vec![retry.clone(), invalid])
+            .is_err()
+    );
+    assert_eq!(service.loci(memory)?.len(), 1);
+    service.bind_loci(memory, vec![retry])?;
     assert!(
         service
             .loci(memory)?
