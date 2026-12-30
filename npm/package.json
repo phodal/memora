@@ -1,6 +1,6 @@
 {
   "name": "@phodal/memora",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local-first context engine for coding agents. Explore code, tests and Git history, and recall approved project decisions through the CLI or MCP.",
   "license": "SEE LICENSE IN LICENSE",
   "author": "Phodal Huang",
