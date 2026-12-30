@@ -4,6 +4,15 @@
 use super::Scores;
 use std::collections::{HashMap, HashSet};
 
+fn protected(candidate: &super::Candidate, limit: usize) -> bool {
+    candidate.exact
+        || candidate.named
+        || candidate.lexical.is_some_and(|rank| rank < limit)
+        || candidate.passage.is_some_and(|rank| rank < limit)
+        || candidate.anchor_rank.is_some_and(|rank| rank < limit)
+        || candidate.identifier_score > 0.
+}
+
 fn file_scores(ranked: &[(f32, i64)], scores: &Scores, width: usize) -> HashMap<i64, f32> {
     let mut files = HashMap::<i64, (f32, u32)>::new();
     for &(_, id) in ranked.iter().take(width) {
@@ -29,7 +38,7 @@ fn page_file_count(ranked: &[(f32, i64)], scores: &Scores, limit: usize, file: i
 }
 
 /// Pull the best representative of a missing high-evidence file into the page.
-/// Never displace an exact identifier match or the only hit from its file.
+/// Never displace a protected evidence hit or the only hit from its file.
 pub(super) fn promote_before_cut(ranked: &mut [(f32, i64)], scores: &Scores, limit: usize) {
     if limit < 2 || ranked.len() <= limit {
         return;
@@ -61,7 +70,7 @@ pub(super) fn promote_before_cut(ranked: &mut [(f32, i64)], scores: &Scores, lim
         };
         let Some(slot) = (1..limit).rev().find(|&i| {
             let id = ranked[i].1;
-            scores.get(&id).is_some_and(|c| !c.exact && !c.named)
+            scores.get(&id).is_some_and(|c| !protected(c, limit))
                 && scores.get(&id).and_then(|c| c.file).is_some_and(|owned| {
                     present.contains(&owned)
                         && page_file_count(ranked, scores, limit, owned) > 1
@@ -148,5 +157,27 @@ mod tests {
         assert!(page.contains(&12), "{ranked:?}");
         assert!(page.contains(&13), "{ranked:?}");
         assert!(page.contains(&14), "{ranked:?}");
+    }
+
+    #[test]
+    fn promotion_does_not_evict_a_strong_lexical_or_passage_hit() {
+        let (mut ranked, mut scores) = scores_for(&[
+            (1, 10, 8.0, false),
+            (2, 10, 7.9, false),
+            (3, 11, 7.8, false),
+            (4, 12, 7.7, false),
+            (5, 13, 7.6, false),
+            (6, 14, 7.5, false),
+        ]);
+        scores.get_mut(&2).unwrap().lexical = Some(1);
+        scores.get_mut(&3).unwrap().passage = Some(1);
+        promote_before_cut(&mut ranked, &scores, 4);
+        let page: HashSet<_> = ranked
+            .iter()
+            .take(4)
+            .filter_map(|&(_, id)| scores[&id].file)
+            .collect();
+        assert!(page.contains(&10), "{ranked:?}");
+        assert!(page.contains(&11), "{ranked:?}");
     }
 }

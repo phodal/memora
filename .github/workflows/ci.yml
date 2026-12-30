@@ -58,6 +58,8 @@ jobs:
       - run: cargo +stable build --locked
       - name: Report MCP tool retrieval quality
         run: python3 -B eval/toolsearch/quality.py target/debug/memora
+      - name: Check code retrieval regression floor
+        run: python3 -B eval/recall/check_gate.py
       - name: Exercise synthetic projects on loopback
         run: |
           python3 -B scripts/release.py check-notices

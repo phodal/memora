@@ -4,6 +4,14 @@
 
 [逐题排名](results.tsv) · [汇总指标](summary.tsv) · [召回代码](../../crates/code/src/search/recall.rs) · [反向导入](../../crates/code/src/search/importers.rs)
 
+固定回归门槛由 [`check_gate.py`](check_gate.py) 执行。它同时约束文件
+Hit@1、Hit@3、Hit@5、MRR@5 和符号前 8、前 12 的最低值，避免文件数量
+增加时关键行覆盖率下降。重算汇总后运行：
+
+```sh
+python3 eval/recall/check_gate.py
+```
+
 ## 新题结果
 
 每仓 20 题，首位列按仓库计数。其余列合计 40 题。三种关闭单项的对照均在新版初排上运行。

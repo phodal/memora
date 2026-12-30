@@ -67,6 +67,16 @@ fn domain_aliases(q: &str) -> impl Iterator<Item = &'static str> {
         ("等待", &["pending", "waiting", "queued"][..]),
         ("执行", &["execute", "execution", "run", "dispatch"][..]),
         ("服务", &["service", "server"][..]),
+        ("队列", &["queue", "queued", "enqueue", "dequeue"][..]),
+        ("排队", &["queue", "queued", "pending"][..]),
+        ("重试", &["retry", "retries", "backoff"][..]),
+        ("回滚", &["rollback", "revert", "undo"][..]),
+        ("任务", &["task", "job", "work"][..]),
+        ("状态", &["state", "status"][..]),
+        ("失败", &["fail", "failed", "error"][..]),
+        ("完成", &["complete", "completed", "done"][..]),
+        ("依赖", &["dependency", "import", "require"][..]),
+        ("调用", &["call", "invoke", "dispatch"][..]),
     ]
     .into_iter()
     .filter(|(phrase, _)| q.contains(phrase))
@@ -177,5 +187,13 @@ mod tests {
         assert!(prompt.contains("restart"));
         assert!(prompt.contains("batch"));
         assert!(prompt.contains("pending"));
+    }
+
+    #[test]
+    fn queue_and_retry_phrases_reach_common_identifiers() {
+        let prompt = translate("任务排队后重试失败", true).prompt("任务排队后重试失败");
+        for word in ["task", "queue", "retry", "failed"] {
+            assert!(prompt.split_whitespace().any(|term| term == word), "{word}");
+        }
     }
 }
