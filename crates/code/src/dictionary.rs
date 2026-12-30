@@ -66,6 +66,7 @@ fn domain_aliases(q: &str) -> impl Iterator<Item = &'static str> {
         ),
         ("等待", &["pending", "waiting", "queued"][..]),
         ("执行", &["execute", "execution", "run", "dispatch"][..]),
+        ("服务", &["service", "server"][..]),
         ("弹出栈", &["stack", "pop", "push", "length"][..]),
         ("栈", &["stack", "push", "pop", "length"][..]),
         ("长度增加", &["length", "size", "increase", "grow"][..]),
@@ -87,7 +88,6 @@ fn domain_aliases(q: &str) -> impl Iterator<Item = &'static str> {
         ("成功状态", &["success", "ok", "status"][..]),
         ("峰值", &["peak"][..]),
         ("清除", &["clear", "clearance"][..]),
-        ("服务", &["service", "server"][..]),
         ("队列", &["queue", "queued", "enqueue", "dequeue"][..]),
         ("排队", &["queue", "queued", "pending"][..]),
         ("重试", &["retry", "retries", "backoff"][..]),
@@ -113,7 +113,19 @@ fn lookup(q: &str) -> Translation {
     if !q.chars().any(han) {
         return Translation::default();
     }
+    // Reserve room for software-domain aliases before the general dictionary
+    // fills the bounded expansion. Generic glosses are useful, but terms such
+    // as restart, batch and pending usually identify the implementation more
+    // precisely than a long list of everyday translations.
     let mut words = Vec::new();
+    for word in domain_aliases(q) {
+        if words.len() == 16 {
+            break;
+        }
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
     for mut run in q.split(|c| !han(c)) {
         // All characters accepted by han() are three-byte UTF-8.
         while run.len() >= 6 && words.len() < 24 {
@@ -193,6 +205,15 @@ mod tests {
         let prompt = t.prompt("服务重启后有批次停在等待执行");
         for word in ["restart", "batch", "pending", "execute", "service"] {
             assert!(prompt.split_whitespace().any(|term| term == word), "{word}");
+        }
+    }
+
+    #[test]
+    fn software_aliases_are_reserved_before_general_glosses() {
+        let query = "请检查系统在多种异常情况下服务重启后有批次停在等待执行";
+        let branch = lookup(query).branch.unwrap();
+        for word in ["restart", "batch", "pending", "execute", "service"] {
+            assert!(branch.split_whitespace().any(|term| term == word), "{word}");
         }
     }
 
