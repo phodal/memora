@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -58,6 +59,27 @@ def call(server, tool, **args):
     return text, data
 
 
+@lru_cache(maxsize=64)
+def source_lines(project, path):
+    file = (project / path).resolve()
+    require(file.is_relative_to(project), 'Excerpt path escapes the fixture')
+    return file.read_text(encoding='utf-8').splitlines()
+
+
+def check_excerpt(project, item, n):
+    source = source_lines(project, item['path'])
+    start, end = item['start'], item['end']
+    lines = item['snippet'].split('\n')
+    if lines[-1] == '' and len(lines) == end - start + 2:
+        lines.pop()
+    require(1 <= start <= end <= len(source) and len(lines) == end - start + 1,
+            f'Case {n} returned invalid source coordinates')
+    for i, line in enumerate(lines, start):
+        require(line == source[i-1] or line == '[redacted]',
+                f"Case {n} returned mismatched source at {item['path']}:{i}")
+    return lines
+
+
 def evaluate(server, project, encoder, case, gold, reference):
     q, path, n = case['query'], case['path'], case['id']
     _, search = call(server, 'code.search', query=q, limit=48)
@@ -72,22 +94,20 @@ def evaluate(server, project, encoder, case, gold, reference):
     page = rank(files, path)
     auggie = rank(json.loads(reference['paths']), path)
     require(auggie == int(reference['file_rank']), f'Case {n} has inconsistent reference rank')
-    source = (project / path).read_text(encoding='utf-8').splitlines()
+    source = source_lines(project, path)
     anchors = set(map(int, gold['key_lines'].split(',')))
     require(all(int(case['line']) <= i <= int(case['end']) <= len(source) and source[i-1].strip()
                 for i in anchors), f'Case {n} has invalid source anchors')
     covered = set()
+    for item in ctx['relevant_tests']:
+        check_excerpt(project, item, n)
     for item in ctx['targets'] + ctx['related_definitions']:
+        lines = check_excerpt(project, item, n)
         if item['path'] != path:
             continue
         start, end = item['start'], item['end']
-        lines = item["snippet"].split("\n")
-        if lines[-1] == "" and len(lines) == end - start + 2:
-            lines.pop()
-        require(1 <= start <= end <= len(source) and len(lines) == end - start + 1,
-                f'Case {n} returned invalid source coordinates')
         for i in anchors:
-            if start <= i <= end and lines[i-start] == source[i-1]:
+            if start <= i <= end and lines[i-start] != '[redacted]':
                 covered.add(i)
     prior = set() if gold['baseline_lines'] == '-' else set(map(int, gold['baseline_lines'].split(',')))
     require(prior <= anchors and 0 <= int(gold['baseline_rank']) <= 4, f'Case {n} has bad baseline')
