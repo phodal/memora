@@ -66,6 +66,26 @@ fn domain_aliases(q: &str) -> impl Iterator<Item = &'static str> {
         ),
         ("等待", &["pending", "waiting", "queued"][..]),
         ("执行", &["execute", "execution", "run", "dispatch"][..]),
+        ("弹出栈", &["stack", "pop", "push", "length"][..]),
+        ("栈", &["stack", "push", "pop", "length"][..]),
+        ("长度增加", &["length", "size", "increase", "grow"][..]),
+        ("取值范围", &["range", "bound", "clamp", "limit"][..]),
+        ("限制", &["limit", "bound", "maximum", "minimum"][..]),
+        ("动画", &["animation", "animate", "transition"][..]),
+        ("渐变", &["gradient", "transition", "fade"][..]),
+        ("颜色", &["color", "colour", "ink"][..]),
+        ("曲线", &["curve", "path", "arc"][..]),
+        ("弯道", &["bend", "curve", "arc", "length"][..]),
+        ("悬浮", &["hover", "mouseover", "pointer"][..]),
+        ("排序选项", &["sort", "sorting", "option"][..]),
+        ("层级深度", &["hierarchy", "depth", "nested"][..]),
+        ("图标", &["icon", "edit"][..]),
+        ("改变", &["change", "update", "assign", "mutate"][..]),
+        ("错误处理", &["error", "handling", "failure"][..]),
+        ("响应状态码", &["response", "status", "code"][..]),
+        ("成功状态", &["success", "ok", "status"][..]),
+        ("峰值", &["peak"][..]),
+        ("清晰", &["clear"][..]),
         ("服务", &["service", "server"][..]),
         ("队列", &["queue", "queued", "enqueue", "dequeue"][..]),
         ("排队", &["queue", "queued", "pending"][..]),
@@ -194,6 +214,30 @@ mod tests {
         let prompt = translate("任务排队后重试失败", true).prompt("任务排队后重试失败");
         for word in ["task", "queue", "retry", "failed"] {
             assert!(prompt.split_whitespace().any(|term| term == word), "{word}");
+        }
+    }
+
+    #[test]
+    fn ui_and_constraint_phrases_reach_code_terms() {
+        let cases = [
+            ("什么地方会导致弹出栈的长度增加", ["stack", "pop", "length"]),
+            ("哪里实现了取值范围的限制", ["range", "clamp", "limit"]),
+            ("页面出现渐变的颜色动画", ["gradient", "color", "animation"]),
+            ("鼠标悬浮在排序选项上", ["hover", "sort", "option"]),
+            ("检查层级深度是否超过限制", ["hierarchy", "depth", "limit"]),
+            (
+                "响应状态码不是成功时的错误处理",
+                ["response", "status", "error"],
+            ),
+        ];
+        for (query, expected) in cases {
+            let prompt = translate(query, true).prompt(query);
+            for word in expected {
+                assert!(
+                    prompt.split_whitespace().any(|term| term == word),
+                    "{query}: {word}"
+                );
+            }
         }
     }
 }

@@ -50,11 +50,58 @@ def read_summary(path):
     return {(r["split"], r["engine"], r["model"], r["repo"]): r for r in rows}
 
 
+def read_results(path):
+    with path.open(newline="") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    required = {
+        "split",
+        "engine",
+        "group",
+        "id",
+        "model",
+        "file_rank5",
+        "symbol_rank12",
+    }
+    if not rows or not required.issubset(rows[0]):
+        raise ValueError(f"results is missing columns: {sorted(required)}")
+    return rows
+
+
+def check_paired_results(path):
+    rows = read_results(path)
+    grouped = {}
+    for row in rows:
+        key = (row["split"], row["engine"], row["model"])
+        grouped.setdefault(key, {})[(row["group"], row["id"])] = row
+    failures = []
+    for split in ("blind", "dev"):
+        for model in ("none", "4B", "35B"):
+            previous = grouped.get((split, "previous", model), {})
+            current = grouped.get((split, "current", model), {})
+            if not previous and not current:
+                continue
+            if set(previous) != set(current):
+                failures.append(f"{split} {model} previous/current question sets differ")
+                continue
+            for question in sorted(previous):
+                old = previous[question]
+                new = current[question]
+                for metric in ("file_rank5", "symbol_rank12"):
+                    old_hit = int(old[metric]) > 0
+                    new_hit = int(new[metric]) > 0
+                    if old_hit and not new_hit:
+                        failures.append(
+                            f"{split} {model} {question[0]}#{question[1]} "
+                            f"{metric} regressed"
+                        )
+    return failures
+
+
 def number(row, key):
     return float(row[key]) if key == "mrr5" else int(row[key])
 
 
-def check(path):
+def check(path, results_path):
     rows = read_summary(path)
     failures = []
     for key, floor in FLOORS.items():
@@ -66,13 +113,15 @@ def check(path):
             actual = number(row, metric)
             if actual < minimum:
                 failures.append(f"{key} {metric}={actual} < {minimum}")
+    failures.extend(check_paired_results(results_path))
     if failures:
         raise SystemExit("RECALL GATE FAILED\n" + "\n".join(f"- {item}" for item in failures))
-    print(f"RECALL GATE PASSED: {path}")
+    print(f"RECALL GATE PASSED: {path} and {results_path}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--summary", type=Path, default=HERE / "summary.tsv")
+    parser.add_argument("--results", type=Path, default=HERE / "results.tsv")
     args = parser.parse_args()
-    check(args.summary)
+    check(args.summary, args.results)
