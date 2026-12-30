@@ -66,6 +66,18 @@ pub fn intent(hint: &str, q: &str, roles: &str) -> Result<TaskIntent> {
             if kind == "noun" && !TaskPlan::task_head(tail) {
                 continue;
             }
+            // A value passed on failure (e.g. "abort reason when ...") is
+            // part of the implementation, even before a conditional clause.
+            if role == "why"
+                && matches!(form, "reason" | "reasons" | "cause" | "causes")
+                && matches!(
+                    prose[..start].split_whitespace().next_back(),
+                    Some("abort" | "rejection" | "error")
+                )
+                && matches!(tail.split_whitespace().next(), Some("when" | "if"))
+            {
+                continue;
+            }
             history |= role == "why";
             rules |= role == "should";
         }

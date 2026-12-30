@@ -25,9 +25,9 @@ impl Plan {
         allowed: &HashSet<String>,
         result: Option<&Results>,
         supplement: bool,
-        expand_candidates: bool,
-        assemble_cross_file: bool,
     ) -> Result<Vec<Seed>> {
+        let expand_candidates = task_switch("MEMORA_TASK_CANDIDATE_EXPANSION");
+        let assemble_cross_file = task_switch("MEMORA_TASK_CROSS_FILE_EVIDENCE");
         let lower = q.to_ascii_lowercase();
         let tests = ["test", "assert", "测试", "断言"]
             .iter()

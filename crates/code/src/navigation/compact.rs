@@ -31,6 +31,10 @@ pub(super) mod session;
 static BPE: LazyLock<Option<tiktoken_rs::CoreBPE>> =
     LazyLock::new(|| tiktoken_rs::cl100k_base().ok());
 
+fn task_switch(name: &str) -> bool {
+    std::env::var(name).as_deref() != Ok("0")
+}
+
 pub fn fingerprint(path: &str, n: usize, line: &str) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
     h.update(blake3::hash(path.as_bytes()).as_bytes());
@@ -309,8 +313,6 @@ impl NavigationSession {
             &allowed,
             result.as_ref(),
             o.supplement,
-            std::env::var("MEMORA_TASK_CANDIDATE_EXPANSION").as_deref() != Ok("0"),
-            std::env::var("MEMORA_TASK_CROSS_FILE_EVIDENCE").as_deref() != Ok("0"),
         )?;
         let mut pair = vec![];
         let order = if test_query && result.as_ref().is_some_and(|r| !r.literal_only) {

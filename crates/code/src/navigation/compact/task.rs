@@ -7,10 +7,6 @@ pub(super) fn trace_enabled() -> bool {
     std::env::var("MEMORA_TASK_TRACE").as_deref() == Ok("1")
 }
 
-fn task_switch(name: &str) -> bool {
-    std::env::var(name).as_deref() != Ok("0")
-}
-
 struct Snapshot {
     tree: TrackedTree,
     allowed: HashSet<String>,
@@ -270,7 +266,7 @@ impl TaskPlan {
             page.entries.iter().map(|f| f.ranges.len()).sum::<usize>() <= 256,
             "too many source intervals"
         );
-        let diagnostics = self.diagnostics();
+        let diagnostics = trace_enabled().then(|| self.diagnostics());
         let report = if let Some(snapshot) = self.snapshot {
             snapshot.verify(&self.plan.project, self.plan.head.as_deref())?;
             session.task_checks = snapshot.checks;
@@ -280,7 +276,7 @@ impl TaskPlan {
             None
         };
         // Keep diagnostics out of the measured response and off MCP stdout.
-        if trace_enabled() {
+        if let Some(diagnostics) = diagnostics {
             let paths: Vec<_> = self.plan.files.iter().map(|f| &f.path).collect();
             let candidates: Vec<_> = self
                 .plan
@@ -488,16 +484,7 @@ impl NavigationSession {
                 &mut boundaries,
             )
         } else {
-            let seeds = plan.collect(
-                &index,
-                &prompt,
-                q,
-                allowed,
-                result.as_ref(),
-                true,
-                task_switch("MEMORA_TASK_CANDIDATE_EXPANSION"),
-                task_switch("MEMORA_TASK_CROSS_FILE_EVIDENCE"),
-            )?;
+            let seeds = plan.collect(&index, &prompt, q, allowed, result.as_ref(), true)?;
             if !source_first {
                 plan.focus(&prompt);
                 if result.as_ref().is_some_and(|r| !r.literal_only) {
@@ -610,7 +597,10 @@ mod tests {
         assert_eq!(counts.1, 0);
         let diagnostics = task.diagnostics();
         assert_eq!(diagnostics["candidate_intervals"], 0);
-        assert!(diagnostics["candidate_expansion"].as_bool().unwrap());
+        assert_eq!(
+            diagnostics["candidate_expansion"],
+            task_switch("MEMORA_TASK_CANDIDATE_EXPANSION")
+        );
         task.plan.trace_items.push(Evidence {
             file: 0,
             start: 1,

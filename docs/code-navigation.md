@@ -73,6 +73,13 @@ stage 能区分不可见或不支持、未入索引、无符号、未入排序�
 
 这些片段用于定位。局部赋值回溯可能混淆同名变量和互斥分支，跨文件证据也可能因预算截断。字面量模式和关闭补查的请求会跳过这一步。启动服务前设置 `MEMORA_REPAIR_SLICES=0` 可单独禁用该策略。
 
+候选扩展、跨文件证据和低置信拒答可以分别做影子对照。默认都开启，设置
+`MEMORA_TASK_CANDIDATE_EXPANSION=0` 关闭一跳图候选，设置
+`MEMORA_TASK_CROSS_FILE_EVIDENCE=0` 关闭导入和同名声明补查，设置
+`MEMORA_TASK_ABSTAIN=0` 保留低置信源码候选以便回归旧行为。启用
+`MEMORA_TASK_TRACE=1` 时，标准错误会记录候选来源、候选数量、选中行数和开关状态，
+不包含源码和查询正文。
+
 ## 读取一个区间
 
 把同一 MCP 会话中 entries 的 handle 传给 `code.read`。

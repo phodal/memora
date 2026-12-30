@@ -11,7 +11,7 @@ pub(super) struct Definition {
     scoped: bool,
     test_passage: bool,
     lexical_rank: Option<usize>,
-    owner_score: i8,
+    owner_score: i32,
     start: usize,
     end: usize,
 }
@@ -40,7 +40,7 @@ impl Definition {
     }
 }
 
-fn owner_role_score(query: &str, name: &str) -> i8 {
+fn owner_role_score(query: &str, name: &str) -> i32 {
     let Some((owner, _)) = name.rsplit_once("::") else {
         return 0;
     };
@@ -49,16 +49,28 @@ fn owner_role_score(query: &str, name: &str) -> i8 {
         .next()
         .unwrap_or(owner)
         .to_ascii_lowercase();
+    if owner.is_empty() {
+        return 0;
+    }
     let query = query.to_ascii_lowercase();
     let mut score = 0;
     for (start, _) in query.match_indices(&owner) {
-        let from = start.saturating_sub(32);
-        let to = (start + owner.len() + 32).min(query.len());
-        let context = &query[from..to];
-        if context.contains("receiver") {
+        let from = query[..start]
+            .char_indices()
+            .rev()
+            .nth(31)
+            .map_or(0, |(index, _)| index);
+        let owner_end = start + owner.len();
+        let to = query[owner_end..]
+            .char_indices()
+            .nth(32)
+            .map_or(query.len(), |(index, _)| owner_end + index);
+        let before = &query[from..start];
+        let after = &query[owner_end..to];
+        if before.contains("receiver") || after.contains("receiver") {
             score += 3;
         }
-        if context.contains("wrapper") {
+        if before.contains("wrapper") || after.contains("wrapper") {
             score -= 3;
         }
     }
@@ -663,6 +675,25 @@ mod tests {
             symbols: vec![],
             source_first: false,
         }
+    }
+
+    #[test]
+    fn owner_role_score_handles_multibyte_query_context() {
+        let query = format!(
+            "{} receiver Cache::build {}",
+            "请".repeat(40),
+            "界".repeat(40)
+        );
+        assert_eq!(owner_role_score(&query, "Cache::build"), 3);
+        assert!(owner_role_score(&"receiver Cache ".repeat(100), "Cache::build") > 0);
+        assert_eq!(
+            owner_role_score("请找到 receiver 的 Wrapper::build 调用", "Wrapper::build"),
+            3
+        );
+        assert_eq!(
+            owner_role_score("请找到 wrapper 的 Receiver::build 调用", "Receiver::build"),
+            -3
+        );
     }
 
     #[test]

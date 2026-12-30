@@ -56,11 +56,12 @@ impl CodeIndex<'_> {
             .filter(|word| word.len() >= 3)
             .map(str::to_owned)
             .collect::<BTreeSet<_>>();
+        let requested = behavior_groups(behavior_terms.iter().map(String::as_str));
         // Use the same field weights as general passage retrieval. The
         // passage index has several chunks per test, so scan ranked pages and
         // deduplicate symbols before applying the candidate limit.
         let mut passages_stmt = self.db.prepare_cached(
-            "SELECT s.id,f.path,f.digest,s.first_line,s.last_line,c.first_line,c.last_line,c.body
+            "SELECT s.id,f.path,f.digest,s.first_line,s.last_line,c.first_line,c.last_line,s.name,c.body
              FROM code_passages
              CROSS JOIN code_chunk c
                ON c.project=?1 AND coalesce(c.fts,c.id)=+code_passages.rowid
@@ -103,7 +104,8 @@ impl CodeIndex<'_> {
                             row.get::<_, u32>(6)? as usize,
                         ),
                     };
-                    let body: String = row.get(7)?;
+                    let name: String = row.get(7)?;
+                    let body: String = row.get(8)?;
                     let body = body.to_ascii_lowercase();
                     let identifier_hits = identifier_terms
                         .iter()
@@ -113,7 +115,13 @@ impl CodeIndex<'_> {
                         .iter()
                         .filter(|term| body.contains(term.as_str()))
                         .count();
-                    direct.push((identifier_hits * 4 + behavior_hits, direct.len(), passage));
+                    let related = if requested == 0 {
+                        0
+                    } else {
+                        (requested & behavior_groups(query_terms(&terms(&name)))).count_ones()
+                    };
+                    // SQL already supplies stable BM25 order for equal matches.
+                    direct.push(((identifier_hits, related, behavior_hits), passage));
                 }
                 let Some(next) = rows.next()? else {
                     break;
@@ -126,13 +134,8 @@ impl CodeIndex<'_> {
             offset += fetched;
         }
 
-        direct.sort_by_key(|(score, order, _)| (std::cmp::Reverse(*score), *order));
-        tests.extend(
-            direct
-                .into_iter()
-                .take(limit)
-                .map(|(_, _, passage)| passage),
-        );
+        direct.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        tests.extend(direct.into_iter().take(limit).map(|(_, passage)| passage));
 
         // A test question often describes the production behavior rather than
         // the test function's own name. If the indexed graph has a resolved
@@ -213,6 +216,21 @@ impl CodeIndex<'_> {
     }
 }
 
+// Match whole words on both sides. A test named "out_of_order" should
+// receive no boost for an unrelated query containing "preorder".
+fn behavior_groups<'a>(words: impl Iterator<Item = &'a str>) -> u8 {
+    const ORDERING: u8 = 1;
+    const FILTERING: u8 = 2;
+    words.fold(0, |groups, word| {
+        groups
+            | match word {
+                "before" | "after" | "earlier" | "later" | "order" | "sequence" => ORDERING,
+                "discard" | "remove" | "drop" | "filter" => FILTERING,
+                _ => 0,
+            }
+    })
+}
+
 // An English docstring or imperative can start with a bare verb, as in
 // "Tests a configuration" or "Test whether the queue is empty." Without a
 // noun phrase there is insufficient evidence to replace normal navigation.
@@ -229,6 +247,15 @@ fn starts_with_ambiguous_test_predicate(prose: &str) -> bool {
 mod tests {
     use super::starts_with_ambiguous_test_predicate;
     use crate::CodeIndex;
+
+    #[test]
+    fn behavior_matches_require_related_query_terms() {
+        let groups = |s: &str| super::behavior_groups(super::query_terms(&super::terms(s)));
+        assert_ne!(groups("earlier results") & groups("test_out_of_order"), 0);
+        assert_ne!(groups("discard invalid items") & groups("testFilter"), 0);
+        assert_eq!(groups("event recorder") & groups("test_out_of_order"), 0);
+        assert_eq!(groups("preorder") & groups("test_after"), 0);
+    }
 
     #[test]
     fn bare_test_predicates_do_not_choose_test_only_retrieval() {
