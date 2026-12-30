@@ -831,3 +831,101 @@ fn scope_choices_are_shared_by_search_and_navigation() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn compact_evidence_includes_disjoint_verified_windows_within_budget() -> Result<()> {
+    let source = format!(
+        "fn resume_delivery() {{\n    deliver();\n}}\n{}fn can_retry() {{\n    let password = \"password=fixture-sentinel\";\n    if resume && delivery {{ retry(); }}\n}}\n",
+        "// unrelated padding\n".repeat(90)
+    );
+    let tmp = repo(&[("worker.rs", &source)])?;
+    let db = Connection::open_in_memory()?;
+    let path = tmp.path().canonicalize()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+    let default = index().context("resume_delivery")?;
+    assert!(
+        !default
+            .targets
+            .iter()
+            .any(|e| e.snippet.contains("retry();"))
+    );
+    for bytes in [1024, 8192, 24576] {
+        let ctx = index().context_with_budget("resume_delivery", bytes)?;
+        assert!(
+            ctx.targets
+                .iter()
+                .any(|e| e.snippet.contains("fn resume_delivery"))
+        );
+        assert!(ctx.targets.iter().any(|e| e.snippet.contains("retry();")));
+        let mut used = 0;
+        let mut lines = std::collections::HashSet::new();
+        for e in ctx
+            .targets
+            .iter()
+            .chain(&ctx.related_definitions)
+            .chain(&ctx.relevant_tests)
+        {
+            assert!(!e.snippet.contains("fixture-sentinel"));
+            for (n, line) in e.snippet.lines().enumerate() {
+                assert!(lines.insert(e.start + n));
+                assert!(line == "[redacted]" || Some(line) == source.lines().nth(e.start + n - 1));
+            }
+            assert_eq!(e.snippet.lines().count(), e.end - e.start + 1);
+            used += e.snippet.len();
+        }
+        assert!(used <= bytes);
+    }
+    fs::write(
+        path.join("worker.rs"),
+        "fn resume_delivery() { changed(); }",
+    )?;
+    let stale = index().context_with_budget("resume_delivery", 8192)?;
+    assert!(!stale.targets.iter().any(|e| e.snippet.contains("retry();")));
+    Ok(())
+}
+
+#[test]
+fn compact_file_ranking_keeps_distinct_evidence_and_checks_visibility() -> Result<()> {
+    let impl_src = format!(
+        "pub fn apply() {{\n{}    let password = \"password=fixture-sentinel\";\n    if invoice && pending {{ refund(); }}\n}}\n",
+        "    // padding\n".repeat(260)
+    );
+    let tmp = repo(&[
+        ("invoice_refund.rs", &impl_src),
+        ("a.rs", "fn invoice() { emit(); }"),
+        ("b.rs", "fn pending() { persist(); }"),
+        ("c.rs", "fn refund() { send(); }"),
+        ("d.rs", "fn refund_status() { show(); }"),
+        ("e.rs", "fn pending_invoice() { sync(); }"),
+    ])?;
+    let db = Connection::open_in_memory()?;
+    let path = tmp.path().canonicalize()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+    let query = "invoice pending refund";
+    let ctx = index().context(query)?;
+    let files = ctx
+        .targets
+        .iter()
+        .map(|x| &x.path)
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(files.len(), 4);
+    let excerpt = ctx
+        .targets
+        .iter()
+        .find(|x| x.path == "invoice_refund.rs")
+        .unwrap();
+    assert!(!excerpt.snippet.contains("fixture-sentinel"));
+    assert!(excerpt.snippet.contains("if invoice && pending"));
+    for (n, line) in excerpt.snippet.lines().enumerate() {
+        assert!(line == "[redacted]" || Some(line) == impl_src.lines().nth(excerpt.start + n - 1));
+    }
+    fs::write(
+        path.join("invoice_refund.rs"),
+        "fn pending() { changed(); }",
+    )?;
+    let stale = index().context(query)?;
+    assert!(!stale.targets.iter().any(|x| x.path == "invoice_refund.rs"));
+    Ok(())
+}
