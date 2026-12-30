@@ -81,7 +81,7 @@ pub(crate) fn promote(
        ON CONFLICT(id) DO UPDATE SET state='pending' WHERE memory.project=excluded.project AND memory.state='source'",
        params![project,id,digest])?;
     ensure!(changed == 1, "source already reviewed or proposed");
-    pin_sources(db, id, id)?;
+    sync_source_support(db, id, project, &digest)?;
     // Preserve the exact vector space and passage offsets after promotion.
     // A history index is optional and must never be needed for approval.
     db.execute("INSERT OR IGNORE INTO embedding(memory_id,model,backend,digest,vector)
@@ -90,8 +90,6 @@ pub(crate) fn promote(
     db.execute("INSERT OR IGNORE INTO memory_passage_embedding(memory_id,backend,start_byte,end_byte,digest,vector)
         SELECT document_id,backend,start_byte,end_byte,digest,vector FROM source_embedding e WHERE document_id=?1
         AND (SELECT count(*) FROM source_embedding WHERE document_id=?1 AND backend=e.backend)>1",[id])?;
-    db.execute("INSERT OR REPLACE INTO evidence SELECT document_id,agent,path,position,role,event_time,?3,live
-        FROM source_record WHERE project=?1 AND document_id=?2 ORDER BY live",params![project,id,digest])?;
     db.execute(
         "INSERT OR REPLACE INTO terms(rowid,body) VALUES(?,?)",
         params![id, tokens(&content)],
@@ -124,6 +122,19 @@ pub(crate) fn pin_sources(db: &Connection, memory: i64, document: i64) -> Result
         params![memory, document],
     )?;
     ensure!(count > 0, "missing live source");
+    Ok(())
+}
+
+// Promotion keeps the document ID. Pin live occurrences for review, but keep
+// the full compatibility history, preferring live rows for duplicate positions.
+fn sync_source_support(db: &Connection, id: i64, project: &str, digest: &str) -> Result<()> {
+    pin_sources(db, id, id)?;
+    db.execute(
+        "INSERT OR REPLACE INTO evidence
+         SELECT document_id,agent,path,position,role,event_time,?3,live
+         FROM source_record WHERE project=?1 AND document_id=?2 ORDER BY live",
+        params![project, id, digest],
+    )?;
     Ok(())
 }
 

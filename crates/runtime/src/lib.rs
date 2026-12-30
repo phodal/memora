@@ -538,11 +538,7 @@ impl MemoraService {
                 })?;
         pack.note_memory_conflicts(conflicts);
         self.attach_pack_drift(&mut pack, now)?;
-        if matches!(format, PackFormat::Full) {
-            pack.rebudget_after_injection()?;
-        } else {
-            rebudget_pack(&mut pack, format)?;
-        }
+        pack.rebudget_after_injection_with_format(format)?;
         let head = hook::head_commit(self.project());
         for item in &pack.memory_context {
             let m = self.store.explain(item.id, now)?.memory;
@@ -929,31 +925,6 @@ impl MemoraService {
     pub fn code_capabilities(&self) -> memora_context::code::Capabilities {
         memora_code::CodeIndex::capabilities()
     }
-}
-
-fn rebudget_pack(pack: &mut ContextPack, format: PackFormat) -> Result<()> {
-    let budget = pack.budget.limit_bytes;
-    let mut size = pack.measure_wire_bytes(format)?;
-    if size <= budget {
-        return Ok(());
-    }
-    pack.budget.truncated = true;
-    pack.coverage.budget_truncated = true;
-    while size > budget && !pack.drift.is_empty() {
-        pack.drift.pop();
-        size = pack.measure_wire_bytes(format)?;
-    }
-    for index in 0..pack.memory_context.len() {
-        while size > budget && !pack.memory_context[index].drift.is_empty() {
-            pack.memory_context[index].drift.pop();
-            size = pack.measure_wire_bytes(format)?;
-        }
-    }
-    anyhow::ensure!(
-        pack.budget.used_bytes <= budget,
-        "context pack exceeds byte budget"
-    );
-    Ok(())
 }
 
 fn redact_reason(reason: &str) -> String {

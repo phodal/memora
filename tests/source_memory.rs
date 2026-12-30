@@ -38,6 +38,12 @@ fn source_sync_preserves_positions_without_creating_any_memories() -> Result<()>
     assert_ne!(summary, id);
     db.review(summary, Review::Approve, "owner", 3)?;
     assert_eq!(db.explain(summary, 3)?.evidence.len(), 2);
+    let pinned = db.memory_support(summary)?;
+    assert_eq!(pinned.len(), 2);
+    assert!(pinned.iter().all(|s| s.memory_id == summary
+        && s.document_id == id
+        && s.live
+        && refs.iter().any(|r| r.occurrence == s.occurrence)));
     db.connection().execute(
         "INSERT INTO source_embedding VALUES(?,'model','space','digest',0,8,x'01')",
         [id],
@@ -97,6 +103,15 @@ fn source_sync_preserves_positions_without_creating_any_memories() -> Result<()>
         assert_eq!(db.explain(key, 9)?.memory.state, State::Stale);
     }
     assert!(db.source_refs(id)?.iter().any(|r| r.live));
+    for key in [id, summary] {
+        let support = db.memory_support(key)?;
+        assert_eq!(support.len(), 2);
+        assert!(
+            support
+                .iter()
+                .all(|s| !s.live && pinned.iter().any(|p| p.occurrence == s.occurrence))
+        );
+    }
     db.connection().execute_batch(
         "DROP VIEW supported_memory; CREATE VIEW supported_memory AS SELECT * FROM memory;",
     )?;
@@ -123,7 +138,7 @@ fn migration_preserves_review_history_and_does_not_guess_unknown_origins() -> Re
     let project = temp.path().canonicalize()?;
     let path = project.join("old.db");
     let old = memora::storage::open(&path)?;
-    old.execute_batch(include_str!("../crates/memory/src/schema.sql"))?;
+    old.execute_batch(include_str!("fixtures/memory_legacy.sql"))?;
     for (id, state) in [
         (1, "pending"),
         (2, "active"),
@@ -207,6 +222,15 @@ fn migration_preserves_review_history_and_does_not_guess_unknown_origins() -> Re
         assert_eq!(db.explain(5, 3)?.memory.state, State::Active);
         assert_eq!(db.source_refs(1)?.len(), 1);
         assert!(db.source_refs(4)?.is_empty());
+        let legacy = db.memory_support(4)?;
+        assert_eq!(legacy.len(), 1);
+        assert!(legacy[0].occurrence < 0);
+        assert_eq!(legacy[0].path, "AGENTS.md");
+        let other = tempfile::tempdir()?;
+        let other_store = MemoryStore::open(&path, other.path())?;
+        for id in [1, 2, 4, 5] {
+            assert!(other_store.memory_support(id)?.is_empty());
+        }
         assert_eq!(
             db.connection()
                 .query_row("SELECT count(*) FROM legacy_observation_map", [], |r| r

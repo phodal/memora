@@ -3,6 +3,7 @@
 #[cfg(feature = "code")]
 pub mod budget;
 mod context;
+pub mod contract;
 pub mod evidence;
 mod pack;
 mod passages;
@@ -15,8 +16,7 @@ pub mod session;
 use anyhow::{Result, ensure};
 pub use context::{MemoryExcerpt, MemoryRecallResult, RecallDemotion};
 // Compatibility names for the original memory-only API.
-pub use MemoryRecallRequest as ContextRequest;
-pub use MemoryRecallResult as Context;
+pub use contract::{ContextResult as Context, RetrievalRequest as ContextRequest};
 pub use memora_memory::{Applicability, CheckedLocus, MemoryApplicability};
 use memora_memory::{Memory, State};
 pub use pack::{COMPACT_PACK_SCHEMA, ContextPack, MemoryProvenance, PackFormat, PackRequest};
@@ -24,6 +24,9 @@ use rusqlite::Connection;
 use serde::Serialize;
 use std::collections::HashMap;
 
+pub use contract::{ContextResult, HandoffSnapshot, RetrievalRequest};
+#[cfg(feature = "code")]
+pub use contract::{EvidenceCandidate, ProviderResult};
 pub use memora_memory::MemoryRecallRequest;
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]

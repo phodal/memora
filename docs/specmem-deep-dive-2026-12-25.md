@@ -52,7 +52,7 @@
 
 ### 2. Memora 的代码锚点比 SpecMem 摘录描述的检查粒度更细
 
-`crates/memory/src/locus.rs` 和 `schema.sql` 保存路径、stable ID、符号名、body hash、文件摘要和签名。`crates/code/src/drift.rs` 会检查实际工作树，并通过 CodeIndex 查找符号移动、重命名和变化。
+`crates/memory/src/locus.rs` 和 `schema_core.sql` 保存路径、stable ID、符号名、body hash、文件摘要和签名。`crates/code/src/drift.rs` 会检查实际工作树，并通过 CodeIndex 查找符号移动、重命名和变化。
 
 这比整模块 AST 能少挡住同文件无关函数变化。不过，函数体 hash 匹配仍不证明其外部依赖保持不变。函数引用的全局配置、类型语义、被调函数或导入契约变化时，现有单 locus 检查可能仍然过于乐观。
 

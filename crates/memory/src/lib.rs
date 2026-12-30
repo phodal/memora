@@ -9,7 +9,9 @@ mod locus;
 pub mod passage;
 pub mod repository;
 pub mod retrieval;
+mod schema;
 pub mod shared;
+mod support;
 pub use retrieval::MemoryRecallRequest;
 pub mod store;
 mod strength;
@@ -23,6 +25,7 @@ pub use locus::CodeLocus;
 pub use memora_source as source;
 pub use store::MemoryStore;
 pub use strength::Strength;
+pub use support::MemorySupport;
 pub use vitality::{VitalityReceipt, VitalityStats};
 #[cfg(feature = "local-model")]
 pub mod embedding;

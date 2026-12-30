@@ -31,7 +31,7 @@
 | 现有路径 | 具体耦合 | 调整 |
 |---|---|---|
 | [collect.rs](../crates/memory/src/collect.rs) 原有的 `ingest → observe`、[store.rs](../crates/memory/src/store.rs) 的 `insert` | 扫描先推断记忆类型，构造 `Proposal`，写入 memory、terms、audit，再挂 evidence | 提取输入解析与来源同步。仅在明确提议或整理时进入 Memory |
-| [schema.sql](../crates/memory/src/schema.sql)、[session.rs](../crates/context/src/session.rs) | 正文在 memory，同文可共用 ID。会话窗口却需要独立的 `e.rowid`、角色和位置 | 记录身份与记忆 ID 分离，重复发言保留各自位置 |
+| [schema.rs](../crates/memory/src/schema.rs)、[session.rs](../crates/context/src/session.rs) | 正文在 memory，同文可共用 ID。会话窗口却需要独立的 `e.rowid`、角色和位置 | 记录身份与记忆 ID 分离，重复发言保留各自位置 |
 | [reflection.rs](../crates/memory/src/reflection.rs)、[distill.rs](../crates/runtime/src/distill.rs) | 整理从 memory 与 evidence 联表取原文。自动模式提炼还依赖 checkpoint、代码位点及已批准记忆 | 前者消费经过授权的来源片段，后者保留各类依据及原有复核规则 |
 | [context/lib.rs](../crates/context/src/lib.rs)、[context.rs](../crates/context/src/context.rs) | `ContextRequest → Context` 主要表达记忆候选、段落、字节数与扣留情况 | 命名为 `MemoryRecallRequest → MemoryRecallResult`，与跨来源结果分开 |
 | [task.rs](../crates/runtime/src/task.rs)、[task_evidence.rs](../crates/runtime/src/task_evidence.rs)、[pack.rs](../crates/context/src/pack.rs) | 传统任务、显式多源任务、领域知识包分别做选择和装配。显式路径在分派前就打开 Git | 复用显式路径的计划、覆盖统计、预算与交付前复核，按输入需求打开资源 |

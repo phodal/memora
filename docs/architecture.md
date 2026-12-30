@@ -286,7 +286,7 @@ macOS 主进程请求 Metal 卸载。在至少 8 个 CPU 核心的 Apple Silicon
 
 ## 记忆模型与治理
 
-[来源表](../crates/source/src/schema.sql)、[记忆表](../crates/memory/src/schema.sql) 和[支持关系与兼容视图](../crates/memory/src/sources.sql) 共同定义持久化契约。
+[来源表](../crates/source/src/schema.sql)、[记忆表](../crates/memory/src/schema.rs) 和[支持关系与兼容视图](../crates/memory/src/sources.sql) 共同定义持久化契约。
 
 | 对象 | 责任 |
 |---|---|

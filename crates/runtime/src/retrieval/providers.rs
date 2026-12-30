@@ -4,7 +4,7 @@
 use crate::MemoraService;
 use anyhow::Result;
 #[cfg(feature = "code")]
-use memora_context::ContextRequest;
+use memora_context::RetrievalRequest;
 use memora_context::{
     PackRequest,
     session::{SessionHit, SessionQuery},
@@ -58,7 +58,7 @@ impl EvidenceProvider<MemoraService> for ApprovedMemoryProvider {
         q: Self::Query<'_>,
         now: i64,
     ) -> Result<Self::Output> {
-        let mut request = ContextRequest::new(q.query, q.budget_bytes);
+        let mut request = RetrievalRequest::new(q.query, q.budget_bytes);
         request.files = q.files.to_vec();
         request.symbols = q.symbols.to_vec();
         let (recall, records) = service.deliver_with_sources(&request, now)?;

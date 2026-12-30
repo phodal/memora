@@ -147,7 +147,7 @@ impl MemoryStore {
     }
     pub fn database(path: impl AsRef<Path>) -> Result<Connection> {
         let mut db = memora_storage::open(path)?;
-        memora_storage::apply_sql(&db, include_str!("schema.sql"))?;
+        memora_storage::apply_sql(&db, crate::schema::ALL)?;
         // Install views, compatibility triggers and the backfill as one unit.
         // Avoid taking a write lock to recreate views on every subsequent open.
         if !crate::collect::installed(&db)? {
@@ -485,8 +485,11 @@ impl MemoryStore {
             }
             Err(error) => return Err(error),
         };
-        let evidence=self.db.prepare("SELECT agent,path,position,role,event_time,hash,live FROM support_evidence WHERE owner=?1 ORDER BY agent,path,position")?
-            .query_map([id],|r|Ok(Evidence{agent:r.get(0)?,path:r.get(1)?,position:r.get(2)?,role:r.get(3)?,event_time:r.get(4)?,hash:r.get(5)?,live:r.get(6)?}))?.collect::<rusqlite::Result<_>>()?;
+        let evidence = self
+            .memory_support(id)?
+            .into_iter()
+            .map(Evidence::from)
+            .collect();
         let audit = self
             .db
             .prepare("SELECT at,actor,action FROM audit WHERE memory_id=? ORDER BY rowid")?
