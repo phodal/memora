@@ -131,6 +131,8 @@ impl Server {
 #[serde(deny_unknown_fields)]
 struct CompactQuery {
     query: String,
+    /// Opt into extra same-file windows with this source byte limit (1024–24576). Omit for compact excerpts (8192 bytes).
+    source_bytes: Option<usize>,
 }
 
 #[tool_router(router = compact_router)]
@@ -142,7 +144,14 @@ impl Server {
     )]
     fn compact_context(&self, Parameters(p): Parameters<CompactQuery>) -> Reply {
         let cache = self.code.as_ref().ok_or("code context disabled")?;
-        self.call(|db| db.engine().code_index().with_cache(cache).context(&p.query))
+        self.call(|db| {
+            let engine = db.engine();
+            let index = engine.code_index().with_cache(cache);
+            match p.source_bytes {
+                Some(bytes) => index.context_with_budget(&p.query, bytes),
+                None => index.context(&p.query),
+            }
+        })
     }
 }
 

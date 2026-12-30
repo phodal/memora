@@ -332,7 +332,7 @@ def run(binary, root, server=None):
         def code_only(catalog, call, find):
             tools = catalog()
             assert set(tools) == {"code.context", "code.def", "code.search"}
-            assert set(tools["code.context"]["properties"]) == {"query"}
+            assert set(tools["code.context"]["properties"]) == {"query", "source_bytes"}
             # Replay common client mistakes. The minimal example in the error
             # should parse and recover on this same code-only connection.
             for name, bad, field, group in (
@@ -356,17 +356,22 @@ def run(binary, root, server=None):
             for disabled in ("memory.list", "tool.search", "code.read", "handoff.list", "graph.path"):
                 denied = call(disabled)
                 assert "code" in denied or denied.get("isError"), denied
-            def context(query):
-                reply = call("code.context", query=query)
+            def context(query, **options):
+                reply = call("code.context", query=query, **options)
                 assert not reply.get("isError"), reply
                 data = json.loads(reply["content"][0]["text"])
                 groups = ("targets", "related_definitions", "relevant_tests")
                 excerpts = [item for key in groups for item in data[key]]
-                assert sum(len(item["snippet"].encode()) for item in excerpts) <= 8192
+                assert sum(len(item["snippet"].encode()) for item in excerpts) <= options.get("source_bytes", 8192)
                 for item in excerpts:
                     lines = (fixture / item["path"]).read_text().splitlines()
                     assert item["snippet"].splitlines() == lines[item["start"]-1:item["end"]]
                 return data
+
+            for limit in [0, 1023, 24577]:
+                assert call("code.context", query="applyLedgerStep", source_bytes=limit)["isError"]
+            for limit in [1024, 8192, 24576]:
+                assert context("applyLedgerStep", source_bytes=limit)["targets"]
 
             # A long symbol should expose exactly the holes around the returned
             # lines, including the gap following a separately shown opening.

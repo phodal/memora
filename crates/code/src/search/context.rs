@@ -6,7 +6,8 @@ use rusqlite::params;
 use serde::Serialize;
 use std::{collections::HashSet, path::Path};
 
-const MAX_SOURCE_BYTES: usize = 8192;
+const DEFAULT_SOURCE_BYTES: usize = 8192;
+const MAX_SOURCE_BYTES: usize = 24576;
 const MAX_EXCERPT_BYTES: usize = 3072;
 
 #[derive(Serialize, Debug)]
@@ -67,8 +68,26 @@ impl super::Hit {
 impl CodeIndex<'_> {
     /// Return a small evidence set, without exposing the ranking graph or history.
     pub fn context(&self, query: &str) -> Result<CodeContext> {
+        self.collect_context(query, DEFAULT_SOURCE_BYTES, false)
+    }
+
+    /// Opt into secondary evidence windows and an explicit total source budget.
+    pub fn context_with_budget(&self, query: &str, source_bytes: usize) -> Result<CodeContext> {
+        anyhow::ensure!(
+            (1024..=MAX_SOURCE_BYTES).contains(&source_bytes),
+            "source_bytes must be between 1024 and 24576"
+        );
+        self.collect_context(query, source_bytes, true)
+    }
+
+    fn collect_context(
+        &self,
+        query: &str,
+        source_bytes: usize,
+        expand: bool,
+    ) -> Result<CodeContext> {
         anyhow::ensure!(!sensitive(query), "sensitive query");
-        let mut results = self.search(query, 12, true, &[])?;
+        let (mut results, prompt, ranked_files) = self.compact_candidates(query)?;
         results.prefer_source(query);
         let mut out = CodeContext {
             targets: vec![],
@@ -99,14 +118,17 @@ impl CodeIndex<'_> {
                     .any(|word| identifiers.contains(word))
         };
         let mut seen = HashSet::new();
-        let mut remaining = MAX_SOURCE_BYTES;
+        let mut remaining = source_bytes;
+        let normalized = super::terms(&prompt);
+        let terms: HashSet<_> = super::query_terms(&normalized).take(64).collect();
+        let mut windows = Vec::new();
         if !results.hits.iter().any(|h| {
             crate::navigation::test_file(&h.location.path)
                 && (matches_test(&h.location.name) || matches_test(&h.snippet))
         }) && let Some(test) = crate::navigation::test_excerpt(self, query)?
             && matches_test(&test.snippet)
         {
-            if test.snippet.len() <= MAX_EXCERPT_BYTES {
+            if test.snippet.len() <= MAX_EXCERPT_BYTES.min(remaining) {
                 remaining -= test.snippet.len();
                 out.relevant_tests.push(test);
             } else {
@@ -152,7 +174,11 @@ impl CodeIndex<'_> {
                 snippet: hit.snippet,
                 omitted_ranges: Vec::new(),
             };
-            let limit = MAX_EXCERPT_BYTES.min(remaining);
+            let limit = if ranked_files && !test {
+                MAX_EXCERPT_BYTES.min(remaining / (4 - out.targets.len()))
+            } else {
+                MAX_EXCERPT_BYTES.min(remaining)
+            };
             let display_source = source.as_deref().map(crate::navigation::redact_source);
             let lines: Vec<_> = display_source
                 .as_deref()
@@ -187,6 +213,19 @@ impl CodeIndex<'_> {
                         out.truncated = true;
                         continue;
                     }
+                    let excerpt = &lines[item.start - 1..item.end];
+                    if (expand || ranked_files)
+                        && excerpt.iter().map(|l| l.len() + 1).sum::<usize>() > limit + 1
+                    {
+                        // Retain the strongest matching complete lines, never half a line.
+                        let Some((lo, hi, _)) = best_window(excerpt, &terms, limit) else {
+                            out.truncated = true;
+                            continue;
+                        };
+                        item.end = item.start + hi - 1;
+                        item.start += lo;
+                        out.truncated = true;
+                    }
                     item.snippet = lines[item.start - 1..item.end].join("\n");
                 }
                 if loc.end <= lines.len() {
@@ -210,6 +249,30 @@ impl CodeIndex<'_> {
             };
             if covered.start() == &1 && *covered.end() >= lines.len() {
                 continue;
+            }
+            // The primary rank is file-diverse. Queue disjoint evidence only
+            // from the same digest-checked, admissible, redacted snapshot.
+            if expand && terms.len() >= 2 && remaining >= 256 && src.len() <= 512 * 1024 {
+                let before = *covered.start() - 1;
+                let after = *covered.end();
+                for (offset, region) in [(0, &lines[..before]), (after, &lines[after..])] {
+                    if let Some((lo, hi, score)) = best_window(region, &terms, 1280)
+                        && score.0 >= 2
+                    {
+                        windows.push((
+                            score,
+                            ContextExcerpt {
+                                rank: index + 1,
+                                path: path.clone(),
+                                name: String::new(),
+                                start: offset + lo + 1,
+                                end: offset + hi,
+                                snippet: region[lo..hi].join("\n"),
+                                omitted_ranges: Vec::new(),
+                            },
+                        ));
+                    }
+                }
             }
             // A guard may be ranked highly while the requested concrete
             // definitions live further down in the same file.
@@ -251,8 +314,85 @@ impl CodeIndex<'_> {
                 });
             }
         }
+        windows.sort_by_key(|(score, item)| (std::cmp::Reverse(*score), item.rank));
+        for (_, item) in windows {
+            if out
+                .related_definitions
+                .iter()
+                .any(|d| d.path == item.path && d.start <= item.end && item.start <= d.end)
+            {
+                continue;
+            }
+            if item.snippet.len() > remaining || sensitive(&item.snippet) {
+                out.truncated = true;
+                continue;
+            }
+            remaining -= item.snippet.len();
+            out.targets.push(item);
+        }
         Ok(out)
     }
+}
+
+// Prefer local co-occurrence to repeated mentions of one identifier.
+// Ranges are zero-based and half-open until serialized as source coordinates.
+fn best_window(
+    lines: &[&str],
+    terms: &HashSet<&str>,
+    budget: usize,
+) -> Option<(usize, usize, (u32, u32))> {
+    if terms.is_empty() || budget == 0 {
+        return None;
+    }
+    let mut words: Vec<_> = terms.iter().copied().collect();
+    words.sort_unstable();
+    let masks: Vec<u64> = lines
+        .iter()
+        .map(|line| {
+            let mut mask = 0;
+            if line.len() <= budget {
+                for word in super::query_terms(&super::terms(line)) {
+                    if let Ok(bit) = words.binary_search(&word) {
+                        mask |= 1u64 << bit;
+                    }
+                }
+            }
+            mask
+        })
+        .collect();
+    let mut best = None;
+    let mut high = (0, 0);
+    for (i, &mask) in masks.iter().enumerate() {
+        if mask == 0 {
+            continue;
+        }
+        let (mut lo, mut hi) = (i, i + 1);
+        let mut left = budget - lines[i].len();
+        let mut union = mask;
+        // Include nearby guards, arguments and outcomes. Bound work even
+        // for very short lines and do not cross an oversized line.
+        for n in 1..=12 {
+            if let Some(j) = i.checked_sub(n)
+                && j + 1 == lo
+                && lines[j].len() < left
+            {
+                lo = j;
+                left -= lines[j].len() + 1;
+                union |= masks[j];
+            }
+            if i + n == hi && hi < lines.len() && lines[hi].len() < left {
+                left -= lines[hi].len() + 1;
+                union |= masks[hi];
+                hi += 1;
+            }
+        }
+        let score = (union.count_ones(), mask.count_ones());
+        if score > high {
+            best = Some((lo, hi, score));
+            high = score;
+        }
+    }
+    best
 }
 
 #[cfg(test)]

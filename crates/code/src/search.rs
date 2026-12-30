@@ -2,6 +2,7 @@ mod behavior;
 mod bilingual;
 mod companions;
 mod context;
+mod context_files;
 pub use context::{CodeContext, ContextExcerpt};
 mod aggregate;
 #[cfg(feature = "local-model")]
