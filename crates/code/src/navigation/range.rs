@@ -109,7 +109,13 @@ pub(super) fn assemble(
             let normalized = terms(line);
             let hits = wanted
                 .iter()
-                .filter(|word| normalized.split_whitespace().any(|w| w == **word))
+                .filter(|word| {
+                    normalized.split_whitespace().any(|w| {
+                        w == **word
+                            || (w.len() >= 4 && w.starts_with(**word))
+                            || (**word).len() >= 4 && (**word).starts_with(w)
+                    })
+                })
                 .count();
             let structural = [
                 "if ", "if(", "match ", "switch ", "case ", "guard ", "elif ", "unless ",
