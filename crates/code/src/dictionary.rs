@@ -73,19 +73,20 @@ fn domain_aliases(q: &str) -> impl Iterator<Item = &'static str> {
         ("限制", &["limit", "bound", "maximum", "minimum"][..]),
         ("动画", &["animation", "animate", "transition"][..]),
         ("渐变", &["gradient", "transition", "fade"][..]),
-        ("颜色", &["color", "colour", "ink"][..]),
+        ("颜色", &["color", "colour"][..]),
         ("曲线", &["curve", "path", "arc"][..]),
         ("弯道", &["bend", "curve", "arc", "length"][..]),
         ("悬浮", &["hover", "mouseover", "pointer"][..]),
         ("排序选项", &["sort", "sorting", "option"][..]),
         ("层级深度", &["hierarchy", "depth", "nested"][..]),
-        ("图标", &["icon", "edit"][..]),
+        ("图标设置为", &["icon", "set", "edit"][..]),
+        ("图标", &["icon"][..]),
         ("改变", &["change", "update", "assign", "mutate"][..]),
         ("错误处理", &["error", "handling", "failure"][..]),
         ("响应状态码", &["response", "status", "code"][..]),
         ("成功状态", &["success", "ok", "status"][..]),
         ("峰值", &["peak"][..]),
-        ("清晰", &["clear"][..]),
+        ("清除", &["clear", "clearance"][..]),
         ("服务", &["service", "server"][..]),
         ("队列", &["queue", "queued", "enqueue", "dequeue"][..]),
         ("排队", &["queue", "queued", "pending"][..]),
@@ -225,6 +226,7 @@ mod tests {
             ("页面出现渐变的颜色动画", ["gradient", "color", "animation"]),
             ("鼠标悬浮在排序选项上", ["hover", "sort", "option"]),
             ("检查层级深度是否超过限制", ["hierarchy", "depth", "limit"]),
+            ("工具图标设置为 EDIT", ["icon", "set", "edit"]),
             (
                 "响应状态码不是成功时的错误处理",
                 ["response", "status", "error"],
@@ -239,5 +241,7 @@ mod tests {
                 );
             }
         }
+        let color = translate("颜色", true).prompt("颜色");
+        assert!(!color.split_whitespace().any(|term| term == "ink"));
     }
 }
