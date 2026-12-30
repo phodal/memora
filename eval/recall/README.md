@@ -6,7 +6,8 @@
 
 固定回归门槛由 [`check_gate.py`](check_gate.py) 执行。它同时约束文件
 Hit@1、Hit@3、Hit@5、MRR@5 和符号前 8、前 12 的最低值，避免文件数量
-增加时关键行覆盖率下降。重算汇总后运行：
+增加时关键行覆盖率下降。它还会读取逐题结果，要求 `current` 相对
+`previous` 在文件前五和符号前十二上都不能出现命中回退。重算汇总后运行：
 
 ```sh
 python3 eval/recall/check_gate.py
