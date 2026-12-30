@@ -25,7 +25,7 @@ def check(condition, message):
 
 def check_notices():
     license_text = Path("LICENSE").read_text(encoding="utf-8")
-    for resource in ("crates/code/data/query-grammar.tsv", "crates/code/data/function-words.txt",
+    for resource in ("crates/code/data/software-terms.tsv", "crates/code/data/query-grammar.tsv", "crates/code/data/function-words.txt",
                      "crates/code/data/finite-verbs.txt", "crates/runtime/data/task-roles.tsv"):
         check(Path(resource).is_file() and resource in license_text, f"Missing notice for {resource}")
     check("https://creativecommons.org/licenses/by-sa/4.0/" in license_text,

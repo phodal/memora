@@ -7,14 +7,15 @@ use std::{
     path::Path,
 };
 
+const SHALLOW_SYMBOLS: usize = 12;
+const CANDIDATE_SYMBOLS: usize = 48;
+
 struct File {
     hit: usize,
     body: u64,
     path: u64,
     leaf: u64,
     window: u64,
-    start: usize,
-    end: usize,
 }
 
 fn root(word: &str) -> &str {
@@ -38,14 +39,12 @@ impl Vocabulary<'_> {
 
 // One vote per term regardless of how many methods or repeated literals
 // mention it. Keep the densest local block as a separate signal.
-fn scan(src: &str, words: &Vocabulary<'_>) -> (u64, u64, usize, usize) {
+fn scan(src: &str, words: &Vocabulary<'_>) -> (u64, u64) {
     let mut total = 0;
     let mut best = 0u64;
-    let mut start = 0;
-    let mut end = 0;
     let mut window = std::collections::VecDeque::new();
     let mut bytes = 0;
-    for (i, line) in src.lines().enumerate() {
+    for line in src.lines() {
         if line.len() > 1536 {
             window.clear();
             bytes = 0;
@@ -62,12 +61,18 @@ fn scan(src: &str, words: &Vocabulary<'_>) -> (u64, u64, usize, usize) {
             let union = window.iter().fold(0u64, |m, (v, _)| m | v);
             if union.count_ones() > best.count_ones() {
                 best = union;
-                start = i + 2 - window.len();
-                end = i + 1;
             }
         }
     }
-    (total, best, start, end)
+    (total, best)
+}
+
+// Long Han questions can fill a 64-bit mask before any translated term
+// appears. Give identifier parts and lexical translations first choice.
+pub(super) fn context_terms(normalized: &str) -> impl Iterator<Item = &str> {
+    query_terms(normalized)
+        .filter(|w| w.is_ascii())
+        .chain(query_terms(normalized).filter(|w| !w.is_ascii()))
 }
 
 impl CodeIndex<'_> {
@@ -80,16 +85,20 @@ impl CodeIndex<'_> {
             && (task.chars().any(super::han)
                 || (!literal::identifier(task) && query_terms(&terms(task)).take(3).count() >= 3));
         if !prose {
-            return Ok((self.search(raw, 12, true, &[])?, raw.to_owned(), false));
+            return Ok((
+                self.search(raw, SHALLOW_SYMBOLS, true, &[])?,
+                raw.to_owned(),
+                false,
+            ));
         }
-        let (mut result, prompt) = self.evidence_search(raw, 48, true)?;
+        let (mut result, prompt) = self.evidence_search(raw, CANDIDATE_SYMBOLS, true)?;
         if result.literal_only || result.semantic {
-            result.hits.truncate(12);
+            result.hits.truncate(SHALLOW_SYMBOLS);
             return Ok((result, prompt, false));
         }
         let normalized = terms(&prompt);
         let mut words = Vocabulary(HashMap::new());
-        for word in query_terms(&normalized).map(root) {
+        for word in context_terms(&normalized).map(root) {
             let n = words.0.len();
             if n == 64 {
                 break;
@@ -99,6 +108,13 @@ impl CodeIndex<'_> {
         if words.0.len() < 2 {
             return Ok((result, prompt, false));
         }
+        // Preserve a literal compound in the task even when a large file
+        // matches more translated words. Only verified source can vote.
+        let identifiers: HashSet<_> = task
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|word| super::compound_identifier(word))
+            .collect();
+        let mut exact = HashSet::new();
         let mut files = Vec::new();
         let mut seen = HashSet::new();
         let mut remaining = 3 * 1024 * 1024;
@@ -124,7 +140,15 @@ impl CodeIndex<'_> {
             }
             remaining -= src.len();
             let text = crate::navigation::redact_source(&src);
-            let (body, window, start, end) = scan(&text, &words);
+            if prompt != task
+                && !identifiers.is_empty()
+                && text
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|token| identifiers.contains(token))
+            {
+                exact.insert(i);
+            }
+            let (body, window) = scan(&text, &words);
             let leaf = Path::new(path)
                 .file_stem()
                 .and_then(|p| p.to_str())
@@ -133,8 +157,6 @@ impl CodeIndex<'_> {
                 hit: i,
                 body,
                 window,
-                start,
-                end,
                 path: words.mask(path),
                 leaf: words.mask(leaf),
             });
@@ -156,29 +178,20 @@ impl CodeIndex<'_> {
             sum
         };
         let mut scores = vec![0.; result.hits.len()];
-        // Reserve half the page for the original symbol leaders. Broad
-        // controller files can otherwise win merely by covering more words.
-        let pinned: Vec<_> = files.iter().take(2).map(|f| f.hit).collect();
+        // Protect distinct leaders from the shallow symbol page. Leave at
+        // least one slot for a file with stronger evidence deeper in the list.
+        let pinned: Vec<_> = files
+            .iter()
+            .take_while(|f| f.hit < SHALLOW_SYMBOLS)
+            .take(super::context::TARGET_FILES - 1)
+            .map(|f| f.hit)
+            .collect();
         for f in files {
-            let h = &mut result.hits[f.hit];
             let prior = 1. / (1. + f.hit as f64).sqrt();
             scores[f.hit] = 0.5 * support(f.body | f.path)
                 + support(f.window)
                 + 1.5 * support(f.leaf)
                 + 5. * prior;
-            // Prefer an actual operation to a weak declaration. A synthetic
-            // span has no symbol name and cannot claim the original range.
-            if f.window.count_ones() >= 3
-                && f.window.count_ones() > words.mask(&h.snippet).count_ones() + 1
-                && h.identifier.is_none()
-            {
-                h.location.name.clear();
-                h.location.kind = "text".into();
-                h.location.start = f.start;
-                h.location.end = f.end;
-                h.snippet_start = f.start;
-                h.snippet_end = f.end;
-            }
         }
         let mut order: Vec<_> = result.hits.drain(..).enumerate().collect();
         order.sort_by(|(i, _), (j, _)| {
@@ -186,6 +199,7 @@ impl CodeIndex<'_> {
                 |idx: &usize| pinned.iter().position(|p| p == idx).unwrap_or(pinned.len());
             priority(i)
                 .cmp(&priority(j))
+                .then_with(|| exact.contains(j).cmp(&exact.contains(i)))
                 .then_with(|| scores[*j].total_cmp(&scores[*i]))
         });
         result.hits = order.into_iter().map(|(_, h)| h).collect();

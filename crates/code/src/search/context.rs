@@ -6,6 +6,7 @@ use rusqlite::params;
 use serde::Serialize;
 use std::{collections::HashSet, path::Path};
 
+pub(super) const TARGET_FILES: usize = 4;
 const DEFAULT_SOURCE_BYTES: usize = 8192;
 const MAX_SOURCE_BYTES: usize = 24576;
 const MAX_EXCERPT_BYTES: usize = 3072;
@@ -120,7 +121,13 @@ impl CodeIndex<'_> {
         let mut seen = HashSet::new();
         let mut remaining = source_bytes;
         let normalized = super::terms(&prompt);
-        let terms: HashSet<_> = super::query_terms(&normalized).take(64).collect();
+        let mut terms = HashSet::new();
+        for word in super::context_files::context_terms(&normalized) {
+            terms.insert(word);
+            if terms.len() == 64 {
+                break;
+            }
+        }
         let mut windows = Vec::new();
         if !results.hits.iter().any(|h| {
             crate::navigation::test_file(&h.location.path)
@@ -145,7 +152,9 @@ impl CodeIndex<'_> {
             {
                 continue;
             }
-            if (test && !out.relevant_tests.is_empty()) || (!test && out.targets.len() >= 4) {
+            if (test && !out.relevant_tests.is_empty())
+                || (!test && out.targets.len() >= TARGET_FILES)
+            {
                 out.truncated = true;
                 continue;
             }
@@ -175,7 +184,7 @@ impl CodeIndex<'_> {
                 omitted_ranges: Vec::new(),
             };
             let limit = if ranked_files && !test {
-                MAX_EXCERPT_BYTES.min(remaining / (4 - out.targets.len()))
+                MAX_EXCERPT_BYTES.min(remaining / (TARGET_FILES - out.targets.len()))
             } else {
                 MAX_EXCERPT_BYTES.min(remaining)
             };
@@ -200,11 +209,12 @@ impl CodeIndex<'_> {
                         && loc.start <= item.start
                         && item.end <= loc.end
                         && loc.end <= lines.len()
-                        && lines[loc.start - 1..loc.end]
-                            .iter()
-                            .map(|line| line.len() + 1)
-                            .sum::<usize>()
-                            <= limit + 1
+                        && ((ranked_files && src.len() <= 512 * 1024)
+                            || lines[loc.start - 1..loc.end]
+                                .iter()
+                                .map(|line| line.len() + 1)
+                                .sum::<usize>()
+                                <= limit + 1)
                     {
                         item.start = loc.start;
                         item.end = loc.end;
@@ -218,12 +228,19 @@ impl CodeIndex<'_> {
                         && excerpt.iter().map(|l| l.len() + 1).sum::<usize>() > limit + 1
                     {
                         // Retain the strongest matching complete lines, never half a line.
-                        let Some((lo, hi, _)) = best_window(excerpt, &terms, limit) else {
+                        if let Some((lo, hi, _)) = best_window(excerpt, &terms, limit) {
+                            item.end = item.start + hi - 1;
+                            item.start += lo;
+                        } else if hit.snippet_start > 0
+                            && hit.snippet_end <= lines.len()
+                            && hit.snippet_start <= hit.snippet_end
+                        {
+                            item.start = hit.snippet_start;
+                            item.end = hit.snippet_end;
+                        } else {
                             out.truncated = true;
                             continue;
-                        };
-                        item.end = item.start + hi - 1;
-                        item.start += lo;
+                        }
                         out.truncated = true;
                     }
                     item.snippet = lines[item.start - 1..item.end].join("\n");
@@ -252,7 +269,11 @@ impl CodeIndex<'_> {
             }
             // The primary rank is file-diverse. Queue disjoint evidence only
             // from the same digest-checked, admissible, redacted snapshot.
-            if expand && terms.len() >= 2 && remaining >= 256 && src.len() <= 512 * 1024 {
+            if (expand || ranked_files)
+                && terms.len() >= 2
+                && remaining >= 256
+                && src.len() <= 512 * 1024
+            {
                 let before = *covered.start() - 1;
                 let after = *covered.end();
                 for (offset, region) in [(0, &lines[..before]), (after, &lines[after..])] {
@@ -315,13 +336,24 @@ impl CodeIndex<'_> {
             }
         }
         windows.sort_by_key(|(score, item)| (std::cmp::Reverse(*score), item.rank));
-        for (_, item) in windows {
+        for (_, mut item) in windows {
             if out
                 .related_definitions
                 .iter()
                 .any(|d| d.path == item.path && d.start <= item.end && item.start <= d.end)
             {
                 continue;
+            }
+            if ranked_files && item.snippet.len() > remaining && remaining >= 256 {
+                let region: Vec<_> = item.snippet.split('\n').collect();
+                if let Some((lo, hi, score)) = best_window(&region, &terms, remaining)
+                    && score.0 >= 2
+                {
+                    item.end = item.start + hi - 1;
+                    item.start += lo;
+                    item.snippet = region[lo..hi].join("\n");
+                    out.truncated = true;
+                }
             }
             if item.snippet.len() > remaining || sensitive(&item.snippet) {
                 out.truncated = true;
@@ -332,6 +364,15 @@ impl CodeIndex<'_> {
         }
         Ok(out)
     }
+}
+
+fn guard(line: &str) -> bool {
+    let text = line.trim_start();
+    [
+        "if ", "if(", "case ", "match ", "guard ", "switch ", "elif ",
+    ]
+    .iter()
+    .any(|prefix| text.starts_with(prefix))
 }
 
 // Prefer local co-occurrence to repeated mentions of one identifier.
@@ -386,7 +427,13 @@ fn best_window(
                 hi += 1;
             }
         }
-        let score = (union.count_ones(), mask.count_ones());
+        let text = lines[i].trim_start();
+        let guard = guard(text);
+        let effect = text.contains(" = ") || text.contains(".push(") || text.starts_with("return ");
+        let score = (
+            union.count_ones() + u32::from(guard && mask.count_ones() >= 2),
+            mask.count_ones() * 4 + 2 * u32::from(guard) + u32::from(effect),
+        );
         if score > high {
             best = Some((lo, hi, score));
             high = score;

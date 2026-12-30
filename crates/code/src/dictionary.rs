@@ -31,6 +31,7 @@ pub(crate) fn senses(word: &str) -> impl Iterator<Item = &'static str> {
 #[derive(Default)]
 pub(crate) struct Translation {
     pub branch: Option<String>,
+    pub general: Option<String>,
     extra: String,
 }
 
@@ -48,43 +49,89 @@ pub(crate) fn translate(q: &str, dense: bool) -> Translation {
     match std::env::var("MEMORA_CODE_DICTIONARY").as_deref() {
         Ok("0") => Translation::default(),
         Ok("1") => lookup(q),
-        _ if dense => Translation::default(),
+        _ if dense => domain_lookup(q),
         _ => lookup(q),
     }
 }
 
 // Runs are already split on non-Han code points. Each character accepted
 // by han() occupies exactly three UTF-8 bytes.
-fn longest(run: &str) -> Option<(&str, &'static str)> {
+fn longest_in<'a>(
+    run: &'a str,
+    dict: &HashMap<&str, &'static str>,
+) -> Option<(&'a str, &'static str)> {
     (2..=8.min(run.len() / 3)).rev().find_map(|n| {
         let term = &run[..3 * n];
-        FORWARD.get(term).map(|&entry| (term, entry))
+        dict.get(term).map(|&entry| (term, entry))
     })
+}
+
+// Generated from independent dictionary senses, without project or benchmark inputs.
+static SOFTWARE: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+    include_str!("../data/software-terms.tsv")
+        .lines()
+        .filter_map(|s| s.split_once('\t'))
+        .collect()
+});
+
+const MAX_GLOSSES: usize = 24;
+const DOMAIN_GLOSSES: usize = 16;
+
+fn glosses(q: &str, dict: &HashMap<&str, &'static str>, limit: usize) -> Vec<&'static str> {
+    let mut words = Vec::new();
+    for mut run in q.split(|c| !han(c)) {
+        while run.len() >= 6 {
+            let Some((term, entry)) = longest_in(run, dict) else {
+                run = &run[3..];
+                continue;
+            };
+            for word in entry.split_whitespace() {
+                if !words.contains(&word) && !crate::search::query(word).is_empty() {
+                    words.push(word);
+                    if words.len() == limit {
+                        return words;
+                    }
+                }
+            }
+            run = &run[term.len()..];
+        }
+    }
+    words
+}
+
+fn domain_words(q: &str) -> Vec<&'static str> {
+    glosses(q, &SOFTWARE, DOMAIN_GLOSSES)
+}
+
+fn domain_lookup(q: &str) -> Translation {
+    finish(q, domain_words(q))
 }
 
 fn lookup(q: &str) -> Translation {
     if !q.chars().any(han) {
         return Translation::default();
     }
-    let mut words = Vec::new();
-    for mut run in q.split(|c| !han(c)) {
-        // All characters accepted by han() are three-byte UTF-8.
-        while run.len() >= 6 && words.len() < 24 {
-            if let Some((term, en)) = longest(run) {
-                for word in en.split_whitespace() {
-                    if words.len() < 24
-                        && !words.contains(&word)
-                        && !crate::search::query(word).is_empty()
-                    {
-                        words.push(word);
-                    }
-                }
-                run = &run[term.len()..];
-            } else {
-                run = &run[3..];
-            }
+    let words = glosses(q, &FORWARD, MAX_GLOSSES);
+    let mut combined = domain_words(q);
+    if combined.is_empty() {
+        return finish(q, words);
+    }
+    for &word in &words {
+        if !combined.contains(&word) {
+            combined.push(word);
         }
     }
+    // Preserve the original lexical search when aliases would evict glosses.
+    let overflow = combined.len() > MAX_GLOSSES;
+    combined.truncate(MAX_GLOSSES);
+    let mut translation = finish(q, combined);
+    if overflow && translation.branch.is_some() {
+        translation.general = finish(q, words).branch;
+    }
+    translation
+}
+
+fn finish(q: &str, words: Vec<&str>) -> Translation {
     let extra = words.join(" ");
     if extra.is_empty() || q.len() + extra.len() + 1 > 4096 {
         return Translation::default();
@@ -101,6 +148,7 @@ fn lookup(q: &str) -> Translation {
     }
     Translation {
         branch: Some(branch),
+        general: None,
         extra,
     }
 }
@@ -119,7 +167,7 @@ pub(crate) fn local_forms(q: &str) -> std::collections::BTreeSet<&'static str> {
     }
     for mut run in q.split(|c| !han(c)) {
         while run.len() >= 6 && forms.len() < 24 {
-            let Some((term, entry)) = longest(run) else {
+            let Some((term, entry)) = longest_in(run, &FORWARD) else {
                 run = &run[3..];
                 continue;
             };
@@ -177,5 +225,44 @@ mod tests {
         assert!(lookup("SortKey::from_str").branch.is_none());
         assert!(lookup("龘龘").branch.is_none());
         assert!(lookup(&"排序".repeat(682)).branch.is_none());
+    }
+
+    #[test]
+    fn software_phrases_fill_missing_code_terms() {
+        let t = lookup("服务重启后有批次停在等待执行");
+        let prompt = t.prompt("服务重启后有批次停在等待执行");
+        for word in ["restart", "batch", "wait", "execute", "service"] {
+            assert!(prompt.split_whitespace().any(|term| term == word), "{word}");
+        }
+    }
+
+    #[test]
+    fn software_aliases_are_reserved_before_general_glosses() {
+        let query = "请检查系统在多种异常情况下服务重启后有批次停在等待执行";
+        let branch = lookup(query).branch.unwrap();
+        for word in ["restart", "batch", "wait", "execute", "service"] {
+            assert!(branch.split_whitespace().any(|term| term == word), "{word}");
+        }
+    }
+
+    #[test]
+    fn software_aliases_do_not_affect_latin_queries() {
+        assert!(lookup("restart service").branch.is_none());
+    }
+
+    #[test]
+    fn software_glosses_are_bounded_and_do_not_invent_action_names() {
+        let q = "图标设置为 DELETE，重启重启后重试回调";
+        let translation = domain_lookup(q);
+        let branch = translation.branch.unwrap();
+        let words: Vec<_> = branch.split_whitespace().collect();
+        assert!(words.contains(&"DELETE") && words.contains(&"icon"));
+        assert!(words.contains(&"callback") && words.contains(&"retry"));
+        assert!(!words.contains(&"edit"));
+        assert_eq!(words.iter().filter(|&&w| w == "restart").count(), 1);
+        assert_eq!(
+            domain_words(include_str!("../data/software-terms.tsv")).len(),
+            DOMAIN_GLOSSES
+        );
     }
 }

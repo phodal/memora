@@ -58,7 +58,7 @@ impl CodeIndex<'_> {
     /// file verification pass, never the allowlist from the previous request.
     /// Use the same single-pass BM25 ranking as the original query.
     pub fn expand_bilingual(&self, first: Results, text: &str, limit: usize) -> Result<Results> {
-        self.expand_branch(first, text, limit, None)
+        self.expand_branch(first, text, limit, None, 0)
     }
 
     fn expand_branch(
@@ -67,6 +67,7 @@ impl CodeIndex<'_> {
         text: &str,
         limit: usize,
         task: Option<&super::Query<'_>>,
+        reserve: usize,
     ) -> Result<Results> {
         let text = text.trim();
         ensure!(
@@ -85,7 +86,7 @@ impl CodeIndex<'_> {
         )?;
         timer.lap("query.expand.search", english.hits.len());
         ensure!(!english.literal_only, "index unavailable");
-        let fused = fuse(first, english, limit, task);
+        let fused = fuse(first, english, limit, task, reserve);
         timer.lap("query.expand.fuse", fused.hits.len());
         Ok(fused)
     }
@@ -106,7 +107,7 @@ impl CodeIndex<'_> {
             }
         }
         timer.lap("query.expand.verify", verified.checked.len());
-        let fused = fuse(original, translated, limit, None);
+        let fused = fuse(original, translated, limit, None, 0);
         timer.lap("query.expand.fuse", fused.hits.len());
         Ok(fused)
     }
@@ -117,6 +118,7 @@ fn fuse(
     mut translated: Results,
     limit: usize,
     task: Option<&super::Query<'_>>,
+    reserve: usize,
 ) -> Results {
     original.checked.extend(
         translated
@@ -146,7 +148,19 @@ fn fuse(
                 })
         })
     });
-    let paths = files(&original.hits, &translated.hits, pin)
+    let mut paths = files(&original.hits, &translated.hits, pin);
+    // A second glossary may add candidates without voting the first
+    // branch's leaders off the page. Paths already have one vote per file.
+    if reserve > 0 {
+        let leaders: Vec<_> = original
+            .hits
+            .iter()
+            .take(reserve)
+            .map(|h| h.location.path.as_str())
+            .collect();
+        paths.sort_by_key(|p| leaders.iter().position(|x| x == p).unwrap_or(reserve));
+    }
+    let paths = paths
         .into_iter()
         .take(5)
         .map(str::to_owned)
@@ -224,8 +238,16 @@ impl CodeIndex<'_> {
         let query = super::Query::parse(q);
         let q = query.retrieval.trim();
         let translation = crate::dictionary::translate(q, result.semantic && !result.offline);
+        if let Some(general) = &translation.general {
+            result = self.expand_branch(result, general, limit, Some(&query), 0)?;
+        }
         if let Some(branch) = &translation.branch {
-            result = self.expand_branch(result, branch, limit, Some(&query))?;
+            let reserve = if translation.general.is_some() {
+                2.min(limit / 2)
+            } else {
+                0
+            };
+            result = self.expand_branch(result, branch, limit, Some(&query), reserve)?;
         }
         #[cfg(feature = "local-model")]
         if allow_rerank
@@ -331,6 +353,7 @@ fn excluded_translation_cannot_consume_a_file_slot() -> Result<()> {
             branch(&["cache.py"])?,
             paths.len(),
             Some(&query),
+            0,
         );
         assert_eq!(
             page.hits
@@ -378,6 +401,7 @@ fn translation_cannot_reintroduce_an_excluded_test_role() -> Result<()> {
             branch(&[excluded, wanted])?,
             2,
             Some(&query),
+            0,
         );
         assert_eq!(page.hits.len(), 1, "{q}");
         assert_eq!(page.hits[0].location.path, wanted, "{q}");
