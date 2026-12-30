@@ -786,4 +786,34 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn adr_fallback_requires_a_decision_section() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::create_dir_all(root.join("docs/adr"))?;
+        fs::write(
+            root.join("README.md"),
+            (0..220)
+                .map(|n| format!("## Reference section {n}\n\nAPI reference.\n\n"))
+                .collect::<String>(),
+        )?;
+        fs::write(
+            root.join("docs/adr/003-context-only.md"),
+            "# Context only journal\n\n- **Status:** Accepted\n\n## Context and Problem Statement\n\nOperators lose auditability during failover.\n",
+        )?;
+        let memory = MemoryStore::open(":memory:", root)?;
+        let store = KnowledgeStore::new(memory.connection(), memory.project())?;
+        build(&store, 1)?;
+        let nodes = store.nodes(true, 1)?;
+        assert!(
+            nodes.iter().all(|n| {
+                n.path.as_deref() != Some("docs/adr/003-context-only.md")
+                    || n.kind != NodeKind::Decision
+                    || n.provenance.review_state != ReviewState::Approved
+            }),
+            "{nodes:?}"
+        );
+        Ok(())
+    }
 }
