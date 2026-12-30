@@ -741,6 +741,7 @@ impl NavigationSession {
                 supplement::expand(&index, q, &allowed, &mut pool, o.limit)?;
             }
         }
+        let range_query = crate::dictionary::translate(q, false).prompt(q);
         let mut bodies = vec![];
         let mut pending = vec![];
         let mut rejected = HashMap::new();
@@ -774,7 +775,7 @@ impl NavigationSession {
             for declaration in &mut outline {
                 declaration.signature = redact_source(&declaration.signature);
             }
-            let (start, end) = range::assemble(&src, q, c.start, c.end, &outline);
+            let (start, end) = range::assemble(&src, &range_query, c.start, c.end, &outline);
             outline.truncate(6);
             let handle = blake3::hash(&serde_json::to_vec(&(
                 index.project,

@@ -48,9 +48,34 @@ pub(crate) fn translate(q: &str, dense: bool) -> Translation {
     match std::env::var("MEMORA_CODE_DICTIONARY").as_deref() {
         Ok("0") => Translation::default(),
         Ok("1") => lookup(q),
-        _ if dense => Translation::default(),
+        _ if dense => domain_lookup(q),
         _ => lookup(q),
     }
+}
+
+// The embedded dictionary is intentionally general-purpose. Keep a small set
+// of software-domain phrases here so common Chinese issue wording reaches the
+// same identifiers used by source code.
+fn domain_aliases(q: &str) -> impl Iterator<Item = &'static str> {
+    [
+        ("重启", &["restart", "restarted", "reboot", "reload"][..]),
+        ("批次", &["batch", "batches", "job", "jobs"][..]),
+        (
+            "等待执行",
+            &["pending", "waiting", "queued", "dispatch", "execute"][..],
+        ),
+        ("等待", &["pending", "waiting", "queued"][..]),
+        ("执行", &["execute", "execution", "run", "dispatch"][..]),
+        ("服务", &["service", "server"][..]),
+    ]
+    .into_iter()
+    .filter(|(phrase, _)| q.contains(phrase))
+    .flat_map(|(_, aliases)| aliases.iter().copied())
+}
+
+fn domain_lookup(q: &str) -> Translation {
+    let words = domain_aliases(q).take(24).collect::<Vec<_>>();
+    finish(q, words)
 }
 
 fn lookup(q: &str) -> Translation {
@@ -79,6 +104,18 @@ fn lookup(q: &str) -> Translation {
             }
         }
     }
+    for word in domain_aliases(q) {
+        if words.len() == 24 {
+            break;
+        }
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    finish(q, words)
+}
+
+fn finish(q: &str, words: Vec<&str>) -> Translation {
     let extra = words.join(" ");
     if extra.is_empty() || q.len() + extra.len() + 1 > 4096 {
         return Translation::default();
@@ -117,5 +154,28 @@ mod tests {
         assert!(lookup("SortKey::from_str").branch.is_none());
         assert!(lookup("龘龘").branch.is_none());
         assert!(lookup(&"排序".repeat(682)).branch.is_none());
+    }
+
+    #[test]
+    fn software_phrases_fill_missing_code_terms() {
+        let t = lookup("服务重启后有批次停在等待执行");
+        let prompt = t.prompt("服务重启后有批次停在等待执行");
+        for word in ["restart", "batch", "pending", "execute", "service"] {
+            assert!(prompt.split_whitespace().any(|term| term == word), "{word}");
+        }
+    }
+
+    #[test]
+    fn software_aliases_do_not_affect_latin_queries() {
+        assert!(lookup("restart service").branch.is_none());
+    }
+
+    #[test]
+    fn dense_translation_keeps_only_software_domain_aliases() {
+        let t = translate("服务重启后有批次停在等待执行", true);
+        let prompt = t.prompt("服务重启后有批次停在等待执行");
+        assert!(prompt.contains("restart"));
+        assert!(prompt.contains("batch"));
+        assert!(prompt.contains("pending"));
     }
 }
