@@ -504,3 +504,36 @@ fn mixed_requests_keep_implementation_and_requested_test_evidence() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn chinese_issue_recall_keeps_restart_batch_and_pending_together() -> Result<()> {
+    let (tmp, db) = project(&[
+        (
+            "src/service.rs",
+            "pub fn restart_service() { println!(\"restart\"); }\n",
+        ),
+        (
+            "src/batch.rs",
+            "pub fn restart_pending_batch(batch: &mut Batch) {\n    if batch.state == Pending {\n        batch.state = Ready;\n        dispatch(batch);\n    }\n}\n",
+        ),
+        (
+            "src/queue.rs",
+            "pub fn waiting_queue() { println!(\"queue\"); }\n",
+        ),
+    ])?;
+    let root = tmp.path().canonicalize()?;
+    let index = CodeIndex::new(&db, root.to_str().unwrap());
+    index.refresh()?;
+    let query = "请检查系统在多种异常情况下服务重启后有批次停在等待执行";
+    let result = index.search_bilingual(query, 8, false)?;
+    assert!(
+        result.hits.iter().take(3).any(|hit| {
+            hit.location.path == "src/batch.rs"
+                && hit.location.name == "restart_pending_batch"
+                && hit.snippet.contains("batch.state == Pending")
+                && hit.snippet.contains("dispatch(batch)")
+        }),
+        "{result:?}"
+    );
+    Ok(())
+}

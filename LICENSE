@@ -127,6 +127,7 @@ Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
 https://creativecommons.org/licenses/by-sa/4.0/
 
   crates/code/data/query-grammar.tsv
+  crates/code/data/software-terms.tsv
   crates/code/data/function-words.txt
   crates/code/data/finite-verbs.txt
   crates/runtime/data/task-roles.tsv
@@ -144,8 +145,9 @@ Universal Dependencies 2.16 training data (CC BY-SA 4.0)
   Chinese GSDSimp by Peng Qi and Koichi Yasuoka, derived from Chinese GSD
   https://github.com/UniversalDependencies/UD_Chinese-GSDSimp/tree/r2.16
 
-Additional evidence for task roles includes CC-CEDICT contributors
-(CC BY-SA 4.0, https://www.mdbg.net/chinese/dictionary?page=cc-cedict),
+The software terms and task roles use data from CC-CEDICT contributors
+(CC BY-SA 4.0, https://www.mdbg.net/chinese/dictionary?page=cc-cedict).
+Additional evidence for task roles includes
 PEPs 8 and 387, the Moby and OpenOffice thesaurus, Christian Couder's
 Fighting regressions with git bisect, and The Linux kernel developers'
 Reporting regressions (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).
