@@ -1144,3 +1144,215 @@ fn compact_statements_use_spare_bytes_without_repeating_source() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn compact_quantity_uses_real_operators_and_current_project_source() -> Result<()> {
+    let padding = "    read_more();\n".repeat(210);
+    let guard = "    if payload.len() > 48 << 10 { abort(); }";
+    let src = format!("fn receive_frame() {{\n{padding}{guard}\n{padding}}}\n");
+    let tmp = repo(&[
+        ("wire.rs", &src),
+        ("cache.rs", "fn check_payload_limit() { read(48 + 1024); }"),
+        ("chunks.rs", "fn payload_size() { read(48 * 1024 * 1024); }"),
+        (
+            "fake.rs",
+            "fn payload_limit() { log(\"payload limit 48 * 1024\"); }",
+        ),
+        ("other.rs", "fn payload_frame_limit() { report(); }"),
+    ])?;
+    let other = repo(&[(
+        "foreign.rs",
+        "fn payload_limit() { payload_limit(48 * 1024); }",
+    )])?;
+    let db = Connection::open_in_memory()?;
+    let path = tmp.path().canonicalize()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    CodeIndex::new(&db, other.path().canonicalize()?.to_str().unwrap()).refresh()?;
+    index().refresh()?;
+    for limit in ["48KiB", "48 KiB", "48 * 1024", "49152", "48 << 10"] {
+        let ctx = index().context(&format!("payload limit {limit}"))?;
+        let first = &ctx.targets[0];
+        assert_eq!(first.path, "wire.rs", "{limit}");
+        assert!(first.snippet.contains(guard), "{limit}");
+        assert_eq!(
+            first.snippet,
+            src.lines().collect::<Vec<_>>()[first.start - 1..first.end].join("\n")
+        );
+        assert!(!ctx.targets.iter().any(|e| e.path == "foreign.rs"));
+    }
+    let explicit = index().context("payload limit 48 KiB in cache.rs")?;
+    assert_eq!(explicit.targets[0].path, "cache.rs");
+    fs::write(path.join("wire.rs"), "fn receive_frame() { revised(); }\n")?;
+    let stale = index().context("payload limit 48 KiB")?;
+    assert!(!stale.targets.iter().any(|e| e.path == "wire.rs"));
+    fs::write(path.join("wire.rs"), src)?;
+    assert!(
+        Command::new("git")
+            .current_dir(&path)
+            .args(["rm", "--cached", "-q", "wire.rs"])
+            .status()?
+            .success()
+    );
+    fs::write(path.join(".gitignore"), "wire.rs\n")?;
+    let hidden = index().context("payload limit 48 KiB")?;
+    assert!(!hidden.targets.iter().any(|e| e.path == "wire.rs"));
+    Ok(())
+}
+
+#[test]
+fn compact_quantity_disambiguates_equal_limits_with_a_joined_file_name() -> Result<()> {
+    let tmp = repo(&[
+        (
+            "file.rs",
+            "fn read_file() {\n    let chunk_size = 12 * 1024;\n}",
+        ),
+        (
+            "packetqueue.rs",
+            "fn start() {\n    let chunk_size = 12 * 1024;\n}",
+        ),
+        (
+            "packetqueueold.rs",
+            "fn read_file() {\n    let chunk_size = 12 * 1024;\n}",
+        ),
+    ])?;
+    let db = Connection::open_in_memory()?;
+    let path = tmp.path().canonicalize()?;
+    let index = CodeIndex::new(&db, path.to_str().unwrap());
+    index.refresh()?;
+    let ctx = index.context("Where is the 12 KiB chunk size for a packet queue file?")?;
+    assert_eq!(ctx.targets[0].path, "packetqueue.rs");
+    assert!(ctx.targets[0].snippet.contains("12 * 1024"));
+    Ok(())
+}
+
+#[test]
+fn compact_forwarded_field_includes_only_the_resolved_change() -> Result<()> {
+    let source = format!(
+        "package spool\n\
+         type Policy struct {{\n    QueueDepth int\n}}\n\
+         func NewSpool() *Spool {{\n    return openSpool(Policy{{}})\n}}\n\
+         func openSpool(p Policy) *Spool {{\n    if p.QueueDepth == 0 {{\n        p.QueueDepth = recommendedDepth\n    }}\n    return commit(p)\n}}\n\
+         func unrelated(p Policy) {{\n    if p.QueueDepth == 0 {{\n        p.QueueDepth = otherDepth\n    }}\n}}\n{}",
+        "// unrelated padding\n".repeat(183)
+    );
+    let tmp = repo(&[("spool.go", &source)])?;
+    let db = Connection::open_in_memory()?;
+    let path = tmp.path().canonicalize()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+    let bare = index().context("NewSpool")?;
+    assert_eq!(bare.targets.len(), 1);
+    assert!(bare.related_definitions.is_empty());
+    let query = "NewSpool 参数中未设置 QueueDepth 时在哪里赋值？";
+    let ctx = index().context(query)?;
+    let branch = ctx
+        .related_definitions
+        .iter()
+        .find(|e| e.name == "openSpool")
+        .unwrap();
+    assert_eq!((branch.start, branch.end), (9, 11));
+    assert_eq!(branch.omitted_ranges, [[8, 8], [12, 13]]);
+    assert_eq!(
+        branch.snippet,
+        source.lines().collect::<Vec<_>>()[8..11].join("\n")
+    );
+    let mut seen = std::collections::HashSet::new();
+    for item in ctx.targets.iter().chain(&ctx.related_definitions) {
+        assert!((item.start..=item.end).all(|line| seen.insert(line)));
+    }
+    // A long indentation and a dense expression exercise the byte and
+    // token caps independently, with the same resolved call and field.
+    for (rhs, over_bytes) in [
+        (format!("{}1", " ".repeat(520)), true),
+        (format!("{}1", "1+".repeat(100)), false),
+    ] {
+        let snippet = branch.snippet.replace("recommendedDepth", &rhs);
+        assert_eq!(snippet.len() > 512, over_bytes);
+        let mut item = serde_json::to_value(branch)?;
+        item["snippet"] = snippet.into();
+        assert_eq!(
+            memora_code::token_count(&item.to_string()) > 128,
+            !over_bytes
+        );
+        fs::write(
+            path.join("spool.go"),
+            source.replace("recommendedDepth", &rhs),
+        )?;
+        index().refresh()?;
+        let capped = index().context(query)?;
+        assert_eq!(capped.targets[0].name, ctx.targets[0].name);
+        assert!(
+            !capped
+                .related_definitions
+                .iter()
+                .any(|e| e.name == "openSpool")
+        );
+    }
+    // Keep the field declaration and the guard in the index, but remove
+    // the call edge. A matching field alone cannot justify this delegation.
+    fs::write(
+        path.join("spool.go"),
+        source.replace("return openSpool(Policy{})", "return nil"),
+    )?;
+    index().refresh()?;
+    let unrelated = index().context(query)?;
+    assert!(
+        !unrelated
+            .related_definitions
+            .iter()
+            .any(|e| e.name == "openSpool")
+    );
+    Ok(())
+}
+
+#[test]
+fn compact_quantity_checks_shared_imports_when_a_macro_hides_the_declaration() -> Result<()> {
+    let tmp = repo(&[("Cargo.toml", "[package]\nname = \"transport\"\n")])?;
+    let path = tmp.path().canonicalize()?;
+    fs::create_dir(path.join("src"))?;
+    let declaration = "    const PACKET_LIMIT: usize = 6 * 1024;";
+    let source = format!("feature_gate! {{\n{declaration}\n}}\n");
+    fs::write(path.join("src/limits.rs"), &source)?;
+    for op in ["receive", "send"] {
+        fs::write(
+            path.join(format!("src/{op}.rs")),
+            format!(
+                "use crate::limits::PACKET_LIMIT;\npub fn {op}_packet() {{ check(PACKET_LIMIT); }}\n"
+            ),
+        )?;
+    }
+    assert!(
+        Command::new("git")
+            .current_dir(&path)
+            .args(["add", "src"])
+            .status()?
+            .success()
+    );
+    let db = Connection::open_in_memory()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+    let q = "Where is the 6KiB packet limit shared by send and receive?";
+    let ctx = index().context(q)?;
+    assert_eq!(ctx.targets[0].path, "src/limits.rs");
+    assert!(ctx.targets[0].snippet.contains(declaration));
+    let missing = || -> Result<bool> {
+        Ok(!index()
+            .context(q)?
+            .targets
+            .iter()
+            .any(|e| e.path == "src/limits.rs"))
+    };
+    // A stale target and a current target with the wrong operator both fail.
+    fs::write(path.join("src/limits.rs"), source.replace('*', "+"))?;
+    assert!(missing()?);
+    index().refresh()?;
+    assert!(missing()?);
+    fs::write(path.join("src/limits.rs"), source)?;
+    fs::write(
+        path.join("src/send.rs"),
+        "pub fn send_packet() { send(); }\n",
+    )?;
+    index().refresh()?;
+    assert!(missing()?);
+    Ok(())
+}

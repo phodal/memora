@@ -4,6 +4,7 @@ use super::*;
 use std::{collections::BTreeSet, sync::LazyLock};
 mod assertion_paths;
 mod blocks;
+pub(crate) use blocks::visible as code_line;
 mod candidates;
 mod chains;
 mod context;

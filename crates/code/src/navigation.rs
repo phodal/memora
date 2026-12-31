@@ -1,7 +1,7 @@
 //! Opt-in, working-tree-only navigation. Keep source bytes out of the session.
 mod anchor;
 mod compact;
-pub(crate) use compact::append_context_blocks;
+pub(crate) use compact::{append_context_blocks, code_line};
 mod credentials;
 pub use compact::{Budget, Compact, TaskPlan, fingerprint, token_count};
 mod supplement;

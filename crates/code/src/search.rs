@@ -45,6 +45,7 @@ mod partial;
 pub use partial::PartialBench;
 pub(crate) mod offline;
 mod pipeline;
+mod quantity;
 mod recall;
 #[cfg(feature = "local-model")]
 mod refine;
@@ -139,6 +140,9 @@ pub struct Results {
     pub(super) full_semantic_weight: bool,
     #[serde(skip)]
     pub(super) checked: HashMap<String, Option<String>>,
+    /// Query-local FTS shortlist, rechecked against source before use.
+    #[serde(skip)]
+    quantity_chunks: Vec<i64>,
     #[serde(skip)]
     pub(super) scored_symbols: Vec<i64>,
     #[serde(skip)]

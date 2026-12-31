@@ -6,7 +6,7 @@ fn ident(b: u8) -> bool {
 }
 
 // Trim, drop comments, and blank string contents so later scans ignore literals.
-fn visible(line: &str) -> String {
+pub(crate) fn visible(line: &str) -> String {
     let line = line.trim();
     if line.is_empty()
         || line.starts_with("//")
@@ -21,6 +21,16 @@ fn visible(line: &str) -> String {
     while let Some(ch) = chars.next() {
         if ch == '#' || ch == '/' && chars.peek() == Some(&'/') {
             break;
+        }
+        if ch == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            while let Some(c) = chars.next() {
+                if c == '*' && chars.next_if_eq(&'/').is_some() {
+                    break;
+                }
+            }
+            out.push(' ');
+            continue;
         }
         if matches!(ch, '"' | '\'' | '`') {
             while let Some(c) = chars.next() {

@@ -1,6 +1,8 @@
 //! Compact, project-bound edit evidence. Preserve source coordinates across file reranking.
 use super::{CodeIndex, digest, read};
 use anyhow::Result;
+mod layout;
+use layout::syntax_layout;
 use memora_storage::sensitive;
 use rusqlite::params;
 use serde::Serialize;
@@ -91,8 +93,17 @@ impl CodeIndex<'_> {
         expand: bool,
     ) -> Result<CodeContext> {
         anyhow::ensure!(!sensitive(query), "sensitive query");
-        let (mut results, prompt, evidence) = self.compact_candidates(query)?;
+        anyhow::ensure!(query.trim().len() <= 4096, "query exceeds 4096 bytes");
+        let parsed = super::Query::parse(query.trim());
+        let (mut results, prompt, evidence) = self.compact_candidates(query, &parsed)?;
         let ranked_files = evidence.is_some();
+        let allow_branch = !results.semantic
+            && !results.literal_only
+            && parsed.source.files.is_empty()
+            && parsed.requested.is_empty()
+            && parsed.rejected.is_empty()
+            && !parsed.quoted_call
+            && !super::literal::identifier(query.trim());
         results.prefer_source(query);
         let mut out = CodeContext {
             targets: vec![],
@@ -126,8 +137,10 @@ impl CodeIndex<'_> {
         let mut remaining = source_bytes;
         let normalized = super::terms(&prompt);
         let terms: HashSet<_> = super::query_terms(&normalized).collect();
+        let focused = evidence.as_ref().and_then(|e| e.focused_terms());
         let mut windows = Vec::new();
         let mut definitions = Vec::new();
+        let mut branch = None;
         if !results.hits.iter().any(|h| {
             crate::navigation::test_file(&h.location.path)
                 && (matches_test(&h.location.name) || matches_test(&h.snippet))
@@ -193,9 +206,14 @@ impl CodeIndex<'_> {
                 .unwrap_or_default()
                 .lines()
                 .collect();
-            let cuts = std::cell::LazyCell::new(|| {
-                syntax_cuts(&path, source.as_deref().unwrap_or_default(), lines.len())
+            let layout = std::cell::LazyCell::new(|| {
+                syntax_layout(&path, source.as_deref().unwrap_or_default(), lines.len())
             });
+            let numeric = evidence
+                .as_ref()
+                .and_then(|e| e.numeric.as_ref())
+                .filter(|(file, _)| *file == path)
+                .map(|(_, line)| *line);
             if !results.literal_only
                 && let Some(src) = source.as_deref()
             {
@@ -236,9 +254,19 @@ impl CodeIndex<'_> {
                         && excerpt.iter().map(|l| l.len() + 1).sum::<usize>() > limit + 1
                     {
                         // Retain the strongest matching complete lines, never half a line.
-                        if let Some((lo, hi, _)) =
-                            best_window(excerpt, &terms, limit, &cuts, item.start - 1)
-                        {
+                        let anchor = numeric.map(|n| (n, n)).or_else(|| {
+                            ranked_files
+                                .then(|| layout.focus(&lines, &terms, item.start, item.end))
+                                .flatten()
+                        });
+                        if let Some((lo, hi, _)) = focused_window(
+                            excerpt,
+                            &terms,
+                            limit,
+                            &layout.cuts,
+                            item.start - 1,
+                            anchor,
+                        ) {
                             item.end = item.start + hi - 1;
                             item.start += lo;
                         } else if hit.snippet_start > 0
@@ -291,7 +319,7 @@ impl CodeIndex<'_> {
                         region,
                         &terms,
                         remaining.min(MAX_EXCERPT_BYTES),
-                        &cuts,
+                        &layout.cuts,
                         offset,
                     ) && score.0 >= 2
                     {
@@ -317,7 +345,8 @@ impl CodeIndex<'_> {
                  JOIN code_file f ON f.id=s.file WHERE f.project=? AND f.path=? AND f.digest=?
                  ORDER BY s.first_line,s.id",
             )?;
-            let mut rows = stmt.query(params![self.project, path, digest(src)])?;
+            let hash = digest(src);
+            let mut rows = stmt.query(params![self.project, path, hash])?;
             while let Some(row) = rows.next()? {
                 let name: String = row.get(0)?;
                 let start = row.get::<_, u32>(1)? as usize;
@@ -365,6 +394,25 @@ impl CodeIndex<'_> {
                     omitted_ranges: gaps(start, last, 0, start, end),
                 });
             }
+            // A strongly named write can live outside the chosen symbol.
+            // Do not widen a bare lookup or scan a new file for it.
+            if allow_branch
+                && branch.is_none()
+                && src.len() <= 512 * 1024
+                && (ranked_files || (out.targets.len() == 1 && terms.len() >= 3))
+            {
+                let primary = out.targets.last().unwrap();
+                let request = layout::Request {
+                    names: &names,
+                    terms: focused.as_ref().unwrap_or(&terms),
+                    definitions: &definitions,
+                    wrapper: loc.kind == "function"
+                        && loc.start == primary.start
+                        && loc.end == primary.end
+                        && primary.end - primary.start <= 5,
+                };
+                branch = layout.supplement(self, primary, &lines, &hash, request)?;
+            }
         }
         // Primary files get their share first. Charge only complete lines
         // from the remaining budget for explicitly named definitions.
@@ -393,7 +441,24 @@ impl CodeIndex<'_> {
         // primary definitions. Share the remaining space across files and
         // let the statement planner fill the rest without repeating lines.
         let primary = out.targets.len();
-        let share = remaining / primary.max(1);
+        // Leave room for a small corroborated branch when a lower-priority
+        // lexical excerpt can be shortened without losing its evidence.
+        let overlaps = |item: &ContextExcerpt, out: &CodeContext| {
+            out.targets
+                .iter()
+                .chain(&out.related_definitions)
+                .any(|e| e.path == item.path && e.start <= item.end && item.start <= e.end)
+        };
+        if let Some(item) = &branch
+            && (item.snippet.len() > remaining
+                || overlaps(item, &out)
+                || crate::navigation::token_count(&serde_json::to_string(item)?) > 128)
+        {
+            branch = None;
+        }
+        let reserve = branch.as_ref().map_or(0, |item| item.snippet.len());
+        let available = remaining - reserve;
+        let share = available / primary.max(1);
         for (_, mut item) in windows {
             if out
                 .related_definitions
@@ -410,7 +475,10 @@ impl CodeIndex<'_> {
                 // spare bytes only if the smaller window lost its evidence.
                 let fit =
                     |bytes| best_window(&region, &terms, bytes, &[], 0).filter(|w| w.2.0 >= 2);
-                let Some((lo, hi, _)) = fit(limit).or_else(|| fit(remaining)) else {
+                let Some((lo, hi, _)) = fit(limit)
+                    .or_else(|| (limit < available).then(|| fit(available)).flatten())
+                    .or_else(|| (available < remaining).then(|| fit(remaining)).flatten())
+                else {
                     continue;
                 };
                 item.end = item.start + hi - 1;
@@ -425,6 +493,22 @@ impl CodeIndex<'_> {
             out.targets.push(item);
             if ranked_files {
                 break;
+            }
+        }
+        if let Some(item) = branch
+            && item.snippet.len() <= remaining
+            && !overlaps(&item, &out)
+        {
+            let cost = item.snippet.len();
+            out.related_definitions.push(item);
+            if expand
+                || crate::navigation::token_count(&serde_json::to_string(&out)?)
+                    <= DEFAULT_RESPONSE_TOKENS
+            {
+                remaining -= cost;
+                out.truncated = true;
+            } else {
+                out.related_definitions.pop();
             }
         }
         if let Some(mut evidence) = evidence {
@@ -447,47 +531,6 @@ impl CodeIndex<'_> {
     }
 }
 
-// Count named syntax nodes split at each line boundary. The prefix sum
-// makes comparisons independent of nesting depth and language keywords.
-fn syntax_cuts(path: &str, source: &str, lines: usize) -> Vec<usize> {
-    let mut parser = tree_sitter::Parser::new();
-    let Some(lang) = crate::parse::grammar(Path::new(path)) else {
-        return vec![];
-    };
-    if parser.set_language(&lang).is_err() {
-        return vec![];
-    }
-    let Some(tree) = parser.parse(source, None) else {
-        return vec![];
-    };
-    let mut delta = vec![0isize; lines + 2];
-    let mut cursor = tree.walk();
-    loop {
-        let node = cursor.node();
-        let start = node.start_position().row;
-        let end = node.end_position().row;
-        if node.is_named() && start < end && end <= lines {
-            delta[start + 1] += 1;
-            delta[end + 1] -= 1;
-        }
-        if start < end && cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                let mut depth = 0;
-                return delta
-                    .into_iter()
-                    .map(|d| {
-                        depth += d;
-                        depth as usize
-                    })
-                    .collect();
-            }
-        }
-    }
-}
-
 // Slide over complete lines in linear time. Prefer distinct query terms,
 // then repeated evidence on separate lines. On ties, cut fewer syntax nodes.
 // Ranges are zero-based and half-open until serialized as source coordinates.
@@ -498,7 +541,18 @@ fn best_window(
     cuts: &[usize],
     offset: usize,
 ) -> Option<(usize, usize, (usize, usize))> {
-    if terms.is_empty() || budget == 0 {
+    focused_window(lines, terms, budget, cuts, offset, None)
+}
+
+fn focused_window(
+    lines: &[&str],
+    terms: &HashSet<&str>,
+    budget: usize,
+    cuts: &[usize],
+    offset: usize,
+    anchor: Option<(usize, usize)>,
+) -> Option<(usize, usize, (usize, usize))> {
+    if (terms.is_empty() && anchor.is_none()) || budget == 0 {
         return None;
     }
     let mut active = std::collections::VecDeque::new();
@@ -533,14 +587,15 @@ fn best_window(
                 }
             }
         }
-        if counts.is_empty() {
+        let first = hi - active.len();
+        let aligned = anchor.is_some_and(|(a, b)| offset + first < a && b <= offset + hi);
+        if counts.is_empty() && !aligned {
             continue;
         }
         // Any start through the first match preserves all support. Keep a
         // monotone queue of cuts, preferring longer windows on equal cuts.
         // The first match is always the last queued start. Once it expires,
         // scan the next disjoint run of leading lines exactly once.
-        let first = hi - active.len();
         while starts.front().is_some_and(|&(n, _)| n < first) {
             starts.pop_front();
         }
@@ -551,14 +606,19 @@ fn best_window(
                     starts.pop_back();
                 }
                 starts.push_back((n, *pos));
-                if !words.is_empty() {
+                if !words.is_empty() || anchor.is_some_and(|(a, _)| offset + n + 1 == a) {
                     break;
                 }
             }
         }
         let &(lo, pos) = starts.front()?;
         let score = (counts.len(), support);
-        let quality = (score, std::cmp::Reverse(cut(lo) + cut(hi)), bytes - pos);
+        let quality = (
+            aligned,
+            score,
+            std::cmp::Reverse(cut(lo) + cut(hi)),
+            bytes - pos,
+        );
         if high.is_none_or(|q| quality > q) {
             high = Some(quality);
             best = Some((lo, hi, score));
@@ -570,6 +630,34 @@ fn best_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focused_window_keeps_the_whole_anchor_or_falls_back_to_lexical_evidence() {
+        let lines = [
+            "alpha beta",
+            "a long intervening statement",
+            "if ready",
+            "run()",
+        ];
+        let budget = lines[2..].join("\n").len();
+        let words = HashSet::from(["alpha", "beta"]);
+        for terms in [&words, &HashSet::new()] {
+            assert_eq!(
+                focused_window(&lines, terms, budget, &[], 20, Some((23, 24))),
+                Some((2, 4, (0, 0)))
+            );
+        }
+        for span in [(23, 24), (22, 22), (1, 1), (25, 25)] {
+            assert_eq!(
+                focused_window(&lines, &words, budget - 1, &[], 20, Some(span)),
+                Some((0, 1, (2, 2)))
+            );
+        }
+        assert_eq!(
+            focused_window(&lines, &words, 0, &[], 0, Some((3, 3))),
+            None
+        );
+    }
 
     #[test]
     fn window_crosses_no_oversized_line_and_has_no_term_or_line_cutoff() {
@@ -601,7 +689,7 @@ mod tests {
     #[test]
     fn syntax_boundaries_favor_a_complete_block() {
         let src = "fn first() {\n    work();\n}\nfn second() {\n    work();\n}";
-        let cuts = syntax_cuts("src.rs", src, 6);
+        let cuts = syntax_layout("src.rs", src, 6).cuts;
         assert!(cuts[1] > cuts[3]);
         let lines: Vec<_> = src.lines().collect();
         let window = best_window(
@@ -619,7 +707,7 @@ mod tests {
     fn skip_unmatched_prefix_when_it_splits_a_neighboring_function() {
         let src = "fn previous() {\n    other();\n}\nfn target() {\n    alpha(omega);\n}";
         let lines: Vec<_> = src.lines().collect();
-        let cuts = syntax_cuts("lib.rs", src, lines.len());
+        let cuts = syntax_layout("lib.rs", src, lines.len()).cuts;
         let words = HashSet::from(["other", "alpha", "omega"]);
         let budget = lines[2..].join("\n").len();
         assert_eq!(
