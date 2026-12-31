@@ -720,13 +720,16 @@ mod tests {
                  fn continued() {{ let limit = (48 << 10)\n    - 1; }}\n\
                  fn scaled() {{ let limit = factor *\n    (48 << 10); }}\n\
                  fn last() {{ let s = r#\"\nexample\n\"#; read(48 * 1024); }}\n\
+                 fn grouped_product() {{ read(48 * 1_024); }}\n\
+                 fn grouped_factor() {{ read(3 * 1_048_576); }}\n\
+                 fn grouped_repeat() {{ read(3 * 1_024 * 1_024); }}\n\
                  fn archive() {{ Duration::from_secs(2_500); }}\n\
                  fn retry_backoff() {{ schedule(DEFAULT_DELAY); }}\n"
             ),
         )?;
         std::fs::write(
             root.join("message.py"),
-            "def write():\n    doc = \"\"\"\npayload limit 48 * 1024\n\"\"\"\n    read(11)\n",
+            "def write():\n    doc = \"\"\"\npayload limit 48 * 1024\n\"\"\"\n    read(11)\n\ndef reduced():\n    return 49152 // 2\n",
         )?;
         std::fs::write(
             root.join("wait.go"),
@@ -745,7 +748,11 @@ mod tests {
         let db = rusqlite::Connection::open_in_memory()?;
         let index = CodeIndex::new(&db, root.to_str().unwrap());
         index.refresh()?;
-        for (task, count) in [("48KiB", 2), ("archive timeout 2500 seconds", 2)] {
+        for (task, count) in [
+            ("48KiB", 3),
+            ("3 MiB", 2),
+            ("archive timeout 2500 seconds", 2),
+        ] {
             let mut scores = Scores::default();
             let result = index.passages(task, "", &mut scores)?;
             assert_eq!(result.quantity_chunks.len(), count, "{task}");

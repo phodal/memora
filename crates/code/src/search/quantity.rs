@@ -110,19 +110,24 @@ fn whole_expression(before: &str, after: &str) -> bool {
         || (right.starts_with(['&', '|']) && !right.starts_with("&&") && !right.starts_with("||")))
 }
 
+// A zero multiplier means this constructor has an explicit unit that
+// must not fall back to an untyped count.
+fn duration_multiplier(name: &str) -> Option<u64> {
+    match name {
+        "from_secs" => Some(1000),
+        "from_millis" => Some(1),
+        "from_micros" | "from_nanos" | "from_secs_f32" | "from_secs_f64" => Some(0),
+        _ => None,
+    }
+}
+
 // Recognize an entire duration argument or multiplier. A similar identifier,
 // or the first operand of a longer expression, is not the requested duration.
 fn time_scale(before: &str, after: &str) -> Option<u64> {
     if before.ends_with('(') {
         let grouped = before.trim_end_matches(|c: char| c.is_whitespace() || c == '(');
         let name = grouped.rsplit(|c| !identifier(c)).next()?;
-        let scale = match name {
-            "from_secs" => Some(1000),
-            "from_millis" => Some(1),
-            "from_micros" | "from_nanos" | "from_secs_f32" | "from_secs_f64" => Some(0),
-            _ => None,
-        };
-        if let Some(scale) = scale {
+        if let Some(scale) = duration_multiplier(name) {
             let prefix = grouped.trim_end_matches(|c| identifier(c) || c == ':');
             return Some(
                 if after.starts_with(')') && whole_expression(prefix, after) {
@@ -269,19 +274,21 @@ impl Quantity {
                             if !bytes.is_multiple_of(factor) {
                                 break;
                             }
-                            let n = bytes / factor;
-                            out.insert(format!(
-                                "\"{n}{}\"",
-                                format!(" {base}").repeat(power as usize)
-                            ));
-                            out.insert(format!("\"{n} {factor}\""));
-                            out.insert(format!("\"{factor} {n}\""));
-                            out.insert(format!(
-                                "\"{}{n}\"",
-                                format!("{base} ").repeat(power as usize)
-                            ));
-                            if base == 1024 {
-                                out.insert(format!("\"{n} {}\"", power * 10));
+                            // Include the usual thousands separators on
+                            // operands as well as on the folded byte count.
+                            for n in spellings(bytes / factor) {
+                                for operand in spellings(factor) {
+                                    out.insert(format!("\"{n} {operand}\""));
+                                    out.insert(format!("\"{operand} {n}\""));
+                                }
+                                for operand in spellings(base) {
+                                    let factors = vec![operand; power as usize].join(" ");
+                                    out.insert(format!("\"{n} {factors}\""));
+                                    out.insert(format!("\"{factors} {n}\""));
+                                }
+                                if base == 1024 {
+                                    out.insert(format!("\"{n} {}\"", power * 10));
+                                }
                             }
                         }
                     }

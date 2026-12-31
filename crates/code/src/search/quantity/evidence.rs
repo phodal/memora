@@ -35,7 +35,7 @@ impl Candidate {
             Self::Passage(loc, line) => {
                 if line == 0
                     || !(loc.start..=loc.end).contains(&line)
-                    || !quantity.matches(source.lines().nth(line - 1)?)
+                    || quantity.quality(source.lines().nth(line - 1)?).is_none()
                 {
                     return None;
                 }

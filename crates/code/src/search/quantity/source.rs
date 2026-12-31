@@ -7,7 +7,9 @@ use rusqlite::params;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
+    ops::Range,
     path::Path,
+    thread,
 };
 
 #[derive(Debug)]
@@ -16,18 +18,7 @@ pub(in crate::search) struct Passage {
     pub(super) lines: Vec<(usize, String)>,
 }
 
-// Line-local arithmetic cannot establish the value of one operand of a
-// multiline calculation. Keep multiline comparisons and boolean conditions.
-fn split_calculation(node: tree_sitter::Node<'_>) -> bool {
-    matches!(node.kind(), "binary_expression" | "binary_operator")
-        && node.start_position().row != node.end_position().row
-        && node.child_by_field_name("operator").is_some_and(|op| {
-            matches!(
-                op.kind(),
-                "+" | "-" | "*" | "/" | "%" | "**" | "//" | "<<" | ">>" | "^" | "&" | "|"
-            )
-        })
-}
+mod mask;
 
 // Preserve byte and line coordinates. A string inside a macro, a nested
 // Rust comment and a multiline template all need their enclosing grammar.
@@ -46,37 +37,81 @@ pub(super) fn executable<'a>(path: &str, src: &'a str) -> Option<Cow<'a, str>> {
         return Some(Cow::Borrowed(src));
     }
     let language = crate::parse::grammar(path)?;
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&language).ok()?;
-    let tree = parser.parse(src, None)?;
-    let mut cursor = tree.walk();
-    let mut masked = None;
-    loop {
-        let node = cursor.node();
-        let kind = node.kind();
-        if lang::is_comment_kind(kind)
-            || lang::is_literal_kind(kind)
-            || matches!(kind, "heredoc_body" | "regex" | "regex_pattern")
-            || split_calculation(node)
-        {
-            let bytes = masked.get_or_insert_with(|| src.as_bytes().to_vec());
-            for b in &mut bytes[node.byte_range()] {
-                if *b != b'\n' {
-                    *b = b' ';
-                }
-            }
-        } else if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return match masked {
-                    Some(bytes) => String::from_utf8(bytes).ok().map(Cow::Owned),
-                    None => Some(Cow::Borrowed(src)),
-                };
+    let ranges = mask::ranges(language, src)?;
+    if ranges.is_empty() {
+        return Some(Cow::Borrowed(src));
+    }
+    let mut masked = src.as_bytes().to_vec();
+    for span in ranges.iter() {
+        for b in &mut masked[span.clone()] {
+            if *b != b'\n' {
+                *b = b' ';
             }
         }
     }
+    String::from_utf8(masked).ok().map(Cow::Owned)
+}
+
+struct Symbol {
+    path: String,
+    source: String,
+    spans: Vec<(i64, Range<usize>)>,
+}
+
+impl Symbol {
+    fn verify(&self, quantities: &[Quantity], valid: &mut HashMap<i64, Passage>) {
+        let Some(code) = executable(&self.path, &self.source) else {
+            return;
+        };
+        for (id, span) in &self.spans {
+            let lines: Vec<_> = code[span.clone()]
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| quantities.iter().any(|q| q.quality(line).is_some()))
+                .map(|(i, line)| (i, line.to_owned()))
+                .collect();
+            if !lines.is_empty() {
+                valid.insert(*id, Passage { id: *id, lines });
+            }
+        }
+    }
+}
+
+// SQLite stays on the calling thread. Distribute the largest definitions
+// first, then restore the original FTS order by chunk ID in the caller.
+fn verify_symbols(symbols: &mut [Symbol], quantities: &[Quantity]) -> HashMap<i64, Passage> {
+    let bytes: usize = symbols.iter().map(|s| s.source.len()).sum();
+    let lanes = if symbols.len() < 2 || bytes < 64 * 1024 {
+        1
+    } else {
+        thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(6)
+            .min(symbols.len())
+    };
+    if lanes > 1 {
+        symbols.sort_unstable_by_key(|s| std::cmp::Reverse(s.source.len()));
+    }
+    let verify = |lane| {
+        let mut valid = HashMap::new();
+        for symbol in symbols.iter().skip(lane).step_by(lanes) {
+            symbol.verify(quantities, &mut valid);
+        }
+        valid
+    };
+    if lanes == 1 {
+        return verify(0);
+    }
+    thread::scope(|scope| {
+        let workers: Vec<_> = (1..lanes)
+            .map(|lane| scope.spawn(move || verify(lane)))
+            .collect();
+        let mut valid = verify(0);
+        for worker in workers {
+            valid.extend(worker.join().unwrap());
+        }
+        valid
+    })
 }
 
 impl CodeIndex<'_> {
@@ -109,7 +144,7 @@ impl CodeIndex<'_> {
         )?;
         let wanted: HashSet<_> = rows.iter().map(|r| r.chunk).collect();
         let mut covered = HashSet::new();
-        let mut valid = HashMap::new();
+        let mut symbols = Vec::new();
         // Bound total parsing even when a common literal appears in hundreds
         // of huge definitions. Exhaustion drops the optional numeric vote.
         let mut budget = 4 * 1024 * 1024;
@@ -147,32 +182,66 @@ impl CodeIndex<'_> {
                     spans.push((id, start..source.len()));
                 }
             }
-            let Some(code) = executable(&path, &source) else {
-                continue;
-            };
-            for (id, span) in spans {
-                let lines: Vec<_> = code[span]
-                    .lines()
-                    .enumerate()
-                    .filter(|(_, line)| quantities.iter().any(|q| q.matches(line)))
-                    .map(|(i, line)| (i, line.to_owned()))
-                    .collect();
-                if !lines.is_empty() {
-                    valid.insert(id, lines);
-                }
-            }
+            symbols.push(Symbol {
+                path,
+                source,
+                spans,
+            });
         }
+        let mut valid = verify_symbols(&mut symbols, quantities);
         let mut passages = Vec::new();
         rows.retain(|row| {
-            let Some(lines) = valid.remove(&row.chunk) else {
+            let Some(passage) = valid.remove(&row.chunk) else {
                 return false;
             };
-            passages.push(Passage {
-                id: row.chunk,
-                lines,
-            });
+            passages.push(passage);
             true
         });
         Ok(passages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn syntax_mask_respects_floor_division_and_split_duration_arguments() {
+        let q = Quantity::Bytes(49152, None);
+        let line = "limit = 49152 // 2";
+        assert_eq!(q.quality(&executable("a.py", line).unwrap()), None);
+        assert_eq!(q.quality(&executable("a.js", line).unwrap()), Some(true));
+        let source = "fn wait() { Duration::from_micros(\n 2500,\n); }";
+        let code = executable("a.rs", source).unwrap();
+        assert!(
+            code.lines()
+                .all(|l| Quantity::Millis(2500).quality(l).is_none())
+        );
+    }
+
+    #[test]
+    fn repeated_parallel_verification_preserves_chunk_ids_and_executable_coordinates() {
+        let mut symbols: Vec<_> = (0..32)
+            .map(|id| {
+                let padding = "x".repeat(2400 + (id as usize * 17));
+                let source =
+                    format!("fn test{id}() {{ /* {padding}\n49152\n*/\nread(48 << 10);\n}}");
+                let split = source.find("49152").unwrap();
+                Symbol {
+                    path: "sample.rs".to_string(),
+                    spans: vec![(id * 2, 0..split), (id * 2 + 1, split..source.len())],
+                    source,
+                }
+            })
+            .collect();
+        for _ in 0..2 {
+            let passages = verify_symbols(&mut symbols, &[Quantity::Bytes(49152, None)]);
+            assert_eq!(passages.len(), symbols.len());
+            for id in 0..32 {
+                let passage = &passages[&(id * 2 + 1)];
+                assert_eq!(passage.id, id * 2 + 1);
+                assert_eq!(passage.lines, [(2, "read(48 << 10);".to_string())]);
+            }
+        }
     }
 }
