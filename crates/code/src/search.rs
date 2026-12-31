@@ -4,6 +4,7 @@ mod companions;
 mod context;
 mod context_concepts;
 mod context_files;
+mod context_focus;
 mod lexical_views;
 pub use context::{CodeContext, ContextExcerpt};
 mod aggregate;

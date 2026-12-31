@@ -1,6 +1,8 @@
-//! Resolve competing implementations using only the selected, verified page.
-use super::{ContextExcerpt, stem, terms};
+//! Compare query concepts with verified function and excerpt evidence.
+use super::{ContextExcerpt, Location, stem, terms};
 use std::{collections::HashSet, path::Path};
+
+pub(super) const PHRASE_VOTE: f64 = 0.5;
 
 // The index keeps its original tokenization. Only split acronym boundaries
 // when comparing source with prose (e.g. HTTPClient with “HTTP client”).
@@ -29,6 +31,55 @@ fn calls(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+fn path_terms(path: &str) -> String {
+    terms(&Path::new(path).with_extension("").to_string_lossy())
+}
+
+fn adjacent(text: &str) -> HashSet<(&str, &str)> {
+    let tokens = text.split_whitespace().map(stem);
+    tokens.clone().zip(tokens.skip(1)).collect()
+}
+
+// An operation must occur in the function name. Look for its neighboring
+// concept in the path or a phrase in this very function. A challenger needs
+// evidence that isn't already explained by a file on the original page.
+pub(super) fn corroborated(
+    loc: &Location,
+    covered: &[String],
+    snippet: &str,
+    groups: &[Vec<String>],
+) -> bool {
+    // A shared receiver is not evidence for a particular operation.
+    let name = code_terms(loc.name.rsplit("::").next().unwrap_or_default());
+    let path = path_terms(&loc.path);
+    let words = |text: &str, group: &[String]| {
+        text.split_whitespace()
+            .any(|w| group.iter().any(|g| stem(g) == stem(w)))
+    };
+    let body = std::cell::LazyCell::new(|| code_terms(snippet));
+    let pairs = std::cell::LazyCell::new(|| adjacent(&body));
+    groups.windows(2).any(|pair| {
+        let (a, b) = (&pair[0], &pair[1]);
+        let (left, right) = (words(&name, a), words(&name, b));
+        if !(left || right)
+            || a.iter().any(|l| b.iter().any(|r| stem(l) == stem(r)))
+            || covered
+                .iter()
+                .any(|label| words(label, a) && words(label, b))
+        {
+            return false;
+        }
+        (left && words(&path, b))
+            || (right && words(&path, a))
+            || a.iter().any(|l| {
+                b.iter().any(|r| {
+                    let (l, r) = (stem(l), stem(r));
+                    pairs.contains(&(l, r)) || pairs.contains(&(r, l))
+                })
+            })
+    })
+}
+
 struct Fields {
     path: String,
     name: String,
@@ -37,9 +88,8 @@ struct Fields {
 
 impl Fields {
     fn new(item: &ContextExcerpt) -> Self {
-        let path = Path::new(&item.path).with_extension("");
         Self {
-            path: terms(&path.to_string_lossy()),
+            path: path_terms(&item.path),
             name: terms(&item.name),
             body: code_terms(&item.snippet),
         }
@@ -112,8 +162,7 @@ pub(super) fn support(page: &[ContextExcerpt], groups: &[Vec<String>], task: &st
             });
         let topic = file.path.first() == Some(&true) && file.name[0];
         let mut label = usize::from(topic || module);
-        let tokens: Vec<_> = fields[index].body.split_whitespace().map(stem).collect();
-        let pairs: HashSet<_> = tokens.windows(2).map(|w| (w[0], w[1])).collect();
+        let pairs = adjacent(&fields[index].body);
         let mut phrase = !requested.is_empty()
             && calls(&page[index].snippet).any(|name| requested.contains(name));
         for (i, pair) in concepts.windows(2).enumerate() {
@@ -144,7 +193,7 @@ pub(super) fn support(page: &[ContextExcerpt], groups: &[Vec<String>], task: &st
                 label = label.max(1 + usize::from(independent));
             }
         }
-        scores.push(label as f64 + if phrase { 0.5 } else { 0. });
+        scores.push(label as f64 + if phrase { PHRASE_VOTE } else { 0. });
     }
     scores
 }
@@ -196,6 +245,23 @@ mod tests {
             support(&page, &[vec!["queue".into()], vec!["flush".into()]], ""),
             [2.5, 0.]
         );
+    }
+
+    #[test]
+    fn a_boundary_challenge_requires_two_independent_concepts() {
+        let mut loc =
+            super::super::literal::line_hit("queue.rs", "drain", 1, String::new()).location;
+        let groups = [vec!["queue".into()], vec!["drain".into()]];
+        assert!(corroborated(&loc, &[], "", &groups));
+        let alternatives = vec!["queue".into(), "drain".into()];
+        assert!(!corroborated(
+            &loc,
+            &[],
+            "drainQueue()",
+            &[alternatives.clone(), alternatives]
+        ));
+        loc.name = "Queue::start".into();
+        assert!(!corroborated(&loc, &[], "drainQueue()", &groups));
     }
 
     #[test]
