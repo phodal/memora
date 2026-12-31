@@ -1,6 +1,7 @@
 """Replay the pinned Pero questions against an isolated, freshly indexed MCP server."""
 
 import argparse
+from contextlib import contextmanager
 import csv
 from functools import lru_cache
 import hashlib
@@ -62,17 +63,36 @@ def call(server, tool, **args):
     return text, data
 
 
+@contextmanager
+def context_server(binary, project, temp, env):
+    base = [binary, '--project', project, '--home', temp / 'home', '--db', temp / 'db']
+    subprocess.run([*base, 'code-index'], env=env, check=True, stdout=subprocess.DEVNULL, timeout=360)
+    with subprocess.Popen([*base, 'mcp', '--code-only'], env=env, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        try:
+            send(proc, 'initialize', protocolVersion='2025-06-18', capabilities={},
+                 clientInfo={'name': 'context-recall', 'version': '1'})
+            send(proc, 'notifications/initialized')
+            yield proc
+        finally:
+            proc.stdin.close()
+            require(proc.wait(timeout=10) == 0, 'MCP exited with an error')
+
+
 @lru_cache(maxsize=64)
 def source_lines(project, path):
     file = (project / path).resolve()
     require(file.is_relative_to(project), 'Excerpt path escapes the fixture')
-    return file.read_text(encoding='utf-8').splitlines()
+    # Match Rust str::lines(). Unicode separators inside string literals
+    # (e.g. U+0085) and standalone carriage returns are source characters.
+    text = file.read_bytes().decode('utf-8').replace('\r\n', '\n')
+    return text.removesuffix('\n').split('\n') if text else []
 
 
 def check_excerpt(project, item, n):
     source = source_lines(project, item['path'])
     start, end = item['start'], item['end']
-    lines = item['snippet'].split('\n')
+    lines = item['snippet'].replace('\r\n', '\n').split('\n')
     if lines[-1] == '' and len(lines) == end - start + 2:
         lines.pop()
     require(1 <= start <= end <= len(source) and len(lines) == end - start + 1,
@@ -83,35 +103,16 @@ def check_excerpt(project, item, n):
     return lines
 
 
-def evaluate(server, project, encoder, case, gold, reference):
-    q, path, n = case['query'], case['path'], case['id']
-    # The pilot has no line annotations. It uses the same MCP response,
-    # coordinate checks and byte/token budgets, with file-only scoring.
-    search_hits = []
-    if gold is not None:
-        _, search = call(server, 'code.search', query=q, limit=48)
-        search_hits = search['hits']
-    text, ctx = call(server, 'code.context', query=q)
+def measure(server, project, encoder, query, path, anchors, n):
+    """Apply the same file, coordinate and budget checks across phrasings."""
+    text, ctx = call(server, 'code.context', query=query)
     tokens = len(encoder.encode_ordinary(text))
     require(tokens <= 4096, f'Case {n} exceeds 4096 tokens ({tokens})')
     excerpts = ctx['targets'] + ctx['related_definitions'] + ctx['relevant_tests']
-    require(sum(len(e['snippet'].encode()) for e in excerpts) <= 8192, f'Case {n} exceeds 8192 bytes')
+    size = sum(len(e['snippet'].encode()) for e in excerpts)
+    require(size <= 8192, f'Case {n} exceeds 8192 bytes')
     files = list(dict.fromkeys(e['path'] for e in ctx['targets']))
-    require(len(files) <= 4 and len(search_hits) <= 48, f'Case {n} exceeds retrieval depth')
-    pool = rank((h['path'] for h in search_hits), path)
-    page = rank(files, path)
-    auggie = rank(json.loads(reference['paths']), path)
-    require(auggie == int(reference['file_rank']), f'Case {n} has inconsistent reference rank')
-    source = source_lines(project, path)
-    if gold is None:
-        require(1 <= int(case['line']) <= int(case['end']) <= len(source), f'Bad pilot span {n}')
-        for item in excerpts:
-            check_excerpt(project, item, n)
-        print(n, case['lang'], page, auggie, tokens, sep='\t', flush=True)
-        return page, auggie
-    anchors = set(map(int, gold['key_lines'].split(',')))
-    require(all(int(case['line']) <= i <= int(case['end']) <= len(source) and source[i-1].strip()
-                for i in anchors), f'Case {n} has invalid source anchors')
+    require(len(files) <= 4, f'Case {n} exceeds retrieval depth')
     covered = set()
     for item in ctx['relevant_tests']:
         check_excerpt(project, item, n)
@@ -123,6 +124,30 @@ def evaluate(server, project, encoder, case, gold, reference):
         for i in anchors:
             if start <= i <= end and lines[i-start] != '[redacted]':
                 covered.add(i)
+    return rank(files, path), covered, tokens, size, hashlib.sha256(text.encode()).hexdigest()
+
+
+def evaluate(server, project, encoder, case, gold, reference):
+    q, path, n = case['query'], case['path'], case['id']
+    # The pilot has no line annotations. It uses the same MCP response,
+    # coordinate checks and byte/token budgets, with file-only scoring.
+    search_hits = []
+    if gold is not None:
+        _, search = call(server, 'code.search', query=q, limit=48)
+        search_hits = search['hits']
+        require(len(search_hits) <= 48, f'Case {n} exceeds search depth')
+    anchors = set(map(int, gold['key_lines'].split(','))) if gold is not None else set()
+    page, covered, tokens, _, _ = measure(server, project, encoder, q, path, anchors, n)
+    pool = rank((h['path'] for h in search_hits), path)
+    auggie = rank(json.loads(reference['paths']), path)
+    require(auggie == int(reference['file_rank']), f'Case {n} has inconsistent reference rank')
+    source = source_lines(project, path)
+    if gold is None:
+        require(1 <= int(case['line']) <= int(case['end']) <= len(source), f'Bad pilot span {n}')
+        print(n, case['lang'], page, auggie, tokens, sep='\t', flush=True)
+        return page, auggie
+    require(all(int(case['line']) <= i <= int(case['end']) <= len(source) and source[i-1].strip()
+                for i in anchors), f'Case {n} has invalid source anchors')
     prior = set() if gold['baseline_lines'] == '-' else set(map(int, gold['baseline_lines'].split(',')))
     require(prior <= anchors and 0 <= int(gold['baseline_rank']) <= 4, f'Case {n} has bad baseline')
     lost = bool(int(gold['baseline_rank']) and not page) or not prior <= covered
@@ -155,25 +180,13 @@ def main():
             'Incomplete #295 baseline')
     encoder = tiktoken.get_encoding('cl100k_base')
     env = {k: v for k, v in os.environ.items() if not k.startswith('MEMORA_')}
-    with tempfile.TemporaryDirectory() as temp:
-        base = [args.binary.resolve(), '--home', Path(temp)/'home', '--db', Path(temp)/'db', '--project', project]
-        subprocess.run([*base, 'code-index'], env=env, stdout=subprocess.DEVNULL, check=True, timeout=360)
-        with subprocess.Popen([*base, 'mcp', '--code-only'], env=env, text=True,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
-            try:
-                send(server, 'initialize', protocolVersion='2025-06-18', capabilities={},
-                     clientInfo={'name': 'context-recall', 'version': '1'})
-                send(server, 'notifications/initialized')
-                print('id\tlang\tpool_rank\tfile_rank\tauggie_rank\ttokens\tlines\tstatus')
-                results = [evaluate(server, project, encoder, *row)
-                           for row in zip(cases, gold, reference, strict=True)]
-                print('pilot_id\tlang\tfile_rank\tauggie_rank\ttokens')
-                pilot_results = [evaluate(server, project, encoder, case, None, ref)
-                                 for case, ref in zip(pilot, pilot_reference, strict=True)]
-            finally:
-                server.stdin.close()
-                if server.wait(timeout=10) != 0:
-                    raise SystemExit('MCP server failed')
+    with tempfile.TemporaryDirectory() as temp, context_server(args.binary.resolve(), project, Path(temp), env) as server:
+        print('id\tlang\tpool_rank\tfile_rank\tauggie_rank\ttokens\tlines\tstatus')
+        results = [evaluate(server, project, encoder, *row)
+                   for row in zip(cases, gold, reference, strict=True)]
+        print('pilot_id\tlang\tfile_rank\tauggie_rank\ttokens')
+        pilot_results = [evaluate(server, project, encoder, case, None, ref)
+                         for case, ref in zip(pilot, pilot_reference, strict=True)]
     failures = []
     for lang, floors in [('zh', (22, 18, 27)), ('en', (21, 18, 36))]:
         rows = [r for c, r in zip(cases, results) if c['lang'] == lang]

@@ -29,6 +29,20 @@ def module(path):
     return result
 
 
+def fixtures(benchmarks, root):
+    """Keep the published scorer and its input tables at the same revision."""
+    suite = root / 'eval'
+    for path in ('cost/bench.py', 'compare.py', 'memora.tsv', 'holdout.tsv', 'blind/cases.tsv',
+                 'blind/auggie.tsv', 'rerank/cases.tsv', 'rerank/auggie.tsv', 'rerank/specific.tsv',
+                 'rerank/specific-auggie.tsv', 'cost/auggie.tsv', 'cost/entrix.tsv', 'cost/pero.tsv',
+                 'evidence/budget/task/check.py', 'evidence/budget/cases.tsv', 'evidence/budget/retrieval.tsv',
+                 'indexing/blind/cases.tsv', 'indexing/blind/pilot/cases.tsv'):
+        dest = suite / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(subprocess.check_output(['git', '-C', benchmarks, 'show', f'{REVISION}:eval/{path}']))
+    return suite
+
+
 def compare_files(binary, bench, name, source, env):
     # Use exactly the same archive rules as the original source-only runs.
     cases = bench.questions(name)
@@ -146,15 +160,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.startswith('MEMORA_')}
     results = {}
     with tempfile.TemporaryDirectory() as temp:
-        # Load the published scorer and fixtures together from their pinned Git objects.
-        suite = Path(temp) / 'eval'
-        for path in ('cost/bench.py', 'compare.py', 'memora.tsv', 'holdout.tsv', 'blind/cases.tsv',
-                     'blind/auggie.tsv', 'rerank/cases.tsv', 'rerank/auggie.tsv', 'rerank/specific.tsv',
-                     'rerank/specific-auggie.tsv', 'cost/auggie.tsv', 'cost/entrix.tsv', 'cost/pero.tsv',
-                     'evidence/budget/task/check.py', 'evidence/budget/cases.tsv', 'evidence/budget/retrieval.tsv'):
-            dest = suite / path
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(subprocess.check_output(['git', '-C', args.benchmarks, 'show', f'{REVISION}:eval/{path}']))
+        suite = fixtures(args.benchmarks, Path(temp))
         bench = module(suite / 'cost/bench.py')
         for name in ('memora', 'entrix', 'pero'):
             source = getattr(args, name)
