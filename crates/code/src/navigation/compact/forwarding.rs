@@ -16,10 +16,12 @@ WHERE f.project=?1 AND f.path=?2 AND f.digest=?3
 AND c.forwarded IS NULL AND c.declared IS NULL
 ORDER BY s.id,c.line,c.col LIMIT 8192";
 
+// Drive the join from one verified file. Starting with relation kind scans
+// every field access in the index for each file in the plan.
 const FIELDS: &str = "
 SELECT s.id,s.qualified,s.first_line,s.last_line,r.name,r.line,r.kind,r.target,r.confidence, EXISTS (SELECT 1 FROM code_call c WHERE c.caller=s.id AND c.line=r.line AND c.name=r.name)
-FROM code_file f JOIN code_symbol s ON s.file=f.id
-JOIN code_rel r ON r.src=s.id AND r.kind IN ('READS_FIELD','WRITES_FIELD')
+FROM code_file f CROSS JOIN code_symbol s ON s.file=f.id
+CROSS JOIN code_rel r ON r.src=s.id AND r.kind IN ('READS_FIELD','WRITES_FIELD')
 WHERE f.project=?1 AND f.path=?2 AND f.digest=?3 AND s.is_test=0
 ORDER BY s.id,r.line,r.name LIMIT 8192";
 

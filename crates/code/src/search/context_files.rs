@@ -1,8 +1,8 @@
 //! Project-local function retrieval for compact source excerpts. Compare
 //! BM25 scores within each query, never raw scores across vocabularies.
 use super::{
-    CodeIndex, Location, Query, Results, Verified, literal, location, query_terms, terms, verify,
-    visible,
+    CodeIndex, Location, Query, Results, Verified, Visibility, literal, location, query_terms,
+    terms, verify,
 };
 use crate::postings::Lookup;
 use anyhow::Result;
@@ -90,16 +90,16 @@ impl CodeIndex<'_> {
             Lookup::Mapped => "coalesce(s.fts,s.id)=+p.rowid",
         };
         let sql = format!(
-            "SELECT f.path,s.qualified,s.kind,s.first_line,s.last_line,f.digest,p.rank
+            "SELECT f.path,s.qualified,s.kind,s.first_line,s.last_line,f.digest,bm25(code_terms) AS score
             FROM code_terms p CROSS JOIN code_symbol s ON {join}
             CROSS JOIN code_file f ON f.id=s.file
             WHERE f.project=?1 AND code_terms MATCH ?2 AND s.kind='function' AND s.is_test=0
-            ORDER BY p.rank LIMIT ?3"
+            ORDER BY score,p.rowid LIMIT ?3"
         );
         let mut stmt = self.db.prepare_cached(&sql)?;
-        let mut verified = Verified::new(visible(self.project)?);
         let mut files = HashMap::<String, Candidate>::new();
         let root = Path::new(self.project);
+        let mut verified = Verified::from_visibility(Visibility::start(root, false)?);
         for expr in queries(query.retrieval.trim(), prompt) {
             let mut rows = stmt.query(rusqlite::params![
                 self.project,
