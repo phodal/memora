@@ -40,6 +40,19 @@ fn adjacent(text: &str) -> HashSet<(&str, &str)> {
     tokens.clone().zip(tokens.skip(1)).collect()
 }
 
+fn has_concept(text: &str, group: &[String]) -> bool {
+    text.split_whitespace()
+        .any(|w| group.iter().any(|g| stem(g) == stem(w)))
+}
+
+// This is the same path + qualified name vote used by support() after
+// excerpt allocation. It can protect an incumbent, never promote a receiver.
+pub(super) fn names_topic(loc: &Location, groups: &[Vec<String>]) -> bool {
+    groups.first().is_some_and(|topic| {
+        has_concept(&path_terms(&loc.path), topic) && has_concept(&terms(&loc.name), topic)
+    })
+}
+
 // An operation must occur in the function name. Look for its neighboring
 // concept in the path or a phrase in this very function. A challenger needs
 // evidence that isn't already explained by a file on the original page.
@@ -52,25 +65,21 @@ pub(super) fn corroborated(
     // A shared receiver is not evidence for a particular operation.
     let name = code_terms(loc.name.rsplit("::").next().unwrap_or_default());
     let path = path_terms(&loc.path);
-    let words = |text: &str, group: &[String]| {
-        text.split_whitespace()
-            .any(|w| group.iter().any(|g| stem(g) == stem(w)))
-    };
     let body = std::cell::LazyCell::new(|| code_terms(snippet));
     let pairs = std::cell::LazyCell::new(|| adjacent(&body));
     groups.windows(2).any(|pair| {
         let (a, b) = (&pair[0], &pair[1]);
-        let (left, right) = (words(&name, a), words(&name, b));
+        let (left, right) = (has_concept(&name, a), has_concept(&name, b));
         if !(left || right)
             || a.iter().any(|l| b.iter().any(|r| stem(l) == stem(r)))
             || covered
                 .iter()
-                .any(|label| words(label, a) && words(label, b))
+                .any(|label| has_concept(label, a) && has_concept(label, b))
         {
             return false;
         }
-        (left && words(&path, b))
-            || (right && words(&path, a))
+        (left && has_concept(&path, b))
+            || (right && has_concept(&path, a))
             || a.iter().any(|l| {
                 b.iter().any(|r| {
                     let (l, r) = (stem(l), stem(r));
