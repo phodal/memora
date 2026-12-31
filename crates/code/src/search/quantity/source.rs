@@ -206,6 +206,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn template_substitutions_keep_only_executable_quantity_evidence() {
+        let source = "function render(payload) {\n  return `49152 ${\n    payload.length > 49152 ? '49152' : payload\n  } 49152`;\n}";
+        for path in ["view.js", "view.ts"] {
+            let code = executable(path, source).unwrap();
+            assert_eq!(code.len(), source.len());
+            assert_eq!(code.matches("49152").count(), 1);
+            assert_eq!(code.find("49152"), source.find("49152 ?"));
+            let q = Quantity::Bytes(49152, None);
+            assert_eq!(q.quality(code.lines().nth(2).unwrap()), Some(true));
+        }
+    }
+
+    #[test]
     fn syntax_mask_respects_floor_division_and_split_duration_arguments() {
         let q = Quantity::Bytes(49152, None);
         let line = "limit = 49152 // 2";

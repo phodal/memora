@@ -71,9 +71,14 @@ fn parse(language: &Language, src: &str) -> Option<Ranges> {
     loop {
         let node = cursor.node();
         let kind = node.kind();
+        // JS/TS template strings contain executable ${...} subtrees. Walk
+        // those, masking the surrounding string fragments and escapes.
         if lang::is_comment_kind(kind)
-            || lang::is_literal_kind(kind)
-            || matches!(kind, "heredoc_body" | "regex" | "regex_pattern")
+            || (kind != "template_string" && lang::is_literal_kind(kind))
+            || matches!(
+                kind,
+                "heredoc_body" | "regex" | "regex_pattern" | "escape_sequence" | "`"
+            )
             || split_calculation(node, src)
         {
             ranges.push(node.byte_range());

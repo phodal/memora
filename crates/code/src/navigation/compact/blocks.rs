@@ -7,6 +7,11 @@ fn ident(b: u8) -> bool {
 
 // Trim, drop comments, and blank string contents so later scans ignore literals.
 pub(crate) fn visible(line: &str) -> String {
+    // Without a path, keep nested comment contents out of lexical evidence.
+    visible_with_comments(line, true)
+}
+
+fn visible_with_comments(line: &str, nested: bool) -> String {
     let line = line.trim();
     if line.is_empty()
         || line.starts_with("//")
@@ -26,7 +31,7 @@ pub(crate) fn visible(line: &str) -> String {
             chars.next();
             let mut depth = 1;
             while let Some(c) = chars.next() {
-                if c == '/' && chars.next_if_eq(&'*').is_some() {
+                if nested && c == '/' && chars.next_if_eq(&'*').is_some() {
                     depth += 1;
                 } else if c == '*' && chars.next_if_eq(&'/').is_some() {
                     depth -= 1;
@@ -144,9 +149,18 @@ fn consumes(s: &str, subject: &str) -> bool {
 
 // Zero-based, inclusive. Do not chase a match into another scope or across an
 // intervening operation. A guard can wrap the effect or exit early.
-fn linked_end(lines: &[String], anchor: usize) -> usize {
+fn linked_end(lines: &[String], anchor: usize, path: &Path) -> usize {
     let Some(line) = lines.get(anchor) else {
         return anchor;
+    };
+    let visible = |line: &str| {
+        use crate::lang::Family;
+        let nested = line.contains("/*")
+            && matches!(
+                Family::of(path),
+                Some(Family::Rust | Family::Kotlin | Family::Swift | Family::Scala | Family::Dart)
+            );
+        visible_with_comments(line, nested)
     };
     let anchor_text = visible(line);
     if !mutation(&anchor_text) {
@@ -251,7 +265,7 @@ impl Plan {
             let n = item.start - 1;
             let linked = *effects
                 .entry((item.file, n))
-                .or_insert_with(|| linked_end(lines, n));
+                .or_insert_with(|| linked_end(lines, n, Path::new(&file.path)));
             let (start, end) = if linked > n {
                 (n, linked)
             } else if item.origin == Origin::Companion
@@ -326,7 +340,26 @@ mod tests {
     }
 
     fn end(src: &str) -> usize {
-        linked_end(&src.lines().map(str::to_owned).collect::<Vec<_>>(), 0)
+        linked_end(
+            &src.lines().map(str::to_owned).collect::<Vec<_>>(),
+            0,
+            Path::new("lib.rs"),
+        )
+    }
+
+    #[test]
+    fn guard_consumer_respects_the_source_comment_rules() {
+        let lines =
+            ["queue.push(x);", "if (ready /* files/*.js */) send(queue);"].map(String::from);
+        for path in ["app.js", "app.ts", "main.go"] {
+            assert_eq!(linked_end(&lines, 0, Path::new(path)), 1);
+        }
+        let nested = [
+            "queue.push(x);",
+            "if ready /* note /* x */ send(queue); */ {",
+        ]
+        .map(String::from);
+        assert_eq!(linked_end(&nested, 0, Path::new("lib.rs")), 0);
     }
     #[test]
     fn links_state_to_effect_across_calls_and_guards() {
