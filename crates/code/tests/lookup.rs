@@ -117,6 +117,28 @@ fn scoped_lookup_keeps_worktrees_isolated_across_lifecycle_changes() -> Result<(
             .all(|hit| hit.1 != "editedMain")
     );
 
+    // The compact function query must apply the checkout mapping even
+    // when the same relative path has different contents in each project.
+    let query = "locate rare needle term payload";
+    let page = sibling.context(query)?;
+    assert!(
+        page.targets
+            .iter()
+            .any(|e| e.snippet.contains("rareNeedleTerm"))
+    );
+    assert!(
+        !page
+            .targets
+            .iter()
+            .any(|e| e.snippet.contains("editedNeedleTerm"))
+    );
+    assert!(
+        !main
+            .context(query)?
+            .targets
+            .iter()
+            .any(|e| e.snippet.contains("rareNeedleTerm"))
+    );
     fs::rename(linked.join("a.rs"), linked.join("renamed.rs"))?;
     git(&linked, &["add", "-A"]);
     sibling.refresh()?;
@@ -128,6 +150,13 @@ fn scoped_lookup_keeps_worktrees_isolated_across_lifecycle_changes() -> Result<(
     );
 
     fs::write(linked.join(".gitignore"), "renamed.rs\n")?;
+    assert!(
+        !sibling
+            .context(query)?
+            .targets
+            .iter()
+            .any(|e| e.path == "renamed.rs")
+    );
     sibling.refresh()?;
     assert!(
         hits(&sibling, "\"rareNeedleTerm\"")?
@@ -154,8 +183,22 @@ fn scoped_lookup_keeps_worktrees_isolated_across_lifecycle_changes() -> Result<(
         "remaining tree must keep shared document pointers"
     );
 
+    assert!(
+        sibling
+            .context(query)?
+            .targets
+            .iter()
+            .any(|e| e.path == "renamed.rs")
+    );
     fs::remove_file(linked.join("renamed.rs"))?;
     git(&linked, &["add", "-A"]);
+    assert!(
+        !sibling
+            .context(query)?
+            .targets
+            .iter()
+            .any(|e| e.path == "renamed.rs")
+    );
     sibling.refresh()?;
     assert!(
         hits(&sibling, "\"rareNeedleTerm\"")?

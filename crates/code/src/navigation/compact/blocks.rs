@@ -203,30 +203,39 @@ fn linked_end(lines: &[String], anchor: usize) -> usize {
 }
 
 impl Plan {
-    pub(super) fn blocks(&mut self, query: &str) {
+    pub(super) fn blocks(&mut self, query: &str, cache: &Layouts) {
         let q = query.to_ascii_lowercase();
         let terms = supplement::words(&q);
-        let tests = supplement::wants_tests(&q) || q.contains("assert");
+        let tests = focus::test_intent(&q);
         let mut effects = HashMap::new();
+        let strong = crate::search::upper_class(
+            self.items
+                .iter()
+                .filter(|e| {
+                    e.origin == Origin::Companion && e.start == e.end && e.role != Role::Test
+                })
+                .map(|e| e.score),
+        );
         for item in &mut self.items {
             let file = &self.files[item.file];
             let lines = &file.lines;
-            let test = supplement::test_file(&file.path);
-            if !tests && test {
-                item.score -= 45.;
+            if item.score <= 0. || item.origin == Origin::Explicit {
+                continue;
             }
-            if !TrackedTree::supports(Path::new(&file.path)) && item.origin != Origin::Explicit {
-                item.score -= 28.;
+            // Incidental test and document hits keep their original ranking.
+            // Only implementation evidence receives additional support.
+            if (!tests && supplement::test_file(&file.path))
+                || !TrackedTree::supports(Path::new(&file.path))
+            {
+                continue;
             }
-            let named = terms.contains(&item.symbol.to_ascii_lowercase());
-            let len = item.end - item.start + 1;
-            if item.origin == Origin::Search && (3..=40).contains(&len) && item.score >= 60. {
-                item.score += if named { 32. } else { 18. };
+            if item.origin == Origin::Search
+                && item.role == Role::Definition
+                && terms.contains(&item.symbol.to_ascii_lowercase())
+            {
+                item.score = item.score.hypot(item.score);
             }
-            if item.origin == Origin::Search && named && !test {
-                item.score += 12.;
-            }
-            if len != 1 {
+            if item.start != item.end {
                 continue;
             }
             let n = item.start - 1;
@@ -234,31 +243,27 @@ impl Plan {
                 .entry((item.file, n))
                 .or_insert_with(|| linked_end(lines, n));
             let (start, end) = if linked > n {
-                item.score += 22.;
                 (n, linked)
             } else if item.origin == Origin::Companion
-                && item.score >= 90.
-                && item.score < 160.
-                && !matches!(item.role, Role::Test)
+                && item.role != Role::Test
+                && strong.contains(Some(item.score))
             {
-                // A short explanation can separate a guard from the first
-                // executable line. Keep that line in the same evidence block.
-                let next = if lines[n].trim_start().starts_with("if ") {
-                    lines[n + 1..]
-                        .iter()
-                        .take(7)
-                        .position(|s| !visible(s).is_empty())
-                        .unwrap_or(0)
-                } else {
-                    0
-                };
-                (n.saturating_sub(1), (n + 1 + next).min(lines.len() - 1))
+                // Only extend through the matching syntax node. A comment,
+                // string or a neighboring statement cannot start a branch.
+                let end = structural::guard_end(cache, file, item.start);
+                if end <= item.start || end > lines.len() {
+                    continue;
+                }
+                (n, end - 1)
             } else {
                 continue;
             };
             let body = &lines[start..=end];
             let cost = body.iter().map(|s| 1 + s.len() / 3).sum();
             if cost <= 180 {
+                if linked > n {
+                    item.score = item.score.hypot(item.score * item.confidence);
+                }
                 item.start = start + 1;
                 item.end = end + 1;
                 item.cost = cost;

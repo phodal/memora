@@ -46,6 +46,26 @@ impl Statement {
 }
 
 impl blocks::Layout {
+    /// Prefer the enclosing statement to a nested call on the same line.
+    /// The layout is in source order. Its line numbers refer to redacted text.
+    pub(in crate::navigation::compact) fn statement_at(
+        &self,
+        line: usize,
+    ) -> Option<(Role, usize)> {
+        let i = self.statements.partition_point(|s| s.start < line);
+        self.statements
+            .get(i)
+            .filter(|s| s.start == line)
+            .map(|s| (s.role, s.end))
+    }
+
+    pub(in crate::navigation::compact) fn comment_at(&self, line: usize) -> bool {
+        line.checked_sub(1)
+            .and_then(|i| self.comments.get(i))
+            .copied()
+            .unwrap_or(false)
+    }
+
     fn terminal(&self, line: usize) -> bool {
         if line == 0 {
             return false;
@@ -95,12 +115,28 @@ impl Plan {
     pub(in crate::navigation::compact) fn statements(&mut self, cache: &Layouts, q: &str) {
         let lower = q.to_ascii_lowercase();
         let query = focus::query_terms(&lower);
+        // Compare like evidence with like. Distinct scores avoid letting
+        // many equivalent windows from a single symbol set the cutoff.
+        let strong = |origin| {
+            let mut scores: Vec<_> = self
+                .items
+                .iter()
+                .filter(|e| e.origin == origin && (origin == Origin::Search || e.start == e.end))
+                .map(|e| e.score)
+                .collect();
+            scores.sort_by(f32::total_cmp);
+            scores.dedup();
+            crate::search::upper_class(scores.into_iter())
+        };
+        let direct = strong(Origin::Search);
+        let related = strong(Origin::Companion);
         let mut anchors: Vec<_> = self
             .items
             .iter()
-            .filter(|e| {
-                e.origin == Origin::Companion && e.start == e.end && e.score >= 90.
-                    || e.origin == Origin::Search && e.score >= 70.
+            .filter(|e| match e.origin {
+                Origin::Companion if e.start == e.end => related.contains(Some(e.score)),
+                Origin::Search => direct.contains(Some(e.score)),
+                _ => false,
             })
             .collect();
         anchors.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -138,10 +174,12 @@ impl Plan {
                 }
             };
             if flow {
-                for n in layout.slice(e.start, &f.lines) {
+                let slice = layout.slice(e.start, &f.lines);
+                // Share the anchor's support across its data-flow neighbors.
+                let score = e.score * e.confidence / (slice.len().max(1) as f32).sqrt();
+                for n in slice {
                     let test = supplement::assertion(&f.lines[n - 1]);
                     let role = if test { Role::Test } else { Role::Use };
-                    let score = e.score.min(125.) - if test { 2. } else { 28. };
                     add(n, n, role, score);
                 }
             }
@@ -165,14 +203,14 @@ impl Plan {
                 let matched = crate::search::terms(line)
                     .split_whitespace()
                     .filter(|w| query.contains(w))
-                    .take(3)
-                    .count();
+                    .collect::<HashSet<_>>()
+                    .len();
                 if matched == 0 && !test && !matches!(s.role, Role::Use | Role::Read) {
                     continue;
                 }
-                let score = e.score.min(118.) - 18.
-                    + 8. * matched as f32
-                    + if test || named { 16. } else { 0. };
+                let supported = matched + usize::from(named);
+                let fraction = supported as f32 / (query.len() + usize::from(named)).max(1) as f32;
+                let score = e.score.hypot(e.score * fraction);
                 add(
                     s.start,
                     s.end,

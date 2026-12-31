@@ -480,9 +480,16 @@ impl NavigationSession {
                 &mut boundaries,
             )
         } else {
-            let seeds = plan.collect(&index, &prompt, q, allowed, result.as_ref(), true)?;
+            let seeds = plan.collect(
+                &index,
+                (&prompt, q),
+                allowed,
+                result.as_ref(),
+                true,
+                &self.layouts,
+            )?;
             if !source_first {
-                plan.focus(&prompt);
+                plan.focus(&prompt, &self.layouts);
                 if result.as_ref().is_some_and(|r| !r.literal_only) {
                     plan.routes(&index, allowed, &seeds, &expanded)?;
                 }
@@ -490,7 +497,7 @@ impl NavigationSession {
                 {
                     plan.statements(&self.layouts, &prompt);
                 }
-                plan.blocks(&prompt);
+                plan.blocks(&prompt, &self.layouts);
                 if result.as_ref().is_some_and(|r| !r.literal_only) {
                     // Forwarding evidence is additive: a DB/schema error
                     // there must not fail the whole task plan.

@@ -121,14 +121,9 @@ impl CodeIndex<'_> {
         let mut seen = HashSet::new();
         let mut remaining = source_bytes;
         let normalized = super::terms(&prompt);
-        let mut terms = HashSet::new();
-        for word in super::context_files::context_terms(&normalized) {
-            terms.insert(word);
-            if terms.len() == 64 {
-                break;
-            }
-        }
+        let terms: HashSet<_> = super::query_terms(&normalized).collect();
         let mut windows = Vec::new();
+        let mut definitions = Vec::new();
         if !results.hits.iter().any(|h| {
             crate::navigation::test_file(&h.location.path)
                 && (matches_test(&h.location.name) || matches_test(&h.snippet))
@@ -194,10 +189,19 @@ impl CodeIndex<'_> {
                 .unwrap_or_default()
                 .lines()
                 .collect();
+            let cuts = std::cell::LazyCell::new(|| {
+                syntax_cuts(&path, source.as_deref().unwrap_or_default(), lines.len())
+            });
             if !results.literal_only
                 && let Some(src) = source.as_deref()
             {
-                if lines.len() <= 40 && src.len() <= limit {
+                // A direct symbol lookup must stay inside its definition
+                // unless the caller requested additional source windows.
+                if (ranked_files || expand || loc.kind != "function")
+                    && display_source
+                        .as_ref()
+                        .is_some_and(|text| text.len() <= limit)
+                {
                     item.start = 1;
                     item.end = lines.len();
                     item.snippet = display_source.as_deref().unwrap_or_default().to_owned();
@@ -228,7 +232,9 @@ impl CodeIndex<'_> {
                         && excerpt.iter().map(|l| l.len() + 1).sum::<usize>() > limit + 1
                     {
                         // Retain the strongest matching complete lines, never half a line.
-                        if let Some((lo, hi, _)) = best_window(excerpt, &terms, limit) {
+                        if let Some((lo, hi, _)) =
+                            best_window(excerpt, &terms, limit, &cuts, item.start - 1)
+                        {
                             item.end = item.start + hi - 1;
                             item.start += lo;
                         } else if hit.snippet_start > 0
@@ -271,14 +277,19 @@ impl CodeIndex<'_> {
             // from the same digest-checked, admissible, redacted snapshot.
             if (expand || ranked_files)
                 && terms.len() >= 2
-                && remaining >= 256
+                && remaining > 0
                 && src.len() <= 512 * 1024
             {
                 let before = *covered.start() - 1;
                 let after = *covered.end();
                 for (offset, region) in [(0, &lines[..before]), (after, &lines[after..])] {
-                    if let Some((lo, hi, score)) = best_window(region, &terms, 1280)
-                        && score.0 >= 2
+                    if let Some((lo, hi, score)) = best_window(
+                        region,
+                        &terms,
+                        remaining.min(MAX_EXCERPT_BYTES),
+                        &cuts,
+                        offset,
+                    ) && score.0 >= 2
                     {
                         windows.push((
                             score,
@@ -310,21 +321,37 @@ impl CodeIndex<'_> {
                     continue;
                 }
                 let last = row.get::<_, u32>(2)? as usize;
-                let end = last.min(start + 11).min(lines.len());
+                // Stop at the primary excerpt, even for an enclosing type.
+                let stop = if start < *covered.start() {
+                    last.min(covered.start() - 1)
+                } else {
+                    last
+                };
+                let mut end = start - 1;
+                let mut left = remaining.min(MAX_EXCERPT_BYTES);
+                for line in lines.iter().take(stop).skip(start - 1) {
+                    let cost = line.len() + usize::from(end >= start);
+                    if cost > left {
+                        break;
+                    }
+                    left -= cost;
+                    end += 1;
+                }
                 out.truncated |= end < last;
                 if end < start {
                     continue;
                 }
                 let snippet = lines[start - 1..end].join("\n");
-                if snippet.len() > remaining.min(1024)
-                    || sensitive(&snippet)
-                    || out.related_definitions.len() >= 4
+                if sensitive(&snippet)
+                    || definitions.len() >= TARGET_FILES
+                    || definitions.iter().any(|d: &ContextExcerpt| {
+                        d.path == path && d.start <= end && start <= d.end
+                    })
                 {
                     out.truncated = true;
                     continue;
                 }
-                remaining -= snippet.len();
-                out.related_definitions.push(ContextExcerpt {
+                definitions.push(ContextExcerpt {
                     rank: index + 1,
                     path: path.clone(),
                     name,
@@ -335,6 +362,28 @@ impl CodeIndex<'_> {
                 });
             }
         }
+        // Primary files get their share first. Charge only complete lines
+        // from the remaining budget for explicitly named definitions.
+        for mut item in definitions {
+            if item.snippet.len() > remaining {
+                out.truncated = true;
+                let Some(end) = item
+                    .snippet
+                    .match_indices('\n')
+                    .map(|(i, _)| i)
+                    .take_while(|&i| i <= remaining)
+                    .last()
+                else {
+                    continue;
+                };
+                item.snippet.truncate(end);
+                let last = item.omitted_ranges.last().map_or(item.end, |gap| gap[1]);
+                item.end = item.start + item.snippet.split('\n').count() - 1;
+                item.omitted_ranges = gaps(item.start, last, 0, item.start, item.end);
+            }
+            remaining -= item.snippet.len();
+            out.related_definitions.push(item);
+        }
         windows.sort_by_key(|(score, item)| (std::cmp::Reverse(*score), item.rank));
         for (_, mut item) in windows {
             if out
@@ -344,9 +393,9 @@ impl CodeIndex<'_> {
             {
                 continue;
             }
-            if ranked_files && item.snippet.len() > remaining && remaining >= 256 {
+            if item.snippet.len() > remaining && remaining > 0 {
                 let region: Vec<_> = item.snippet.split('\n').collect();
-                if let Some((lo, hi, score)) = best_window(&region, &terms, remaining)
+                if let Some((lo, hi, score)) = best_window(&region, &terms, remaining, &[], 0)
                     && score.0 >= 2
                 {
                     item.end = item.start + hi - 1;
@@ -366,77 +415,99 @@ impl CodeIndex<'_> {
     }
 }
 
-fn guard(line: &str) -> bool {
-    let text = line.trim_start();
-    [
-        "if ", "if(", "case ", "match ", "guard ", "switch ", "elif ",
-    ]
-    .iter()
-    .any(|prefix| text.starts_with(prefix))
+// Count named syntax nodes split at each line boundary. The prefix sum
+// makes comparisons independent of nesting depth and language keywords.
+fn syntax_cuts(path: &str, source: &str, lines: usize) -> Vec<usize> {
+    let mut parser = tree_sitter::Parser::new();
+    let Some(lang) = crate::parse::grammar(Path::new(path)) else {
+        return vec![];
+    };
+    if parser.set_language(&lang).is_err() {
+        return vec![];
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        return vec![];
+    };
+    let mut delta = vec![0isize; lines + 2];
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        let start = node.start_position().row;
+        let end = node.end_position().row;
+        if node.is_named() && start < end && end <= lines {
+            delta[start + 1] += 1;
+            delta[end + 1] -= 1;
+        }
+        if start < end && cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                let mut depth = 0;
+                return delta
+                    .into_iter()
+                    .map(|d| {
+                        depth += d;
+                        depth as usize
+                    })
+                    .collect();
+            }
+        }
+    }
 }
 
-// Prefer local co-occurrence to repeated mentions of one identifier.
+// Slide over complete lines in linear time. Prefer distinct query terms,
+// then repeated evidence on separate lines. On ties, cut fewer syntax nodes.
 // Ranges are zero-based and half-open until serialized as source coordinates.
 fn best_window(
     lines: &[&str],
     terms: &HashSet<&str>,
     budget: usize,
-) -> Option<(usize, usize, (u32, u32))> {
+    cuts: &[usize],
+    offset: usize,
+) -> Option<(usize, usize, (usize, usize))> {
     if terms.is_empty() || budget == 0 {
         return None;
     }
-    let mut words: Vec<_> = terms.iter().copied().collect();
-    words.sort_unstable();
-    let masks: Vec<u64> = lines
-        .iter()
-        .map(|line| {
-            let mut mask = 0;
-            if line.len() <= budget {
-                for word in super::query_terms(&super::terms(line)) {
-                    if let Ok(bit) = words.binary_search(&word) {
-                        mask |= 1u64 << bit;
-                    }
+    let mut active = std::collections::VecDeque::new();
+    let mut counts = std::collections::HashMap::new();
+    let (mut size, mut support) = (0, 0);
+    let mut best = None;
+    let mut high = None;
+    let cut = |i: usize| cuts.get(offset + i).copied().unwrap_or_default();
+    for (i, line) in lines.iter().enumerate() {
+        let normalized = super::terms(line);
+        let words: HashSet<_> = super::query_terms(&normalized)
+            .filter_map(|word| terms.get(word).copied())
+            .collect();
+        for &w in &words {
+            *counts.entry(w).or_insert(0usize) += 1;
+        }
+        support += words.len();
+        size += line.len() + 1;
+        active.push_back(words);
+        let hi = i + 1;
+        while size > budget + 1 {
+            size -= lines[hi - active.len()].len() + 1;
+            let removed = active.pop_front()?;
+            support -= removed.len();
+            for w in removed {
+                let n = counts.get_mut(w)?;
+                *n -= 1;
+                if *n == 0 {
+                    counts.remove(w);
                 }
             }
-            mask
-        })
-        .collect();
-    let mut best = None;
-    let mut high = (0, 0);
-    for (i, &mask) in masks.iter().enumerate() {
-        if mask == 0 {
+        }
+        if counts.is_empty() {
             continue;
         }
-        let (mut lo, mut hi) = (i, i + 1);
-        let mut left = budget - lines[i].len();
-        let mut union = mask;
-        // Include nearby guards, arguments and outcomes. Bound work even
-        // for very short lines and do not cross an oversized line.
-        for n in 1..=12 {
-            if let Some(j) = i.checked_sub(n)
-                && j + 1 == lo
-                && lines[j].len() < left
-            {
-                lo = j;
-                left -= lines[j].len() + 1;
-                union |= masks[j];
-            }
-            if i + n == hi && hi < lines.len() && lines[hi].len() < left {
-                left -= lines[hi].len() + 1;
-                union |= masks[hi];
-                hi += 1;
-            }
-        }
-        let text = lines[i].trim_start();
-        let guard = guard(text);
-        let effect = text.contains(" = ") || text.contains(".push(") || text.starts_with("return ");
-        let score = (
-            union.count_ones() + u32::from(guard && mask.count_ones() >= 2),
-            mask.count_ones() * 4 + 2 * u32::from(guard) + u32::from(effect),
-        );
-        if score > high {
+        let lo = hi - active.len();
+        let score = (counts.len(), support);
+        let quality = (score, std::cmp::Reverse(cut(lo) + cut(hi)), size);
+        if high.is_none_or(|q| quality > q) {
+            high = Some(quality);
             best = Some((lo, hi, score));
-            high = score;
         }
     }
     best
@@ -444,7 +515,51 @@ fn best_window(
 
 #[cfg(test)]
 mod tests {
-    use super::gaps;
+    use super::*;
+
+    #[test]
+    fn window_crosses_no_oversized_line_and_has_no_term_or_line_cutoff() {
+        let mut lines = vec!["item"; 80];
+        lines[0] = "alpha";
+        lines[79] = "omega";
+        let labels: Vec<_> = (0..90).map(|i| format!("label{i}")).collect();
+        let mut words: HashSet<_> = labels.iter().map(String::as_str).collect();
+        words.extend(["alpha", "omega"]);
+        let bytes = lines.join("\n").len();
+        assert_eq!(
+            best_window(&lines, &words, bytes, &[], 0),
+            Some((0, 80, (2, 2)))
+        );
+        assert_eq!(
+            best_window(&lines, &words, bytes - 1, &[], 0).unwrap().2.0,
+            1
+        );
+        assert_eq!(
+            best_window(&["alpha", "oversized", "omega"], &words, 6, &[], 0)
+                .unwrap()
+                .2
+                .0,
+            1
+        );
+        assert_eq!(best_window(&["omega"], &words, 4, &[], 0), None);
+    }
+
+    #[test]
+    fn syntax_boundaries_favor_a_complete_block() {
+        let src = "fn first() {\n    work();\n}\nfn second() {\n    work();\n}";
+        let cuts = syntax_cuts("src.rs", src, 6);
+        assert!(cuts[1] > cuts[3]);
+        let lines: Vec<_> = src.lines().collect();
+        let window = best_window(
+            &lines,
+            &HashSet::from(["work"]),
+            lines[..3].join("\n").len(),
+            &cuts,
+            0,
+        )
+        .unwrap();
+        assert_eq!((window.0, window.1), (0, 3));
+    }
 
     #[test]
     fn complements_only_lines_inside_the_symbol() {

@@ -1,6 +1,10 @@
-//! Rank files before allocating the compact context budget. A match in a
-//! filename and a matching operation in the body need not share a symbol.
-use super::{CodeIndex, Query, Results, digest, literal, query_terms, read, terms};
+//! Project-local function retrieval for compact source excerpts. Compare
+//! BM25 scores within each query, never raw scores across vocabularies.
+use super::{
+    CodeIndex, Location, Query, Results, Verified, literal, location, query_terms, terms, verify,
+    visible,
+};
+use crate::postings::Lookup;
 use anyhow::Result;
 use std::{
     collections::{HashMap, HashSet},
@@ -10,72 +14,196 @@ use std::{
 const SHALLOW_SYMBOLS: usize = 12;
 const CANDIDATE_SYMBOLS: usize = 48;
 
-struct File {
-    hit: usize,
-    body: u64,
-    path: u64,
-    leaf: u64,
-    window: u64,
-}
-
-fn root(word: &str) -> &str {
-    if word.len() > 4 && word.ends_with('s') && !word.ends_with("ss") {
-        &word[..word.len() - 1]
-    } else {
-        word
-    }
-}
-
-struct Vocabulary<'a>(HashMap<&'a str, u64>);
-
-impl Vocabulary<'_> {
-    fn mask(&self, text: &str) -> u64 {
-        terms(text)
-            .split_whitespace()
-            .filter_map(|w| self.0.get(root(w)))
-            .fold(0, |m, b| m | b)
-    }
-}
-
-// One vote per term regardless of how many methods or repeated literals
-// mention it. Keep the densest local block as a separate signal.
-fn scan(src: &str, words: &Vocabulary<'_>) -> (u64, u64) {
-    let mut total = 0;
-    let mut best = 0u64;
-    let mut window = std::collections::VecDeque::new();
-    let mut bytes = 0;
-    for line in src.lines() {
-        if line.len() > 1536 {
-            window.clear();
-            bytes = 0;
-            continue;
-        }
-        let mask = words.mask(line);
-        total |= mask;
-        bytes += line.len() + 1;
-        window.push_back((mask, line.len() + 1));
-        while bytes > 1537 || window.len() > 25 {
-            bytes -= window.pop_front().unwrap().1;
-        }
-        if mask != 0 {
-            let union = window.iter().fold(0u64, |m, (v, _)| m | v);
-            if union.count_ones() > best.count_ones() {
-                best = union;
+// Matching a phrase and its joined spelling covers both tokenized names
+// and unsplit compounds. Don't manufacture phrase pairs across synonyms.
+fn queries(task: &str, prompt: &str) -> Vec<String> {
+    let (repeated, groups) = crate::dictionary::ordered_terms(task, task != prompt);
+    let mut ordered: Vec<_> = groups.iter().flatten().cloned().collect();
+    for pair in groups.windows(2) {
+        for left in &pair[0] {
+            for right in &pair[1] {
+                ordered.push(format!("{left} {right}"));
+                ordered.push(format!("{left}{right}"));
             }
         }
     }
-    (total, best)
+    // Keep original script in the full view. A mixed-language request also
+    // has literal Latin clues such as type and method names.
+    let tokens = |text: &str| {
+        query_terms(&terms(text))
+            .filter(|w| w.chars().nth(1).is_some())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let native = tokens(task);
+    let literal = native
+        .iter()
+        .filter(|word| word.is_ascii())
+        .cloned()
+        .collect();
+    let mut all = tokens(prompt);
+    all.sort_unstable();
+    all.dedup();
+    let compounds: Vec<_> = task
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|word| word.contains('-') && word.split('-').all(|part| !part.is_empty()))
+        .map(|word| word.replace('-', "").to_ascii_lowercase())
+        .collect();
+    let mut seen = HashSet::new();
+    [all, repeated, ordered, literal, native]
+        .into_iter()
+        .filter_map(|mut words| {
+            // Bound generated MATCH expressions, never interpolate user syntax.
+            // A large expansion can still fall back to the normal search page.
+            words.extend(compounds.iter().cloned());
+            words.sort_unstable();
+            if words.is_empty() || !seen.insert(words.clone()) {
+                return None;
+            }
+            let expr = words
+                .into_iter()
+                .map(|word| format!("\"{word}\""))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            (expr.len() <= 4 * 4096).then_some(expr)
+        })
+        .collect()
 }
 
-// Long Han questions can fill a 64-bit mask before any translated term
-// appears. Give identifier parts and lexical translations first choice.
-pub(super) fn context_terms(normalized: &str) -> impl Iterator<Item = &str> {
-    query_terms(normalized)
-        .filter(|w| w.is_ascii())
-        .chain(query_terms(normalized).filter(|w| !w.is_ascii()))
+struct Candidate {
+    loc: Location,
+    score: f64,
+    best: f64,
+    symbols: HashMap<(usize, usize), f64>,
 }
 
 impl CodeIndex<'_> {
+    fn function_candidates(
+        &self,
+        query: &Query<'_>,
+        prompt: &str,
+        result: &mut Results,
+    ) -> Result<()> {
+        let join = match self.document_lookup()? {
+            Lookup::Single | Lookup::Local => "s.id=+p.rowid",
+            Lookup::Scoped => "s.project=?1 AND coalesce(s.fts,s.id)=+p.rowid",
+            Lookup::Mapped => "coalesce(s.fts,s.id)=+p.rowid",
+        };
+        let sql = format!(
+            "SELECT f.path,s.qualified,s.kind,s.first_line,s.last_line,f.digest,p.rank
+            FROM code_terms p CROSS JOIN code_symbol s ON {join}
+            CROSS JOIN code_file f ON f.id=s.file
+            WHERE f.project=?1 AND code_terms MATCH ?2 AND s.kind='function' AND s.is_test=0
+            ORDER BY p.rank LIMIT ?3"
+        );
+        let mut stmt = self.db.prepare_cached(&sql)?;
+        let mut verified = Verified::new(visible(self.project)?);
+        let mut files = HashMap::<String, Candidate>::new();
+        let root = Path::new(self.project);
+        for expr in queries(query.retrieval.trim(), prompt) {
+            let mut rows = stmt.query(rusqlite::params![
+                self.project,
+                expr,
+                crate::postings::DEFINITION_LIMIT as i64
+            ])?;
+            let mut seen = HashSet::new();
+            let mut peak = None;
+            while let Some(row) = rows.next()? {
+                let loc = location(row)?;
+                let path = &loc.path;
+                let strength = -row.get::<_, f64>(6)?;
+                if !strength.is_finite()
+                    || strength <= 0.
+                    || query.excludes(path)
+                    || query.excluded_name(&loc.name)
+                    || query.source.deprioritize(path)
+                    || crate::navigation::test_file(path)
+                    || memora_storage::sensitive(path)
+                    || memora_storage::sensitive(&loc.name)
+                {
+                    continue;
+                }
+                let hash: String = row.get(5)?;
+                if !verify(&mut verified, root, path, hash.clone())?
+                    || result
+                        .checked
+                        .get(path)
+                        .is_some_and(|h| h.as_ref() != Some(&hash))
+                {
+                    continue;
+                }
+                // Each file contributes just its strongest function per view.
+                let score = strength / *peak.get_or_insert(strength);
+                let entry = files.entry(path.clone()).or_insert_with(|| Candidate {
+                    loc: loc.clone(),
+                    score: 0.,
+                    best: 0.,
+                    symbols: HashMap::new(),
+                });
+                if seen.insert(path.clone()) {
+                    entry.score += score;
+                    entry.best = entry.best.max(score);
+                }
+                let current = entry
+                    .symbols
+                    .get(&(entry.loc.start, entry.loc.end))
+                    .copied()
+                    .unwrap_or_default();
+                let support = entry.symbols.entry((loc.start, loc.end)).or_default();
+                *support += score;
+                if *support > current {
+                    entry.loc = loc;
+                }
+            }
+        }
+        let mut ranked: Vec<_> = files.into_values().collect();
+        ranked.sort_by(|a, b| {
+            // Balance the strongest individual reading with agreement
+            // across readings. Neither branch order nor rank pins a file.
+            (b.score + b.best)
+                .total_cmp(&(a.score + a.best))
+                .then(a.loc.path.cmp(&b.loc.path))
+        });
+        // Keep direct matches for quoted or qualified literals, including
+        // ones outside function definitions. The search page already applied
+        // query exclusions. Only verified snippets may supply this evidence.
+        let clues = super::recall::Clues::new(query.retrieval.trim(), false)?;
+        let mut exact = Vec::new();
+        let mut fallback = Vec::new();
+        for hit in std::mem::take(&mut result.hits) {
+            let path = &hit.location.path;
+            let matched = clues.support(&hit.snippet);
+            if matched != 0
+                && result.checked.get(path).is_some_and(Option::is_some)
+                && !query.source.deprioritize(path)
+                && !crate::navigation::test_file(path)
+            {
+                exact.push((matched, hit));
+            } else {
+                fallback.push(hit);
+            }
+        }
+        exact.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+        let mut leaders: Vec<_> = exact.into_iter().map(|(_, h)| h).collect();
+        // collect_context rechecks the digest and admissibility before reading
+        // full lines. Do not overwrite the first snapshot or revive stale hits.
+        for candidate in ranked.into_iter().take(CANDIDATE_SYMBOLS) {
+            let loc = candidate.loc;
+            if let Some(Some(hash)) = verified.checked.remove(&loc.path) {
+                result.checked.entry(loc.path.clone()).or_insert(Some(hash));
+                leaders.push(literal::location_hit(loc, String::new()));
+            }
+        }
+        leaders.append(&mut fallback);
+        let mut emitted = HashSet::new();
+        leaders.retain(|hit| {
+            let loc = &hit.location;
+            emitted.insert((loc.path.clone(), loc.name.clone(), loc.start))
+        });
+        result.hits = leaders;
+        Ok(())
+    }
+
     pub(super) fn compact_candidates(&self, raw: &str) -> Result<(Results, String, bool)> {
         anyhow::ensure!(raw.trim().len() <= 4096, "query exceeds 4096 bytes");
         let parsed = Query::parse(raw.trim());
@@ -91,118 +219,57 @@ impl CodeIndex<'_> {
                 false,
             ));
         }
-        let (mut result, prompt) = self.evidence_search(raw, CANDIDATE_SYMBOLS, true)?;
-        if result.literal_only || result.semantic {
-            result.hits.truncate(SHALLOW_SYMBOLS);
+        let mut result = self.search(raw, CANDIDATE_SYMBOLS, true, &[])?;
+        let direct = parsed.intent.implementation_only_or_general()
+            && parsed.language.is_none()
+            && !result
+                .hits
+                .first()
+                .is_some_and(|h| parsed.requested.contains(&h.location.name));
+        if !direct
+            || result.semantic
+            || result.literal_only
+            || std::env::var("MEMORA_CODE_RERANK").as_deref() == Ok("1")
+        {
+            let (mut result, prompt) =
+                self.expand_evidence(raw, result, CANDIDATE_SYMBOLS, true)?;
+            if result.literal_only || result.semantic {
+                result.hits.truncate(SHALLOW_SYMBOLS);
+            }
             return Ok((result, prompt, false));
         }
-        let normalized = terms(&prompt);
-        let mut words = Vocabulary(HashMap::new());
-        for word in context_terms(&normalized).map(root) {
-            let n = words.0.len();
-            if n == 64 {
-                break;
-            }
-            words.0.entry(word).or_insert(1 << n);
-        }
-        if words.0.len() < 2 {
-            return Ok((result, prompt, false));
-        }
-        // Preserve a literal compound in the task even when a large file
-        // matches more translated words. Only verified source can vote.
-        let identifiers: HashSet<_> = task
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .filter(|word| super::compound_identifier(word))
-            .collect();
-        let mut exact = HashSet::new();
-        let mut files = Vec::new();
-        let mut seen = HashSet::new();
-        let mut remaining = 3 * 1024 * 1024;
-        for (i, h) in result.hits.iter().enumerate() {
-            let path = h.location.path.as_str();
-            if crate::navigation::test_file(path)
-                || parsed.source.deprioritize(path)
-                || !seen.insert(path)
-            {
-                continue;
-            }
-            let Some(Some(expected)) = result.checked.get(path) else {
-                continue;
-            };
-            let Some(src) = read(Path::new(self.project), path)? else {
-                continue;
-            };
-            if src.len() > remaining
-                || digest(&src) != *expected
-                || !crate::navigation::admissible(path, &src)
-            {
-                continue;
-            }
-            remaining -= src.len();
-            let text = crate::navigation::redact_source(&src);
-            if prompt != task
-                && !identifiers.is_empty()
-                && text
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .any(|token| identifiers.contains(token))
-            {
-                exact.insert(i);
-            }
-            let (body, window) = scan(&text, &words);
-            let leaf = Path::new(path)
-                .file_stem()
-                .and_then(|p| p.to_str())
-                .unwrap_or_default();
-            files.push(File {
-                hit: i,
-                body,
-                window,
-                path: words.mask(path),
-                leaf: words.mask(leaf),
-            });
-        }
-        let mut weights = [0.; 64];
-        for (i, weight) in weights.iter_mut().enumerate().take(words.0.len()) {
-            let df = files
-                .iter()
-                .filter(|f| (f.body | f.path) & (1 << i) != 0)
-                .count();
-            *weight = 1. + ((files.len() + 1) as f64 / (df + 1) as f64).ln();
-        }
-        let support = |mut bits: u64| {
-            let mut sum = 0.;
-            while bits != 0 {
-                sum += weights[bits.trailing_zeros() as usize];
-                bits &= bits - 1;
-            }
-            sum
-        };
-        let mut scores = vec![0.; result.hits.len()];
-        // Protect distinct leaders from the shallow symbol page. Leave at
-        // least one slot for a file with stronger evidence deeper in the list.
-        let pinned: Vec<_> = files
-            .iter()
-            .take_while(|f| f.hit < SHALLOW_SYMBOLS)
-            .take(super::context::TARGET_FILES - 1)
-            .map(|f| f.hit)
-            .collect();
-        for f in files {
-            let prior = 1. / (1. + f.hit as f64).sqrt();
-            scores[f.hit] = 0.5 * support(f.body | f.path)
-                + support(f.window)
-                + 1.5 * support(f.leaf)
-                + 5. * prior;
-        }
-        let mut order: Vec<_> = result.hits.drain(..).enumerate().collect();
-        order.sort_by(|(i, _), (j, _)| {
-            let priority =
-                |idx: &usize| pinned.iter().position(|p| p == idx).unwrap_or(pinned.len());
-            priority(i)
-                .cmp(&priority(j))
-                .then_with(|| exact.contains(j).cmp(&exact.contains(i)))
-                .then_with(|| scores[*j].total_cmp(&scores[*i]))
-        });
-        result.hits = order.into_iter().map(|(_, h)| h).collect();
+        let prompt = crate::dictionary::translate(task, false).prompt(task);
+        self.function_candidates(&parsed, &prompt, &mut result)?;
         Ok((result, prompt, true))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phrases_follow_source_order_and_never_interpret_query_syntax() {
+        let q = "openCache \" OR (archive-file*)";
+        let views = queries(q, q);
+        assert!(views.iter().any(|v| v.contains("\"open cache\"")));
+        assert!(views.iter().any(|v| v.contains("\"archivefile\"")));
+        assert!(
+            views
+                .iter()
+                .all(|v| !v.contains("cache open") && !v.contains(['(', '*']))
+        );
+        assert_eq!(views.iter().collect::<HashSet<_>>().len(), views.len());
+    }
+
+    #[test]
+    fn no_dictionary_expansion_when_the_original_prompt_is_unchanged() {
+        let task = "缓存文件";
+        assert!(queries(task, task).iter().all(|q| !q.contains("cache")));
+        assert!(
+            queries(task, "缓存文件 cache file")
+                .iter()
+                .any(|q| q.contains("cache"))
+        );
     }
 }

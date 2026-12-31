@@ -89,7 +89,7 @@ pub(super) fn migrate(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-const DEFINITION_LIMIT: usize = 150;
+pub(super) const DEFINITION_LIMIT: usize = 150;
 const PASSAGE_LIMIT: usize = 600;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

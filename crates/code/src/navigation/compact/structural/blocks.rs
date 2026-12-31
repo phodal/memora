@@ -61,7 +61,7 @@ pub(in crate::navigation) struct Layout {
 pub(in crate::navigation) struct Layouts(Mutex<VecDeque<(String, String, Arc<Layout>)>>);
 
 impl Layouts {
-    pub(super) fn get(&self, f: &File) -> Arc<Layout> {
+    pub(in crate::navigation::compact) fn get(&self, f: &File) -> Arc<Layout> {
         let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = cache
             .iter()
