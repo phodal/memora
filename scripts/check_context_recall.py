@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -39,6 +40,47 @@ def load(path, digest=None):
 def rank(paths, target):
     unique = list(dict.fromkeys(paths))
     return unique.index(target) + 1 if target in unique else 0
+
+
+def with_location_request(question):
+    return question + (' 请指出对应的代码位置。' if re.search(r'[\u3400-\u9fff]', question)
+                       else ' Please show the relevant code location.')
+
+
+def quantity_queries(question, row):
+    original = row['original']
+    require(question.count(original) == 1, f'Expected one {original!r} in the pinned question')
+    forms = [original, *row['equivalents'].split('|')]
+    controls = [] if row['controls'] == '-' else row['controls'].split('|')
+    require(len(set(forms + controls)) == len(forms + controls), 'Duplicate quantity variant')
+    for label, base in [('base', question), ('suffix', with_location_request(question))]:
+        for form in forms + controls:
+            yield label, form, base.replace(original, form, 1), form in controls
+
+
+def check_quantities(server, project, encoder, suite, cases):
+    """Keep different spellings paired with the same source lines. Controls are descriptive."""
+    with Path(__file__).with_name('context_quantities.tsv').open(encoding='utf-8', newline='') as stream:
+        rows = [r for r in csv.DictReader(stream, delimiter='\t') if r['suite'] == suite]
+    positives = controls = control_hits = 0
+    for row in rows:
+        n = int(row['ordinal'])
+        case = cases[n - 1]
+        anchors = set(map(int, row['key_lines'].split(',')))
+        for label, form, q, control in quantity_queries(case['query'], row):
+            key = (suite, n, label, form)
+            pos, lines, *_ = measure(server, project, encoder, q, case['path'], anchors, key)
+            if control:
+                # The surrounding words can still point to this file without a numeric match.
+                controls += 1
+                control_hits += bool(lines)
+            else:
+                positives += 1
+                require(pos == 1 and lines == anchors, f'{key} rank={pos}, lines={lines}, expected={anchors}')
+    require((positives, controls) == {'fixed': (18, 0), 'pero': (10, 2)}[suite],
+            f'Incomplete quantity fixtures for {suite}')
+    print(f'{suite} quantity variants: {positives} first with all lines, '
+          f'{control_hits} line hits in {controls} non-equivalent controls')
 
 
 def send(server, method, **params):
@@ -191,8 +233,9 @@ def main():
         print('pilot_id\tlang\tfile_rank\tauggie_rank\ttokens')
         pilot_results = [evaluate(server, project, encoder, case, None, ref)
                          for case, ref in zip(pilot, pilot_reference, strict=True)]
+        check_quantities(server, project, encoder, 'fixed', cases)
     failures = []
-    for lang, floors in [('zh', (22, 18, 27)), ('en', (21, 18, 36))]:
+    for lang, floors in [('zh', (22, 22, 44)), ('en', (21, 19, 38))]:
         rows = [r for c, r in zip(cases, results) if c['lang'] == lang]
         pool, files, lines, auggie, lost = map(sum, zip(*[
             (pool, bool(page), lines, 0 < ref <= 4, lost) for pool, page, lines, ref, lost in rows
