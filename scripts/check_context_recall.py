@@ -17,6 +17,9 @@ TREE = '04d0e527e81ff14d95f33ab86a3f6d4d9285acd2'
 CASES = '0cdd48e2b49105135f04f175bb688239b22ecd183153240210ae399fefeadc67'
 AUGGIE = '838f64d278002cf49c6d7d6b9e05d2dcab6dd135fd0bef4026385b918a1d246a'
 
+PILOT_CASES = 'cb62c84c4b47a1a0cdb093a08a561127b51c946ddcad6eab21b178514b93474d'
+PILOT_AUGGIE = 'e12d90c85b861ed4db8107ad67a845e42aa10e9dbc08b1d19d0a42fdc35f4e4b'
+
 
 def require(condition, message):
     if not condition:
@@ -82,19 +85,30 @@ def check_excerpt(project, item, n):
 
 def evaluate(server, project, encoder, case, gold, reference):
     q, path, n = case['query'], case['path'], case['id']
-    _, search = call(server, 'code.search', query=q, limit=48)
+    # The pilot has no line annotations. It uses the same MCP response,
+    # coordinate checks and byte/token budgets, with file-only scoring.
+    search_hits = []
+    if gold is not None:
+        _, search = call(server, 'code.search', query=q, limit=48)
+        search_hits = search['hits']
     text, ctx = call(server, 'code.context', query=q)
     tokens = len(encoder.encode_ordinary(text))
     require(tokens <= 4096, f'Case {n} exceeds 4096 tokens ({tokens})')
     excerpts = ctx['targets'] + ctx['related_definitions'] + ctx['relevant_tests']
     require(sum(len(e['snippet'].encode()) for e in excerpts) <= 8192, f'Case {n} exceeds 8192 bytes')
     files = list(dict.fromkeys(e['path'] for e in ctx['targets']))
-    require(len(files) <= 4 and len(search['hits']) <= 48, f'Case {n} exceeds retrieval depth')
-    pool = rank((h['path'] for h in search['hits']), path)
+    require(len(files) <= 4 and len(search_hits) <= 48, f'Case {n} exceeds retrieval depth')
+    pool = rank((h['path'] for h in search_hits), path)
     page = rank(files, path)
     auggie = rank(json.loads(reference['paths']), path)
     require(auggie == int(reference['file_rank']), f'Case {n} has inconsistent reference rank')
     source = source_lines(project, path)
+    if gold is None:
+        require(1 <= int(case['line']) <= int(case['end']) <= len(source), f'Bad pilot span {n}')
+        for item in excerpts:
+            check_excerpt(project, item, n)
+        print(n, case['lang'], page, auggie, tokens, sep='\t', flush=True)
+        return page, auggie
     anchors = set(map(int, gold['key_lines'].split(',')))
     require(all(int(case['line']) <= i <= int(case['end']) <= len(source) and source[i-1].strip()
                 for i in anchors), f'Case {n} has invalid source anchors')
@@ -114,7 +128,7 @@ def evaluate(server, project, encoder, case, gold, reference):
     lost = bool(int(gold['baseline_rank']) and not page) or not prior <= covered
     print(n, case['lang'], pool, page, auggie, tokens, ','.join(map(str, sorted(covered))) or '-',
           'REGRESSION' if lost else 'ok', sep='\t', flush=True)
-    return bool(pool), bool(page), len(covered), 1 <= auggie <= 4, lost
+    return bool(pool), page, len(covered), auggie, lost
 
 
 def main():
@@ -130,6 +144,10 @@ def main():
     suite = args.benchmarks / 'eval/indexing/blind'
     cases = load(suite / 'cases.tsv', CASES)
     reference = load(suite / 'auggie.tsv', AUGGIE)
+    pilot = load(suite / 'pilot/cases.tsv', PILOT_CASES)
+    pilot_reference = load(suite / 'pilot/auggie.tsv', PILOT_AUGGIE)
+    require({c['path'] for c in cases}.isdisjoint(c['path'] for c in pilot),
+            'Pilot paths overlap the fixed suite')
     gold = load(Path(__file__).with_name('context_recall.tsv'))
     require(sum(len(set(r['key_lines'].split(','))) for r in gold) == 92, 'Incomplete line annotations')
     require(sum(int(r['baseline_rank']) > 0 for r in gold) == 30 and
@@ -149,6 +167,9 @@ def main():
                 print('id\tlang\tpool_rank\tfile_rank\tauggie_rank\ttokens\tlines\tstatus')
                 results = [evaluate(server, project, encoder, *row)
                            for row in zip(cases, gold, reference, strict=True)]
+                print('pilot_id\tlang\tfile_rank\tauggie_rank\ttokens')
+                pilot_results = [evaluate(server, project, encoder, case, None, ref)
+                                 for case, ref in zip(pilot, pilot_reference, strict=True)]
             finally:
                 server.stdin.close()
                 if server.wait(timeout=10) != 0:
@@ -156,10 +177,22 @@ def main():
     failures = []
     for lang, floors in [('zh', (22, 18, 27)), ('en', (21, 18, 36))]:
         rows = [r for c, r in zip(cases, results) if c['lang'] == lang]
-        pool, files, lines, auggie, lost = map(sum, zip(*rows))
+        pool, files, lines, auggie, lost = map(sum, zip(*[
+            (pool, bool(page), lines, 0 < ref <= 4, lost) for pool, page, lines, ref, lost in rows
+        ]))
         print(f'{lang}: candidates={pool}, files={files}, lines={lines}, Auggie@4={auggie}, regressions={lost}')
         if lost or any(x < floor for x, floor in zip((pool, files, lines), floors)):
             failures.append(lang)
+    for label, group, scores in [('fixed', cases, [(r[1], r[3]) for r in results]),
+                                 ('pilot', pilot, pilot_results)]:
+        for lang in ['zh', 'en', 'all']:
+            subset = [r for c, r in zip(group, scores, strict=True) if lang in ('all', c['lang'])]
+            for k in (1, 4):
+                files, reference_files = [sum(0 < r <= k for r in ranks) for ranks in zip(*subset)]
+                print(f'{label} {lang} file@{k}: Memora={files}/{len(subset)}, '
+                      f'stored Auggie={reference_files}/{len(subset)}')
+                if lang == 'all' and k == 4 and files <= reference_files:
+                    failures.append(f'{label} file@4')
     require(not failures, f'Context recall gate failed: {failures}')
 
 

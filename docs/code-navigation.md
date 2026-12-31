@@ -84,3 +84,5 @@ stage 能区分不可见或不支持、未入索引、无符号、未入排序�
 max_bytes 默认 8192，支持 4–65536。offset 是当前区间文本内的 UTF-8 字节偏移。使用 next_offset 继续，直到返回 null。区间按行拼接，换行归一为 LF。每次读取重新检查路径可见性和文件内容摘要。旧版本、已忽略、会话外或过期的句柄会失败。重新索引变化文件后再导航。会话保留最近 256 条定位记录，正文不存入句柄表。
 
 [词法回放与指标](https://github.com/phodal/memora-benchmarks/blob/7c41f9c8bd92588db771e0a085177e04fdefcba9/eval/indexing/navigation/README.md)
+
+[默认检索与历史 Auggie 结果复测](context-recall.md)

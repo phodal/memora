@@ -21,7 +21,7 @@ jobs:
   core:
     name: Rust, web and protocol tests
     runs-on: ubuntu-24.04 # Playwright 1.57.0 has no Chromium dependencies for 26.04.
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -73,11 +73,17 @@ jobs:
           path: deps/pero-recall
           persist-credentials: false
       - name: Check bilingual file and source-line recall through MCP
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
           python3 -m venv "$RUNNER_TEMP/recall"
           "$RUNNER_TEMP/recall/bin/pip" install --only-binary=:all: tiktoken==0.14.0
           "$RUNNER_TEMP/recall/bin/python" scripts/check_context_recall.py target/debug/memora deps/pero-recall deps/memora-benchmarks
+      - name: Check task evidence at 4096 tokens against the archived Auggie results
+        timeout-minutes: 8
+        run: |
+          crate=("${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/ignore-0.4.35)
+          "$RUNNER_TEMP/recall/bin/python" -B scripts/replay_context_comparison.py \
+            target/debug/memora deps/memora-benchmarks --ignore "${crate[0]}"
       - name: Report MCP tool retrieval quality
         run: python3 -B eval/toolsearch/quality.py target/debug/memora
       - name: Exercise synthetic projects on loopback
