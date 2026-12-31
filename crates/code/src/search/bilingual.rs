@@ -1,11 +1,17 @@
 //! File-level reciprocal rank fusion. Each file votes once in each branch.
 //! Pin the displayed winner for late replies and explicit targets for tasks.
-use super::{CodeIndex, Hit, Results, Verified, verify, visible};
+use super::{CodeIndex, Hit, Results, Verified, rerank::FieldVotes, verify, visible};
 use anyhow::{Result, ensure};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
+
+#[derive(Clone, Copy)]
+pub(super) struct Branch<'a> {
+    pub original: &'a Results,
+    pub fields: Option<&'a FieldVotes>,
+}
 
 fn files<'a>(original: &'a [Hit], translated: &'a [Hit], pin: bool) -> Vec<&'a str> {
     let mut scores = HashMap::<&str, f64>::new();
@@ -58,7 +64,7 @@ impl CodeIndex<'_> {
     /// file verification pass, never the allowlist from the previous request.
     /// Use the same single-pass BM25 ranking as the original query.
     pub fn expand_bilingual(&self, first: Results, text: &str, limit: usize) -> Result<Results> {
-        self.expand_branch(first, text, limit, None)
+        self.expand_branch(first, text, limit, None, None)
     }
 
     fn expand_branch(
@@ -67,6 +73,7 @@ impl CodeIndex<'_> {
         text: &str,
         limit: usize,
         task: Option<&super::Query<'_>>,
+        fields: Option<&FieldVotes>,
     ) -> Result<Results> {
         let text = text.trim();
         ensure!(
@@ -79,7 +86,10 @@ impl CodeIndex<'_> {
             limit.max(12),
             false,
             &[],
-            Some(&first),
+            Some(Branch {
+                original: &first,
+                fields,
+            }),
             #[cfg(feature = "local-model")]
             None,
         )?;
@@ -224,11 +234,24 @@ impl CodeIndex<'_> {
         let query = super::Query::parse(q);
         let q = query.retrieval.trim();
         let translation = crate::dictionary::translate(q, result.semantic && !result.offline);
-        for branch in [translation.focused.as_ref(), translation.branch.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            result = self.expand_branch(result, branch, limit, Some(&query))?;
+        if let (Some(focused), Some(full)) = (&translation.focused, &translation.branch) {
+            // Both lexical expansions must consume the precomputed symbol IDs
+            // on the same read snapshot. Retain their independent Git checks,
+            // normalization and fusion order. Never cache votes across calls.
+            let _snapshot = self
+                .db
+                .is_autocommit()
+                .then(|| self.db.unchecked_transaction())
+                .transpose()?;
+            let branches = [focused.as_str(), full.as_str()];
+            let queries =
+                branches.map(|text| super::query(super::Query::parse(text).retrieval.trim()));
+            let votes = self.field_votes(queries.each_ref().map(String::as_str))?;
+            for (text, fields) in branches.into_iter().zip(&votes) {
+                result = self.expand_branch(result, text, limit, Some(&query), Some(fields))?;
+            }
+        } else if let Some(text) = &translation.branch {
+            result = self.expand_branch(result, text, limit, Some(&query), None)?;
         }
         #[cfg(feature = "local-model")]
         if allow_rerank

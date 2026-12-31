@@ -18,15 +18,39 @@ impl Fields {
     }
 }
 
+// Only the top matches survive each independent field ranking. Keep these
+// small lists until the corresponding branch has established its intent.
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct FieldVotes([Vec<(i64, f32)>; COLUMNS.len()]);
+
+impl FieldVotes {
+    pub(super) fn apply(&self, scores: &mut Scores) {
+        for (i, field) in self.0.iter().enumerate() {
+            let mut best = 0_f32;
+            for (rank, &(id, score)) in field.iter().enumerate() {
+                best = best.max(score);
+                if best > 0. {
+                    scores.entry(id).or_default().fields.0[i] =
+                        score / best * super::recall::rr(rank + 1);
+                }
+            }
+        }
+    }
+}
+
 impl CodeIndex<'_> {
-    pub(super) fn function_fields(&self, query: &str, scores: &mut Scores) -> Result<()> {
-        if query.is_empty()
+    pub(super) fn field_votes<const N: usize>(
+        &self,
+        queries: [&str; N],
+    ) -> Result<[FieldVotes; N]> {
+        let mut output = std::array::from_fn(|_| FieldVotes::default());
+        if queries.iter().all(|q| q.is_empty())
             || !self
                 .db
                 .prepare_cached("SELECT 1 FROM sqlite_schema WHERE name='code_functions'")?
                 .exists([])?
         {
-            return Ok(());
+            return Ok(output);
         }
         let _snapshot = self
             .db
@@ -45,38 +69,39 @@ impl CodeIndex<'_> {
              ORDER BY relevance DESC,s.id LIMIT 64",
         )?;
         for (i, field) in COLUMNS.iter().enumerate() {
-            let mut hits = Vec::new();
-            if single
-                && let Some(rankings) = lexical_views::Scores::<1>::collect(
+            let shared = if single && queries.iter().all(|q| !q.is_empty()) {
+                lexical_views::Scores::<N>::collect(
                     self.db,
                     lexical_views::Source::Field(field),
-                    &[query],
+                    &queries,
                 )?
-            {
-                for (id, score) in rankings.ranked(0, 64) {
-                    if valid.exists(params![self.project, id])? {
-                        hits.push((id, -score as f32));
-                        if hits.len() == 64 {
-                            break;
+            } else {
+                None
+            };
+            for (view, query) in queries.iter().enumerate() {
+                if query.is_empty() {
+                    continue;
+                }
+                let hits = &mut output[view].0[i];
+                if let Some(rankings) = &shared {
+                    for (id, score) in rankings.ranked(view, 64) {
+                        if valid.exists(params![self.project, id])? {
+                            hits.push((id, -score as f32));
+                            if hits.len() == 64 {
+                                break;
+                            }
                         }
                     }
-                }
-            } else {
-                let mut rows = stmt.query(params![self.project, format!("{field} : ({query})")])?;
-                while let Some(row) = rows.next()? {
-                    hits.push((row.get(0)?, row.get(1)?));
-                }
-            }
-            let mut best = 0_f32;
-            for (rank, (id, score)) in hits.into_iter().enumerate() {
-                best = best.max(score);
-                if best > 0. {
-                    scores.entry(id).or_default().fields.0[i] =
-                        score / best * super::recall::rr(rank + 1);
+                } else {
+                    let mut rows =
+                        stmt.query(params![self.project, format!("{field} : ({query})")])?;
+                    while let Some(row) = rows.next()? {
+                        hits.push((row.get(0)?, row.get(1)?));
+                    }
                 }
             }
         }
-        Ok(())
+        Ok(output)
     }
 }
 
@@ -128,6 +153,55 @@ impl Reranker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_fields_match_independent_queries_and_filtered_sql() -> Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../schema.sql"))?;
+        crate::postings::migrate(&db)?;
+        db.execute_batch(
+            "INSERT INTO code_file VALUES(1,'repo','worker.rs','hash');
+             WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<90)
+             INSERT INTO code_symbol(id,file,name,qualified,kind,first_line,last_line,snippet,calls,is_test,project)
+             SELECT i,1,'save','save','function',i,i,'','',0,'repo' FROM ids;
+             INSERT INTO code_functions(rowid,signature,implementation,calls,documentation)
+             SELECT id,'save',CASE WHEN id%2 THEN 'open file' ELSE 'save file' END,
+                    'open',CASE WHEN id=90 THEN 'reset' ELSE 'file' END FROM code_symbol;
+             INSERT INTO code_functions(rowid,signature) VALUES(0,'save save');",
+        )?;
+        let index = CodeIndex::new(&db, "repo");
+        let queries = [
+            r#""file" OR "save""#,
+            r#""file" OR "open" OR "reset" OR "save""#,
+        ];
+        let expected = index.field_votes(queries)?;
+        assert_ne!(expected[0], expected[1]);
+        assert_eq!(expected[0].0[0].len(), 64);
+        assert_eq!(expected[0].0[0][0].0, 1);
+        for (query, votes) in queries.into_iter().zip(&expected) {
+            assert_eq!(&index.field_votes([query])?[0], votes);
+        }
+        // A large rowid gap forces the SQL fallback even in a single project.
+        db.execute_batch(
+            "INSERT INTO code_symbol(id,file,name,qualified,kind,first_line,last_line,snippet,calls,is_test,project)
+             VALUES(300000,1,'unused','unused','function',91,91,'','',0,'repo');",
+        )?;
+        assert_eq!(index.field_votes(queries)?, expected);
+        // A sibling checkout can reuse a document without inheriting other IDs.
+        db.execute_batch(
+            "INSERT INTO code_file VALUES(2,'peer','worker.rs','hash');
+             INSERT INTO code_symbol(id,file,name,qualified,kind,first_line,last_line,snippet,calls,is_test,project,fts)
+             VALUES(91,2,'save','save','function',1,1,'','',0,'peer',1);",
+        )?;
+        assert_eq!(index.field_votes(queries)?, expected);
+        let peer = CodeIndex::new(&db, "peer");
+        for votes in peer.field_votes(queries)? {
+            let mut scores = Scores::new();
+            votes.apply(&mut scores);
+            assert_eq!(scores.keys().copied().collect::<Vec<_>>(), [91]);
+        }
+        Ok(())
+    }
 
     #[test]
     fn ties_and_partial_coverage_cannot_manufacture_a_strong_vote() {

@@ -1,8 +1,9 @@
 //! Project-local function retrieval for compact source excerpts. Compare
 //! BM25 scores within each query, never raw scores across vocabularies.
 use super::{
-    CodeContext, CodeIndex, Hit, Location, Query, Results, Verified, Visibility, digest,
-    lexical_views, literal, location, query_terms, read, terms, verify,
+    CodeContext, CodeIndex, Hit, Location, Query, Results, Verified, Visibility,
+    context::TARGET_FILES, context_concepts, digest, lexical_views, literal, location, query_terms,
+    read, terms, verify,
 };
 use crate::postings::Lookup;
 use anyhow::Result;
@@ -72,23 +73,24 @@ fn queries(task: &str, prompt: &str) -> (Vec<String>, Vec<Vec<String>>) {
     (expressions, groups)
 }
 
-fn unique_files(hits: &[Hit]) -> Vec<String> {
-    let mut files = Vec::new();
-    for hit in hits {
-        if !files.iter().any(|path| path == &hit.location.path) {
-            files.push(hit.location.path.clone());
-        }
-    }
-    files
+// Match the file order used by collect_context. A second definition in
+// the same file must not consume a slot or move the page boundary.
+fn first_in_files(hits: &[Hit]) -> impl Iterator<Item = (usize, &Hit)> {
+    let mut seen = HashSet::new();
+    hits.iter()
+        .enumerate()
+        .filter(move |(_, h)| seen.insert(h.location.path.as_str()))
 }
 
-fn term_coverage(text: &str, prompt: &str) -> usize {
+fn same_definition(a: &Location, b: &Location) -> bool {
+    a.path == b.path && a.name == b.name && a.kind == b.kind && a.start == b.start && a.end == b.end
+}
+
+fn term_coverage(text: &str, normalized_prompt: &str) -> usize {
     let normalized = terms(text);
-    query_terms(&terms(prompt))
-        .filter(|term| {
-            normalized.split_whitespace().any(|word| word == *term)
-                || text.to_ascii_lowercase().contains(term)
-        })
+    let lower = text.to_ascii_lowercase();
+    query_terms(normalized_prompt)
+        .filter(|term| lower.contains(term) || normalized.split_whitespace().any(|w| w == *term))
         .count()
 }
 
@@ -122,20 +124,6 @@ fn hit_evidence(
     Ok(text)
 }
 
-fn file_slot(hits: &[Hit], file_index: usize) -> usize {
-    let mut seen = Vec::new();
-    for (i, hit) in hits.iter().enumerate() {
-        if seen.iter().any(|path| path == &hit.location.path) {
-            continue;
-        }
-        if seen.len() == file_index {
-            return i;
-        }
-        seen.push(hit.location.path.clone());
-    }
-    hits.len()
-}
-
 struct Candidate {
     loc: Location,
     score: f64,
@@ -143,14 +131,70 @@ struct Candidate {
     symbols: HashMap<(usize, usize), f64>,
 }
 
+struct FileScore {
+    selection: f64,
+    agreement: f64,
+}
+
+#[derive(Default)]
 pub(super) struct Evidence {
     pub(super) symbols: Vec<Hit>,
     concepts: Vec<Vec<String>>,
     task: String,
-    scores: HashMap<String, f64>,
+    focused: Option<String>,
+    scores: HashMap<String, FileScore>,
 }
 
 impl Evidence {
+    // Reuse an already verified excerpt only for the identical definition.
+    // A neighboring overload or a range spilling outside the body cannot vote.
+    fn snippet(&self, loc: &Location) -> &str {
+        self.symbols
+            .iter()
+            .find(|s| {
+                same_definition(&s.location, loc)
+                    && s.snippet_start >= loc.start
+                    && s.snippet_end <= loc.end
+            })
+            .map_or("", |s| s.snippet.as_str())
+    }
+
+    // Compare the last slot with one more page of verified representatives.
+    // A matching pair is worth at most half a normalized view. Keep ties in
+    // retrieval order, and never demote a file above the boundary.
+    fn select(&self, hits: &mut [Hit]) {
+        let end = self.scores.len().min(hits.len()).min(2 * TARGET_FILES);
+        if end <= TARGET_FILES || self.concepts.len() < 2 {
+            return;
+        }
+        if hits[..end]
+            .iter()
+            .any(|h| !self.scores.contains_key(&h.location.path))
+            || context_concepts::names_topic(&hits[TARGET_FILES - 1].location, &self.concepts)
+        {
+            return;
+        }
+        let covered: Vec<_> = hits[..TARGET_FILES]
+            .iter()
+            .map(|h| terms(&format!("{} {}", h.location.path, h.location.name)))
+            .collect();
+        let boundary = &mut hits[TARGET_FILES - 1..end];
+        let score = |hit: &Hit| self.scores[&hit.location.path].selection;
+        let cutoff = score(&boundary[0]);
+        let winner = boundary
+            .iter()
+            .take_while(|h| score(h) + context_concepts::PHRASE_VOTE > cutoff)
+            .enumerate()
+            .position(|(i, h)| {
+                let loc = &h.location;
+                let labels = if i == 0 { &[][..] } else { &covered };
+                context_concepts::corroborated(loc, labels, self.snippet(loc), &self.concepts)
+            });
+        if let Some(i) = winner {
+            boundary[..=i].rotate_right(1);
+        }
+    }
+
     // Only reorder the already selected primary files. Voting after source
     // allocation keeps extra ranges and byte budgets independent of rank.
     pub(super) fn rerank(&self, out: &mut CodeContext, primary: usize, query: &HashSet<&str>) {
@@ -158,6 +202,8 @@ impl Evidence {
         if primary < 2 || page.iter().any(|e| !self.scores.contains_key(&e.path)) {
             return;
         }
+        let focused = self.focused.as_deref().map(|s| query_terms(s).collect());
+        let query = focused.as_ref().unwrap_or(query);
         // Share one vote across distinct query terms visible in the returned
         // source. IDF is local to this page. Repeated windows, mentions and
         // words common to all files cannot add support.
@@ -184,14 +230,14 @@ impl Evidence {
             })
             .collect();
         let total: f64 = support.iter().sum();
-        let concepts = super::context_concepts::support(page, &self.concepts, &self.task);
+        let concepts = context_concepts::support(page, &self.concepts, &self.task);
         let mut order: Vec<_> = page
             .iter()
             .zip(support)
             .zip(concepts)
             .map(|((e, weight), alignment)| {
                 let share = if total > 0. { weight / total } else { 0. };
-                (e.rank, self.scores[&e.path] + share + alignment)
+                (e.rank, self.scores[&e.path].agreement + share + alignment)
             })
             .collect();
         order.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -291,7 +337,7 @@ impl CodeIndex<'_> {
         query: &Query<'_>,
         views: &[String],
         result: &mut Results,
-    ) -> Result<HashMap<String, f64>> {
+    ) -> Result<HashMap<String, FileScore>> {
         let mut files = HashMap::<String, Candidate>::new();
         let root = Path::new(self.project);
         let mut verified = Verified::from_visibility(Visibility::start(root, false)?);
@@ -392,7 +438,13 @@ impl CodeIndex<'_> {
                 // Reward agreement on one function as well as on its file.
                 // Several unrelated functions can otherwise win one view each.
                 let support = candidate.symbols[&(loc.start, loc.end)];
-                scores.insert(loc.path.clone(), candidate.score + support);
+                scores.insert(
+                    loc.path.clone(),
+                    FileScore {
+                        selection: candidate.score + candidate.best,
+                        agreement: candidate.score + support,
+                    },
+                );
                 result.checked.entry(loc.path.clone()).or_insert(Some(hash));
                 leaders.push(literal::location_hit(loc, String::new()));
             }
@@ -424,48 +476,54 @@ impl CodeIndex<'_> {
         expanded: &[Hit],
         prompt: &str,
     ) -> Result<()> {
-        let top = super::context::TARGET_FILES;
-        let expanded_top = unique_files(expanded);
-        let root = Path::new(self.project);
-        let mut promoted = false;
-        for hit in expanded
-            .iter()
-            .filter(|hit| hit.location.kind != "function")
-        {
-            let path = hit.location.path.clone();
-            let files = unique_files(&result.hits);
-            if files.iter().take(top).any(|seen| seen == &path) {
-                continue;
+        // function_candidates already retained all eligible fallback paths.
+        // Only a top translated file outside the current page may compete.
+        // Narrow the list before reading the last function, then verify its
+        // source once for all challengers in this request.
+        let page: Vec<_> = first_in_files(&result.hits).take(TARGET_FILES).collect();
+        let Some(&(at, last)) = page.get(TARGET_FILES - 1) else {
+            return Ok(());
+        };
+        let mut translated = HashSet::new();
+        for (_, h) in first_in_files(expanded).take(TARGET_FILES) {
+            // Keep an implementation independently selected by both routes.
+            // Another symbol on the same path does not establish agreement.
+            if last.location.kind == "function" && same_definition(&h.location, &last.location) {
+                return Ok(());
             }
-            let last_coverage = match files.get(top - 1).and_then(|last| {
+            translated.insert(h.location.path.as_str());
+        }
+        let mut challengers = expanded
+            .iter()
+            .filter(|h| {
+                h.location.kind != "function"
+                    && translated.contains(h.location.path.as_str())
+                    && !page
+                        .iter()
+                        .any(|(_, member)| member.location.path == h.location.path)
+            })
+            .peekable();
+        if challengers.peek().is_none() {
+            return Ok(());
+        }
+        let root = Path::new(self.project);
+        let normalized = terms(prompt);
+        let coverage = |h| -> Result<usize> {
+            Ok(term_coverage(
+                &hit_evidence(root, h, &result.checked)?,
+                &normalized,
+            ))
+        };
+        let cutoff = coverage(last)?;
+        for hit in challengers {
+            if coverage(hit)? > cutoff {
+                // No occurrence of this path precedes `at`. A lower-ranked
+                // function on the same path must not hide the definition.
                 result
                     .hits
-                    .iter()
-                    .find(|existing| existing.location.path == *last)
-            }) {
-                Some(existing) => Some(term_coverage(
-                    &hit_evidence(root, existing, &result.checked)?,
-                    prompt,
-                )),
-                None => None,
-            };
-            let hit_coverage = term_coverage(&hit_evidence(root, hit, &result.checked)?, prompt);
-            let replace_last = !promoted
-                && files.len() >= top
-                && expanded_top.iter().take(top).any(|seen| seen == &path)
-                && last_coverage.is_some_and(|cover| hit_coverage > cover);
-            if replace_last {
-                // Keep the promoted definition as the file's primary hit.
-                // A lower-ranked function on the same path would otherwise
-                // win collect_context's first-excerpt rule.
-                result
-                    .hits
-                    .retain(|existing| existing.location.path != path);
-                let at = file_slot(&result.hits, top - 1);
+                    .retain(|existing| existing.location.path != hit.location.path);
                 result.hits.insert(at, hit.clone());
-                promoted = true;
-            } else if !files.iter().any(|seen| seen == &path) {
-                result.hits.push(hit.clone());
+                break;
             }
         }
         Ok(())
@@ -512,23 +570,32 @@ impl CodeIndex<'_> {
         // available when function votes do not fill the requested page.
         let (mut result, prompt) = self.expand_evidence(raw, result, CANDIDATE_SYMBOLS, false)?;
         let symbols = result.hits.clone();
-        let (views, concepts) = queries(task, &prompt);
+        // Keep the complete translated prompt for source allocation. Only the
+        // function votes and the final term vote share the question focus.
+        let focus = super::context_focus::question(task, &symbols, task != prompt);
+        let focused = (focus != task).then(|| {
+            if task == prompt {
+                focus.to_owned()
+            } else {
+                crate::dictionary::translate(focus, false).prompt(focus)
+            }
+        });
+        let (views, concepts) = queries(focus, focused.as_deref().unwrap_or(&prompt));
         let scores = self.function_candidates(&parsed, &views, &mut result)?;
-        // Weak function votes must not push a stronger translated type,
-        // enum or constant out of the four-file context page.
+        let evidence = Evidence {
+            symbols,
+            scores,
+            concepts,
+            task: task.to_owned(),
+            focused: focused.as_deref().map(terms),
+        };
+        evidence.select(&mut result.hits);
+        // Compare translated types, enums and constants against the actual
+        // last function, before a different representative can hide them.
         if prompt != task {
-            self.merge_definition_fallback(&mut result, &symbols, &prompt)?;
+            self.merge_definition_fallback(&mut result, &evidence.symbols, &prompt)?;
         }
-        Ok((
-            result,
-            prompt,
-            Some(Evidence {
-                symbols,
-                scores,
-                concepts,
-                task: task.to_owned(),
-            }),
-        ))
+        Ok((result, prompt, Some(evidence)))
     }
 }
 
@@ -536,6 +603,146 @@ impl CodeIndex<'_> {
 mod tests {
     use super::*;
     use crate::ContextExcerpt;
+
+    fn function(path: &str, name: &str, start: usize) -> Hit {
+        let mut hit = literal::line_hit(path, name, start, String::new());
+        hit.location.kind = "function".into();
+        hit
+    }
+
+    #[test]
+    fn translated_fallback_preserves_an_independently_selected_definition() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let db = rusqlite::Connection::open_in_memory()?;
+        let index = CodeIndex::new(&db, root.path().to_str().unwrap());
+        let mut result = literal::search(root.path(), &["unused.rs".into()], "test", 4)?;
+        let last = function("transport.rs", "send", 7);
+        let mut field = literal::line_hit("options.rs", "Mailbox::limit", 1, "limit: u32".into());
+        field.location.kind = "field".into();
+        result.hits = vec![
+            function("a.rs", "write", 1),
+            function("a.rs", "read", 5),
+            function("b.rs", "open", 1),
+            function("c.rs", "close", 1),
+            last.clone(),
+            function("options.rs", "save", 9),
+        ];
+        let mut expanded = [field, last];
+        let prompt = "send mailbox limit";
+        index.merge_definition_fallback(&mut result, &expanded, prompt)?;
+        assert_eq!(result.hits[4].location.name, "send");
+        // A same-name overload does not protect the fourth file. Keep the
+        // stronger field as its file's only representative, after three paths.
+        expanded[1] = function("transport.rs", "send", 15);
+        index.merge_definition_fallback(&mut result, &expanded, prompt)?;
+        assert_eq!(result.hits[4].location.name, "Mailbox::limit");
+        assert_eq!(result.hits[5].location.name, "send");
+        assert_eq!(result.hits.len(), 6);
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_close_corroborated_function_can_take_the_last_slot() {
+        let mut hits = vec![
+            function("a.rs", "write", 1),
+            function("b.rs", "save", 1),
+            function("c.rs", "close", 1),
+            function("d.rs", "clear", 1),
+            function("e.rs", "Cache::reset", 1),
+            function("f.rs", "Worker::flush", 7),
+        ];
+        let scores = hits
+            .iter()
+            .zip([4., 3.8, 3.4, 3., 2.9, 2.6])
+            .map(|(h, selection)| {
+                (
+                    h.location.path.clone(),
+                    FileScore {
+                        selection,
+                        agreement: selection,
+                    },
+                )
+            })
+            .collect();
+        let mut evidence = Evidence {
+            symbols: hits[4..].to_vec(),
+            concepts: vec![vec!["flush".into()], vec!["cache".into()]],
+            scores,
+            ..Evidence::default()
+        };
+        for h in &mut evidence.symbols {
+            h.snippet = "flushCache();".into();
+        }
+        let paths = |hits: &[Hit]| {
+            hits.iter()
+                .map(|h| h.location.path.clone())
+                .collect::<Vec<_>>()
+        };
+        let original = paths(&hits);
+        // A receiver alone, an adjacent overload and a score tie cannot win.
+        evidence.symbols[1].location.start = 6;
+        evidence.select(&mut hits);
+        assert_eq!(paths(&hits), original);
+        evidence.symbols[1].location.start = 7;
+        evidence.symbols[1].snippet_end += 1;
+        evidence.select(&mut hits);
+        assert_eq!(paths(&hits), original);
+        evidence.symbols[1].snippet_end -= 1;
+        evidence.scores.get_mut("f.rs").unwrap().selection = 2.5;
+        evidence.select(&mut hits);
+        assert_eq!(paths(&hits), original);
+        evidence.scores.get_mut("f.rs").unwrap().selection = 2.6;
+        evidence.select(&mut hits);
+        assert_eq!(
+            paths(&hits),
+            ["a.rs", "b.rs", "c.rs", "f.rs", "d.rs", "e.rs"]
+        );
+    }
+
+    #[test]
+    fn shared_clues_explicit_routes_and_distant_files_cannot_displace_a_result() {
+        let mut hits = (0..2 * TARGET_FILES)
+            .map(|i| function(&format!("{i}.rs"), "write", 1))
+            .collect::<Vec<_>>();
+        hits.push(function("queue.rs", "drain", 1));
+        let mut evidence = Evidence {
+            concepts: vec![vec!["drain".into()], vec!["queue".into()]],
+            scores: hits
+                .iter()
+                .map(|h| {
+                    (
+                        h.location.path.clone(),
+                        FileScore {
+                            selection: 1.,
+                            agreement: 1.,
+                        },
+                    )
+                })
+                .collect(),
+            ..Evidence::default()
+        };
+        evidence.select(&mut hits);
+        assert_eq!(hits[TARGET_FILES - 1].location.path, "3.rs");
+        hits.swap(TARGET_FILES, 2 * TARGET_FILES);
+        hits[0].location.name = "drainQueue".into();
+        evidence.select(&mut hits);
+        assert_eq!(hits[TARGET_FILES - 1].location.path, "3.rs");
+        hits[0].location.name = "write".into();
+        let scores = std::mem::take(&mut evidence.scores);
+        evidence.select(&mut hits);
+        assert_eq!(hits[TARGET_FILES - 1].location.path, "3.rs");
+        evidence.scores = scores;
+        // A qualified topic on both path and name already earns a full
+        // vote in the final ranking. Do not discard it for a half vote.
+        hits[TARGET_FILES - 1] = function("drain.rs", "Drain::poll", 1);
+        let score = evidence.scores.remove("3.rs").unwrap();
+        evidence.scores.insert("drain.rs".to_owned(), score);
+        evidence.select(&mut hits);
+        assert_eq!(hits[TARGET_FILES - 1].location.path, "drain.rs");
+        hits[TARGET_FILES - 1].location.name = "poll".into();
+        evidence.select(&mut hits);
+        assert_eq!(hits[TARGET_FILES - 1].location.path, "queue.rs");
+    }
 
     #[test]
     fn direct_and_scoped_views_filter_before_limiting() -> Result<()> {
@@ -635,18 +842,25 @@ mod tests {
             semantic: false,
             offline: false,
         };
-        let mut evidence = Evidence {
-            symbols: vec![],
-            concepts: vec![],
-            task: String::new(),
-            scores: HashMap::new(),
-        };
+        let mut evidence = Evidence::default();
         let query = HashSet::from(["shared", "send", "parcel"]);
         // An explicit route or an unscored fallback cannot be displaced.
-        evidence.scores.insert("b.rs".into(), 2.);
+        evidence.scores.insert(
+            "b.rs".into(),
+            FileScore {
+                selection: 2.,
+                agreement: 2.,
+            },
+        );
         evidence.rerank(&mut page, 2, &query);
         assert_eq!(page.targets[0].path, "a.rs");
-        evidence.scores.insert("a.rs".into(), 2.5);
+        evidence.scores.insert(
+            "a.rs".into(),
+            FileScore {
+                selection: 2.5,
+                agreement: 2.5,
+            },
+        );
         evidence.rerank(&mut page, 2, &HashSet::from(["shared", "send"]));
         assert_eq!(page.targets[0].path, "a.rs");
         evidence.rerank(&mut page, 2, &query);

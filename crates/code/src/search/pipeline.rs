@@ -2,8 +2,9 @@
 //! `QueryPlan` -> `Recall` -> `GraphExpand` -> `VerifyAndRank` -> `Materialize`.
 use super::{
     CodeIndex, Dispatch, Goal, Hint, Hit, Intent, Location, Query, Reference, Results, Scores,
-    Verified, aggregate, expand::Neighbor, file_rank, first, fusion, han, literal, location,
-    offline, qualified_method, query as lexical_query, recall, routing, verify, visible_sources,
+    Verified, aggregate, bilingual::Branch, expand::Neighbor, file_rank, first, fusion, han,
+    literal, location, offline, qualified_method, query as lexical_query, recall, routing, verify,
+    visible_sources,
 };
 #[cfg(feature = "local-model")]
 use super::{Pending, digest, read, visible};
@@ -68,7 +69,7 @@ impl CodeIndex<'_> {
         limit: usize,
         semantic: bool,
         hints: &[Hint],
-        original: Option<&Results>,
+        branch: Option<Branch<'_>>,
         #[cfg(feature = "local-model")] pending: Option<Pending<'_>>,
     ) -> Result<Results> {
         let mut timer = crate::IndexTimer::start();
@@ -118,14 +119,19 @@ impl CodeIndex<'_> {
             semantic,
             automatic,
             hints,
-            original,
+            branch,
             &mut timer,
             #[cfg(feature = "local-model")]
             pending,
         )?;
         let expanded = self.stage_graph_expand(&mut recalled, &mut timer)?;
         let ranked = self.stage_verify_and_rank(&mut recalled, expanded, &mut timer)?;
-        let results = self.stage_materialize(&mut recalled, ranked, original, &mut timer)?;
+        let results = self.stage_materialize(
+            &mut recalled,
+            ranked,
+            branch.map(|b| b.original),
+            &mut timer,
+        )?;
 
         #[cfg(feature = "maxscore")]
         if let Some(tx) = lexical_snapshot {
@@ -142,7 +148,7 @@ impl CodeIndex<'_> {
         semantic: bool,
         automatic: bool,
         hints: &[Hint],
-        original: Option<&Results>,
+        branch: Option<Branch<'_>>,
         timer: &mut crate::IndexTimer,
         #[cfg(feature = "local-model")] pending: Option<Pending<'_>>,
     ) -> Result<RecallState<'a>> {
@@ -152,6 +158,7 @@ impl CodeIndex<'_> {
         // until the current tracked set and Git ignore rules allow its path.
         let mut scores = Scores::new();
         let paths = Visibility::start(Path::new(self.project), automatic)?;
+        let original = branch.map(|b| b.original);
         let (q, precise) = self.recall_lexical(task, original, &mut scores, timer)?;
         let mut verified = Verified::from_visibility(paths);
         if let Some(first) = original {
@@ -168,7 +175,11 @@ impl CodeIndex<'_> {
         let prose =
             (!literal::identifier(task) || task.chars().any(han)) && hints.is_empty() && !exact;
         if prose {
-            self.function_fields(&q, &mut scores)?;
+            if let Some(fields) = branch.and_then(|b| b.fields) {
+                fields.apply(&mut scores);
+            } else {
+                self.field_votes([q.as_str()])?[0].apply(&mut scores);
+            }
             timer.lap("search.fields", scores.len());
         }
         let goal = if self.expand && hints.is_empty() && !scores.values().any(|c| c.exact) {
