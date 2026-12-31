@@ -9,7 +9,7 @@ mod candidates;
 mod chains;
 mod context;
 mod continuity;
-pub(crate) use context::append_context_blocks;
+pub(crate) use context::{append_context_blocks, context_line_cost};
 mod edit;
 mod flow;
 mod focus;

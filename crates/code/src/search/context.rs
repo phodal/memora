@@ -141,6 +141,7 @@ impl CodeIndex<'_> {
         let mut windows = Vec::new();
         let mut definitions = Vec::new();
         let mut branch = None;
+        let mut min_block_cost = usize::MAX;
         if !results.hits.iter().any(|h| {
             crate::navigation::test_file(&h.location.path)
                 && (matches_test(&h.location.name) || matches_test(&h.snippet))
@@ -305,6 +306,20 @@ impl CodeIndex<'_> {
             if covered.start() == &1 && *covered.end() >= lines.len() {
                 continue;
             }
+            // The statement planner would reread and parse the selected
+            // files. While the lines are already here, bound the cheapest
+            // new excerpt. Later windows can only reduce the space left.
+            let before = *covered.start() - 1;
+            let after = *covered.end();
+            if ranked_files && remaining > 0 {
+                for line in lines[..before].iter().chain(&lines[after..]) {
+                    if line.len() + 1 < min_block_cost
+                        && let Some(cost) = crate::navigation::context_line_cost(line)
+                    {
+                        min_block_cost = cost;
+                    }
+                }
+            }
             // The primary rank is file-diverse. Queue disjoint evidence only
             // from the same digest-checked, admissible, redacted snapshot.
             if (expand || ranked_files)
@@ -312,8 +327,6 @@ impl CodeIndex<'_> {
                 && remaining > 0
                 && src.len() <= 512 * 1024
             {
-                let before = *covered.start() - 1;
-                let after = *covered.end();
                 for (offset, region) in [(0, &lines[..before]), (after, &lines[after..])] {
                     if let Some((lo, hi, score)) = best_window(
                         region,
@@ -512,7 +525,7 @@ impl CodeIndex<'_> {
             }
         }
         if let Some(mut evidence) = evidence {
-            if remaining > 0 && primary > 0 {
+            if remaining >= min_block_cost && primary > 0 {
                 results.hits = std::mem::take(&mut evidence.symbols);
                 crate::navigation::append_context_blocks(
                     self,
