@@ -921,7 +921,7 @@ impl CodeIndex<'_> {
         limit: usize,
         semantic: bool,
         hints: &[Hint],
-        original: Option<&Results>,
+        branch: Option<bilingual::Branch<'_>>,
         #[cfg(feature = "local-model")] pending: Option<Pending<'_>>,
     ) -> Result<Results> {
         self.run_search_pipeline(
@@ -929,7 +929,7 @@ impl CodeIndex<'_> {
             limit,
             semantic,
             hints,
-            original,
+            branch,
             #[cfg(feature = "local-model")]
             pending,
         )
