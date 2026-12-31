@@ -1,4 +1,4 @@
-//! Compact, project-bound edit evidence. Preserve search order and source coordinates.
+//! Compact, project-bound edit evidence. Preserve source coordinates across file reranking.
 use super::{CodeIndex, digest, read};
 use anyhow::Result;
 use memora_storage::sensitive;
@@ -91,8 +91,8 @@ impl CodeIndex<'_> {
         expand: bool,
     ) -> Result<CodeContext> {
         anyhow::ensure!(!sensitive(query), "sensitive query");
-        let (mut results, prompt, symbols) = self.compact_candidates(query)?;
-        let ranked_files = symbols.is_some();
+        let (mut results, prompt, evidence) = self.compact_candidates(query)?;
+        let ranked_files = evidence.is_some();
         results.prefer_source(query);
         let mut out = CodeContext {
             targets: vec![],
@@ -392,7 +392,8 @@ impl CodeIndex<'_> {
         // Reserve a lexical view for concentrated matches outside the
         // primary definitions. Share the remaining space across files and
         // let the statement planner fill the rest without repeating lines.
-        let share = remaining / out.targets.len().max(1);
+        let primary = out.targets.len();
+        let share = remaining / primary.max(1);
         for (_, mut item) in windows {
             if out
                 .related_definitions
@@ -426,19 +427,19 @@ impl CodeIndex<'_> {
                 break;
             }
         }
-        if let Some(symbols) = symbols
-            && remaining > 0
-            && !out.targets.is_empty()
-        {
-            results.hits = symbols;
-            crate::navigation::append_context_blocks(
-                self,
-                (query, &prompt),
-                &results,
-                &mut out,
-                remaining,
-                (!expand).then_some(DEFAULT_RESPONSE_TOKENS),
-            )?;
+        if let Some(mut evidence) = evidence {
+            if remaining > 0 && primary > 0 {
+                results.hits = std::mem::take(&mut evidence.symbols);
+                crate::navigation::append_context_blocks(
+                    self,
+                    (query, &prompt),
+                    &results,
+                    &mut out,
+                    remaining,
+                    (!expand).then_some(DEFAULT_RESPONSE_TOKENS),
+                )?;
+            }
+            evidence.rerank(&mut out, primary, &terms);
         }
         out.stale.sort();
         out.stale.dedup();

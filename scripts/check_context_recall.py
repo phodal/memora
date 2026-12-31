@@ -191,8 +191,8 @@ def main():
                 files, reference_files = [sum(0 < r <= k for r in ranks) for ranks in zip(*subset)]
                 print(f'{label} {lang} file@{k}: Memora={files}/{len(subset)}, '
                       f'stored Auggie={reference_files}/{len(subset)}')
-                if lang == 'all' and k == 4 and files <= reference_files:
-                    failures.append(f'{label} file@4')
+                if lang == 'all' and files <= reference_files:
+                    failures.append(f'{label} file@{k}')
     require(not failures, f'Context recall gate failed: {failures}')
 
 
