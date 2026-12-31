@@ -3,6 +3,7 @@ mod bilingual;
 mod companions;
 mod context;
 mod context_files;
+mod lexical_views;
 pub use context::{CodeContext, ContextExcerpt};
 mod aggregate;
 #[cfg(feature = "local-model")]
