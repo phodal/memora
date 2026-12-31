@@ -18,6 +18,16 @@ fn peripheral(statement: &str, question: &str) -> bool {
         return false;
     }
     let lower = text.to_ascii_lowercase();
+    // Some restrictive adverbs and subordinators have no grammar tag. A
+    // later preposition or article must not turn their scope into filler.
+    if matches!(
+        lower.split_ascii_whitespace().next(),
+        Some("only" | "unless" | "until" | "before" | "while" | "provided" | "assuming")
+    ) || lower.starts_with(['只', '仅'])
+        || lower.starts_with("除非")
+    {
+        return false;
+    }
     let mut rest = lower.as_str();
     let mut prose = false;
     while !rest.is_empty() {
@@ -102,6 +112,9 @@ mod tests {
         let q = "Where is the outgoing parcel weight checked?";
         let request = format!("I am curious. {q} Please keep it brief for me.");
         assert_eq!(question(&request, &[], false), q);
+        let scoped = format!("Only on unix. {q}");
+        let request = format!("{scoped} Please keep it brief for me.");
+        assert_eq!(question(&request, &[], false), scoped);
         let q = "队列中的文件在哪里进行批量处理？";
         let request = format!("我想了解详情。{q} 希望能简单说明。");
         assert_eq!(question(&request, &[], true), q);
@@ -112,13 +125,19 @@ mod tests {
         for q in [
             "Queue::flush(). Where are pending changes applied?",
             "On unix. Where are pending changes applied?",
+            "Only on unix. Where are pending changes applied?",
+            "Where are pending changes applied? Only on unix.",
             "Where are pending changes applied? Not on mobile.",
             "Where are pending changes applied? Use 64 bits.",
             "When offline, where are pending changes applied?",
             "If empty, skip. Where are pending changes applied?",
             "If empty. Where are pending changes applied?",
+            "Unless the queue is empty. Where are pending changes applied?",
+            "Where are pending changes applied? Until the queue is empty.",
             "Batch workers stalled. Where are pending changes applied?",
             "请求超时。缓存里的文件会在哪一步被批量保存？",
+            "仅在离线时。缓存里的文件会在哪一步被批量保存？",
+            "缓存里的文件会在哪一步被批量保存？除非队列已经为空。",
             "遇到异常时不能写入。缓存里的文件会在哪一步被批量保存？",
             "在 macOS 下。缓存里的文件会在哪一步被批量保存？",
             "I am curious. Why?",
