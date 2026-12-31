@@ -2,6 +2,14 @@
 use super::*;
 use crate::{CodeContext, ContextExcerpt};
 
+// A line of closing delimiters can finish a block, but is not useful as
+// a separate excerpt. Extras::admit also charges the newline on each line.
+pub(crate) fn context_line_cost(text: &str) -> Option<usize> {
+    text.chars()
+        .any(|c| !c.is_whitespace() && !matches!(c, '}' | ')' | ']' | ';' | ','))
+        .then_some(text.len() + 1)
+}
+
 // A body line can outrank its condition. Resolve both to the same short
 // syntax range before charging bytes or truncating the serialized response.
 fn guard_ranges(layouts: &Layouts, file: &File) -> HashMap<usize, (usize, usize)> {
@@ -140,7 +148,8 @@ pub(crate) fn append_context_blocks(
                 continue;
             };
             for span in file.ranges {
-                if span.text.trim().is_empty() || memora_storage::sensitive(&span.text) {
+                if context_line_cost(&span.text).is_none() || memora_storage::sensitive(&span.text)
+                {
                     continue;
                 }
                 out.targets.push(ContextExcerpt {
@@ -178,6 +187,16 @@ pub(crate) fn append_context_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_closers_do_not_justify_planning_another_excerpt() {
+        for text in ["", "\t ", "  };", "  ]),\n }"] {
+            assert_eq!(context_line_cost(text), None);
+        }
+        for text in ["x", "  try {", "  中", "  []", "  ()", "  {};", "a()\n  };"] {
+            assert_eq!(context_line_cost(text), Some(text.len() + 1));
+        }
+    }
 
     #[test]
     fn guard_and_body_share_one_budget_boundary() {

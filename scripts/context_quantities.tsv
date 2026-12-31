@@ -1,0 +1,4 @@
+suite	ordinal	key_lines	original	equivalents	controls
+fixed	33	551	1950毫秒	1950 毫秒|1950ms|1950 ms|1.95 秒	-
+fixed	36	132,140	32 KiB	32KiB|32 * 1024|32768	-
+pero	17	106	16MB	16 MB|16 MiB|16 * 1024 * 1024|16777216	16000000

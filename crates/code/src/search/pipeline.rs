@@ -34,6 +34,7 @@ impl QueryPlan<'_> {
 
 pub(super) struct RecallState<'a> {
     pub(super) plan: QueryPlan<'a>,
+    quantity_chunks: Vec<super::quantity::Passage>,
     pub(super) scores: Scores,
     pub(super) ranks: HashMap<i64, usize>,
     pub(super) fusion: fusion::Fusion,
@@ -159,7 +160,7 @@ impl CodeIndex<'_> {
         let mut scores = Scores::new();
         let paths = Visibility::start(Path::new(self.project), automatic)?;
         let original = branch.map(|b| b.original);
-        let (q, precise) = self.recall_lexical(task, original, &mut scores, timer)?;
+        let (q, passages) = self.recall_lexical(task, original, &mut scores, timer)?;
         let mut verified = Verified::from_visibility(paths);
         if let Some(first) = original {
             // A ticket crosses HTTP requests. Re-read the original evidence
@@ -253,8 +254,14 @@ impl CodeIndex<'_> {
                 && intent.implementation_only_or_general()
                 && goal.anchor.is_none(),
         );
-        let pending_phrases =
-            self.fuse(&query, &mut scores, &ranks, precise, &mut fusion, limit)?;
+        let pending_phrases = self.fuse(
+            &query,
+            &mut scores,
+            &ranks,
+            passages.precise,
+            &mut fusion,
+            limit,
+        )?;
         #[cfg(feature = "partial-bench")]
         if self.partial.direct
             && let Some(q) = &vector
@@ -277,6 +284,7 @@ impl CodeIndex<'_> {
         };
         Ok(RecallState {
             plan,
+            quantity_chunks: passages.quantity_chunks,
             scores,
             ranks,
             fusion,
@@ -297,7 +305,7 @@ impl CodeIndex<'_> {
         original: Option<&Results>,
         scores: &mut Scores,
         timer: &mut crate::IndexTimer,
-    ) -> Result<(String, bool)> {
+    ) -> Result<(String, recall::Passages)> {
         let mut exact = self.db.prepare_cached(
             "SELECT s.id FROM code_symbol s CROSS JOIN code_file f ON s.file=f.id
          WHERE f.project=?1 AND (s.name=?2 OR s.qualified=?2)",
@@ -341,11 +349,11 @@ impl CodeIndex<'_> {
             offline::recall(self.db, self.project, task, scores)?;
         }
         timer.lap("search.definitions", scores.len());
-        let precise = self.passages(task, &q, scores)?;
+        let passages = self.passages(task, &q, scores)?;
         timer.lap("search.passages", scores.len());
         self.substrings(task, scores)?;
         timer.lap("search.substring", scores.len());
-        Ok((q, precise))
+        Ok((q, passages))
     }
 
     fn recall_aliases_and_hints(
@@ -925,6 +933,7 @@ impl CodeIndex<'_> {
             project: self.project.to_owned(),
             full_semantic_weight: semantic && state.confidence >= 1.,
             checked: std::mem::take(&mut state.verified.checked),
+            quantity_chunks: std::mem::take(&mut state.quantity_chunks),
             scored_symbols: ranked_state.scored_symbols,
             ranked_symbols,
             #[cfg(feature = "partial-bench")]

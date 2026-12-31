@@ -24,6 +24,10 @@
 
 以 `memora mcp --code-only` 启动时，`code.context` 只接收 `query` 和可选的 `source_bytes`。它返回 `targets`、`related_definitions`、`relevant_tests` 和 `stale`。默认最多四个目标文件，共用 8,192 字节源码预算。精准查询单个函数时，默认只摘取该定义。普通实现问题在主要定义之后，可以补充同文件中不重叠的片段。文件排名按路径第一次出现计算。显式传入 `source_bytes` 可以请求更多源码，范围为 1,024 到 24,576 字节。
 
+询问容量或超时时，保留数值、单位和用途有助于区分同值常量。例如，`上传缓冲区的 32KiB 上限在哪里检查？` 可以找到 `32 * 1024`、`1 << 15` 或 `32_768`。`MiB` 和明确写出的字节数按精确值匹配。`MB` 同时考虑十进制定义和源码中常见的二进制写法。
+
+查询默认值或状态变化时，`related_definitions` 还可能包含同文件中直接相关的短分支。未指定 `source_bytes` 时，这类分支至多补一处，最多五行。显式传入 `source_bytes` 会启用更宽的补充窗口，即使传入的恰好是 `8192`。该参数限制源码字节数，工具响应还包含路径、坐标和其他元数据。
+
 以下导航参数适用于 `memora mcp --code`。
 
 ## 查找相关文件
@@ -92,3 +96,5 @@ max_bytes 默认 8192，支持 4–65536。offset 是当前区间文本内的 UT
 [词法回放与指标](https://github.com/phodal/memora-benchmarks/blob/7c41f9c8bd92588db771e0a085177e04fdefcba9/eval/indexing/navigation/README.md)
 
 [默认检索与历史 Auggie 结果复测](context-recall.md)
+
+[数字语义、同文件定位与 Auggie 实测](context-quantities.md)

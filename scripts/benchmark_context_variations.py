@@ -12,7 +12,8 @@ import tempfile
 
 import tiktoken
 
-from check_context_recall import CASES, PILOT_CASES, TREE, context_server, load, measure, require
+from check_context_recall import (CASES, PILOT_CASES, TREE, context_server, load, measure, require,
+                                  with_location_request)
 from replay_context_comparison import fixtures, module
 
 
@@ -22,7 +23,7 @@ def variants(q):
     yield 'base', q
     yield 'prefix', ('请结合当前仓库的实现帮我看一下这个问题。' if zh else
                      'Please look into this question in the current repository. ') + q
-    yield 'suffix', q + (' 请指出对应的代码位置。' if zh else ' Please show the relevant code location.')
+    yield 'suffix', with_location_request(q)
     yield 'inline', ('从现有代码来看，' if zh else 'Based on the existing code, ') + q
     yield 'wrap', (f'帮我从这个项目里找一下。{q} 最好能给出行号。' if zh else
                    f'I need a pointer in this project. {q} Line numbers would help.')

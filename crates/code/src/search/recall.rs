@@ -1,5 +1,5 @@
 //! Fuse independent evidence at the definition and file levels.
-use super::{CodeIndex, Query, Scores, han, terms};
+use super::{CodeIndex, Query, Scores, han, quantity::Quantity, terms};
 use anyhow::Result;
 use rusqlite::params;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -45,7 +45,7 @@ fn clues(task: &str, modules: bool) -> BTreeSet<&str> {
     .map(|s| s.trim_matches('.'))
     .filter(|s| {
         s.len() >= 3
-            && (s.contains('.')
+            && ((s.contains('.') && !Quantity::decimal_unit(task, s))
                 || (modules && s.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
                 || matches!(s.as_bytes()[0], b'\'' | b'"' | b'`')
                     && s.as_bytes().first() == s.as_bytes().last())
@@ -136,21 +136,21 @@ struct Anchors {
     primary: String,
     fallback: Option<String>,
     precise: bool,
-    byte_limit: bool,
+    numeric: String,
+    quantities: Vec<Quantity>,
 }
 
 fn anchors(task: &str) -> Anchors {
-    let mut byte_limit = false;
+    let quantities = Quantity::parse(task);
     let mut constraints = BTreeSet::new();
     let mut phrases = BTreeSet::new();
     let mut words = Vec::new();
     let mixed = task.chars().any(han);
-    let mut tokens = task
+    let tokens = task
         .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
         .map(|w| w.trim_matches('.'))
-        .filter(|w| !w.is_empty())
-        .peekable();
-    while let Some(token) = tokens.next() {
+        .filter(|w| !w.is_empty());
+    for token in tokens {
         let normalized = terms(token)
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -169,26 +169,8 @@ fn anchors(task: &str) -> Anchors {
             {
                 constraints.insert(format!("\"{n}\""));
             }
-            // Translators commonly split a quantity from its unit.
-            let suffix = if digits == token.len() {
-                tokens.peek().copied().unwrap_or("")
-            } else {
-                &token[digits..]
-            };
-            let power = match suffix.to_ascii_lowercase().as_str() {
-                "kb" | "kib" => 1,
-                "mb" | "mib" => 2,
-                "gb" | "gib" => 3,
-                _ => continue,
-            };
-            if digits == token.len() {
-                tokens.next();
-            }
-            if let Some(bytes) = n.checked_mul(1024u64.pow(power)) {
-                byte_limit = true;
-                constraints.insert(format!("\"{bytes}\""));
-                constraints.insert(format!("\"{n}{}\"", " 1024".repeat(power as usize)));
-            }
+            // The numeric channel already covers split and joined units.
+            continue;
         }
         if !normalized.is_empty() {
             words.push(normalized);
@@ -210,7 +192,7 @@ fn anchors(task: &str) -> Anchors {
             }
         }
     }
-    let precise = !constraints.is_empty();
+    let precise = !constraints.is_empty() || !quantities.is_empty();
     let expression = |set: BTreeSet<String>| {
         if set.is_empty() {
             String::new()
@@ -221,18 +203,35 @@ fn anchors(task: &str) -> Anchors {
             )
         }
     };
-    let fallback = (mixed && words.len() > 1 && !phrases.is_empty())
+    let fallback = ((mixed && words.len() > 1 || !quantities.is_empty()) && !phrases.is_empty())
         .then(|| expression(std::mem::take(&mut phrases)));
     Anchors {
         primary: expression(if precise { constraints } else { phrases }),
         fallback,
         precise,
-        byte_limit,
+        numeric: expression(
+            quantities
+                .iter()
+                .copied()
+                .flat_map(Quantity::expressions)
+                .collect(),
+        ),
+        quantities,
     }
 }
 
+pub(super) struct Passages {
+    pub(super) precise: bool,
+    pub(super) quantity_chunks: Vec<super::quantity::Passage>,
+}
+
 impl CodeIndex<'_> {
-    pub(super) fn passages(&self, task: &str, query: &str, scores: &mut Scores) -> Result<bool> {
+    pub(super) fn passages(
+        &self,
+        task: &str,
+        query: &str,
+        scores: &mut Scores,
+    ) -> Result<Passages> {
         // Do not fetch passage bodies for the top-k sorter unless we need
         // to verify literals, qualified access or byte-limit context.
         let literals = Clues::new(task, self.modules)?;
@@ -240,9 +239,10 @@ impl CodeIndex<'_> {
             primary: anchor,
             fallback,
             mut precise,
-            byte_limit,
+            numeric,
+            quantities,
         } = anchors(task);
-        let context = if byte_limit {
+        let context = if !quantities.is_empty() {
             terms(task)
                 .split_whitespace()
                 .filter(|word| {
@@ -257,16 +257,31 @@ impl CodeIndex<'_> {
         };
         let lookup = self.document_lookup()?;
         let mut timer = crate::IndexTimer::start();
-        for q in [query, anchor.as_str()] {
-            if q.is_empty() {
+        let mut quantity_chunks = Vec::new();
+        for (q, is_number, is_anchor) in [
+            (query, false, false),
+            (numeric.as_str(), true, true),
+            (anchor.as_str(), false, true),
+        ] {
+            let fallback = (is_anchor && !is_number && quantity_chunks.is_empty())
+                .then_some(fallback.as_deref())
+                .flatten();
+            if q.is_empty() && fallback.is_none() {
                 continue;
             }
             let mut rank = 0;
-            let with_body = literals.matcher.is_some() || (q == anchor && !context.is_empty());
-            let mut rows = self.passage_rows(lookup, q, with_body)?;
-            if q == anchor
-                && rows.is_empty()
-                && let Some(phrase) = &fallback
+            let with_body = literals.matcher.is_some() || is_number;
+            let mut rows = if q.is_empty() {
+                Vec::new()
+            } else {
+                self.passage_rows(lookup, q, with_body)?
+            };
+            if is_number {
+                // FTS drops arithmetic operators. Never award a phrase vote
+                // for addition, a longer product, or a quoted example.
+                quantity_chunks = self.quantity_passages(&mut rows, &quantities)?;
+            } else if rows.is_empty()
+                && let Some(phrase) = fallback
             {
                 // A compound name alone does not corroborate the whole
                 // conjunction or any quantity attached to it.
@@ -274,7 +289,7 @@ impl CodeIndex<'_> {
                 rows = self.passage_rows(lookup, phrase, with_body)?;
             }
             timer.lap(
-                if q == query {
+                if !is_anchor {
                     "passages.main"
                 } else {
                     "passages.anchor"
@@ -291,9 +306,8 @@ impl CodeIndex<'_> {
                         c.lexical_chunk = Some(row.chunk);
                     }
                 }
-                // The same byte limit may occur across unrelated languages.
-                // Prefer a passage containing multiple distinct query terms too.
-                if precise && q == anchor && !context.is_empty() && c.literal < 2 {
+                // Prefer a verified quantity with independent lexical support.
+                if is_number && !context.is_empty() && c.literal < 2 {
                     let text = terms(row.body.as_deref().unwrap_or(""));
                     let words = text
                         .split_whitespace()
@@ -312,7 +326,7 @@ impl CodeIndex<'_> {
                 }
                 // One vote per definition, including definitions outside the
                 // whole-symbol shortlist. Prefer the more specific preview.
-                let route = if q == query {
+                let route = if !is_anchor {
                     &mut c.passage
                 } else {
                     &mut c.anchor_rank
@@ -327,7 +341,10 @@ impl CodeIndex<'_> {
             }
             timer.lap("passages.evidence", rank);
         }
-        Ok(precise)
+        Ok(Passages {
+            precise,
+            quantity_chunks,
+        })
     }
 
     // Search a named file even when all its definitions are outside the
@@ -636,14 +653,121 @@ mod tests {
     fn quantity_after_long_prose_is_still_a_constraint() {
         let task = format!("{} limit 128 KiB", "读取 buffer ".repeat(70));
         let Anchors {
-            primary: q,
+            numeric: q,
             precise,
-            byte_limit: bytes,
+            quantities: bytes,
             ..
         } = anchors(&task);
-        assert!(precise && bytes);
+        assert!(precise && matches!(&bytes[..], [Quantity::Bytes(..)]));
         assert!(q.contains("\"131072\""));
         assert!(q.contains("\"128 1024\""));
+    }
+
+    #[test]
+    fn numeric_clues_distinguish_a_unit_from_a_version_or_literal() {
+        let found = clues("queue.wait 2.5 秒 1.25s 7.5 MiB version 3.8 `0.75`", false);
+        assert_eq!(found, BTreeSet::from(["queue.wait", "3.8", "`0.75`"]));
+    }
+
+    #[test]
+    fn numeric_votes_require_source_arithmetic_even_when_fts_matches() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        std::fs::write(
+            root.join("lib.rs"),
+            "fn a() { read(48 * 1024); }\nfn b() { read(48 + 1024); }\n\
+             fn c() { read(48 * 1024 * 1024); }\nfn d() { log(\"48 * 1024\"); }\n\
+             fn e() { retry(2500); }\nfn f() { read(48 << 10); }",
+        )?;
+        for args in [vec!["init", "-q"], vec!["add", "."]] {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .status()?
+                    .success()
+            );
+        }
+        let db = rusqlite::Connection::open_in_memory()?;
+        let index = CodeIndex::new(&db, root.to_str().unwrap());
+        index.refresh()?;
+        for (task, count) in [("48KiB", 2), ("48 KiB or 2.5 seconds", 3)] {
+            let mut scores = Scores::default();
+            let result = index.passages(task, "", &mut scores)?;
+            assert!(result.precise);
+            assert_eq!(result.quantity_chunks.len(), count, "{task}");
+            assert_eq!(
+                scores.values().filter(|s| s.anchor_rank.is_some()).count(),
+                count
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn numeric_votes_use_the_enclosing_source_and_fall_back_to_phrases() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        // The delimiter and the apparent match need not be in the same chunk.
+        let padding = "documentation only\n".repeat(90);
+        std::fs::write(
+            root.join("lib.rs"),
+            format!(
+                "fn commented() {{ /*\n{padding}payload limit 48 * 1024\n*/ read(17); }}\n\
+                 fn raw() {{ let s = r#\"\n{padding}payload limit 48 * 1024\n\"#; }}\n\
+                 fn real() {{ /*\nold 48 * 1024\n*/\nread(48 << 10); }}\n\
+                 fn grouped() {{ if size > (48 << 10) - 1 {{ abort(); }} }}\n\
+                 fn continued() {{ let limit = (48 << 10)\n    - 1; }}\n\
+                 fn scaled() {{ let limit = factor *\n    (48 << 10); }}\n\
+                 fn last() {{ let s = r#\"\nexample\n\"#; read(48 * 1024); }}\n\
+                 fn grouped_product() {{ read(48 * 1_024); }}\n\
+                 fn grouped_factor() {{ read(3 * 1_048_576); }}\n\
+                 fn grouped_repeat() {{ read(3 * 1_024 * 1_024); }}\n\
+                 fn archive() {{ Duration::from_secs(2_500); }}\n\
+                 fn retry_backoff() {{ schedule(DEFAULT_DELAY); }}\n"
+            ),
+        )?;
+        std::fs::write(
+            root.join("message.py"),
+            "def write():\n    doc = \"\"\"\npayload limit 48 * 1024\n\"\"\"\n    read(11)\n\ndef reduced():\n    return 49152 // 2\n",
+        )?;
+        std::fs::write(
+            root.join("wait.go"),
+            "package delay\nfunc wait() { sleep(2_500 * time.Second) }\n\
+             func doc() { text := `\npayload limit 48 * 1024\n` }\n",
+        )?;
+        for args in [vec!["init", "-q"], vec!["add", "."]] {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .status()?
+                    .success()
+            );
+        }
+        let db = rusqlite::Connection::open_in_memory()?;
+        let index = CodeIndex::new(&db, root.to_str().unwrap());
+        index.refresh()?;
+        for (task, count) in [
+            ("48KiB", 3),
+            ("3 MiB", 2),
+            ("archive timeout 2500 seconds", 2),
+        ] {
+            let mut scores = Scores::default();
+            let result = index.passages(task, "", &mut scores)?;
+            assert_eq!(result.quantity_chunks.len(), count, "{task}");
+            assert!(result.precise);
+        }
+        let mut scores = Scores::default();
+        let result = index.passages("find retry backoff after 3 seconds", "", &mut scores)?;
+        assert!(!result.precise && result.quantity_chunks.is_empty());
+        let id: i64 = db.query_row(
+            "SELECT id FROM code_symbol WHERE name='retry_backoff'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert!(scores.get(&id).is_some_and(|c| c.anchor_rank.is_some()));
+        Ok(())
     }
 
     #[test]
@@ -692,13 +816,21 @@ mod tests {
         let index = CodeIndex::new(&db, root.to_str().unwrap());
         index.refresh()?;
         let mut scores = Scores::default();
-        assert!(!index.passages("查找 retryQueue 和 missingModule", "", &mut scores)?);
+        assert!(
+            !index
+                .passages("查找 retryQueue 和 missingModule", "", &mut scores)?
+                .precise
+        );
         assert_eq!(
             scores.values().filter(|s| s.anchor_rank.is_some()).count(),
             2
         );
         scores.clear();
-        assert!(index.passages("查找 retryQueue 和 readPacket", "", &mut scores)?);
+        assert!(
+            index
+                .passages("查找 retryQueue 和 readPacket", "", &mut scores)?
+                .precise
+        );
         assert_eq!(scores.len(), 1);
         Ok(())
     }

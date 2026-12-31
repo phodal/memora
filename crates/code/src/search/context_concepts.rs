@@ -6,7 +6,7 @@ pub(super) const PHRASE_VOTE: f64 = 0.5;
 
 // The index keeps its original tokenization. Only split acronym boundaries
 // when comparing source with prose (e.g. HTTPClient with “HTTP client”).
-fn code_terms(text: &str) -> String {
+pub(super) fn code_terms(text: &str) -> String {
     let mut split = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     let mut upper = false;

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from check_context_recall import call, check_excerpt, context_server, measure, rank, require
+from check_context_recall import call, check_excerpt, check_quantities, context_server, measure, rank, require
 import tiktoken
 
 
@@ -57,6 +57,8 @@ def compare_files(binary, bench, name, source, env):
         project = root / 'source'
         bench.archive(source, project, name)
         with context_server(binary, project, root, env) as server:
+            if name == 'pero':
+                check_quantities(server, project, encoder, name, cases)
             indices = {}
             for case, ref in zip(cases, reference, strict=True):
                 group = 'blind' if case['group'] == 'dev' else case['group']

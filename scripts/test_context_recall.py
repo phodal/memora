@@ -10,10 +10,24 @@ from unittest.mock import Mock, patch
 
 from benchmark_context_latency import paired_order
 from benchmark_context_variations import report, variants
-from check_context_recall import check_excerpt, measure
+from check_context_recall import check_excerpt, measure, quantity_queries
 
 
 class ContextRecall(unittest.TestCase):
+    def test_quantities_preserve_the_question_and_keep_controls_separate(self):
+        row = dict(original='6 KiB', equivalents='6KiB|6144', controls='6000')
+        for q in ('Where is the 6 KiB buffer?', '哪里有 6 KiB 的缓冲区？'):
+            cases = list(quantity_queries(q, row))
+            self.assertEqual(len(cases), 8)
+            self.assertEqual(sum(control for *_, control in cases), 2)
+            for label, form, query, control in cases:
+                self.assertEqual(control, form == '6000')
+                self.assertEqual(query.replace(form, '6 KiB'), dict(variants(q))[label])
+        with self.assertRaisesRegex(SystemExit, 'Expected one'):
+            list(quantity_queries('6 KiB or 6 KiB?', row))
+        with self.assertRaisesRegex(SystemExit, 'Duplicate'):
+            list(quantity_queries('6 KiB?', dict(row, controls='6144')))
+
     def test_paired_timing_balances_each_questions_execution_order(self):
         schedule = list(paired_order(5, 4))
         self.assertEqual(schedule, list(paired_order(5, 4)))

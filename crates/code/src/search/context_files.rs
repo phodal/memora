@@ -75,7 +75,7 @@ fn queries(task: &str, prompt: &str) -> (Vec<String>, Vec<Vec<String>>) {
 
 // Match the file order used by collect_context. A second definition in
 // the same file must not consume a slot or move the page boundary.
-fn first_in_files(hits: &[Hit]) -> impl Iterator<Item = (usize, &Hit)> {
+pub(super) fn first_in_files(hits: &[Hit]) -> impl Iterator<Item = (usize, &Hit)> {
     let mut seen = HashSet::new();
     hits.iter()
         .enumerate()
@@ -139,6 +139,7 @@ struct FileScore {
 #[derive(Default)]
 pub(super) struct Evidence {
     pub(super) symbols: Vec<Hit>,
+    pub(super) numeric: Option<(String, usize)>,
     concepts: Vec<Vec<String>>,
     task: String,
     focused: Option<String>,
@@ -146,6 +147,10 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
+    pub(super) fn focused_terms(&self) -> Option<HashSet<&str>> {
+        self.focused.as_deref().map(|s| query_terms(s).collect())
+    }
+
     // Reuse an already verified excerpt only for the identical definition.
     // A neighboring overload or a range spilling outside the body cannot vote.
     fn snippet(&self, loc: &Location) -> &str {
@@ -202,7 +207,7 @@ impl Evidence {
         if primary < 2 || page.iter().any(|e| !self.scores.contains_key(&e.path)) {
             return;
         }
-        let focused = self.focused.as_deref().map(|s| query_terms(s).collect());
+        let focused = self.focused_terms();
         let query = focused.as_ref().unwrap_or(query);
         // Share one vote across distinct query terms visible in the returned
         // source. IDF is local to this page. Repeated windows, mentions and
@@ -240,7 +245,16 @@ impl Evidence {
                 (e.rank, self.scores[&e.path].agreement + share + alignment)
             })
             .collect();
-        order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let pinned = self.numeric.as_ref().and_then(|(path, n)| {
+            page.iter()
+                .find(|e| e.path == *path && (e.start..=e.end).contains(n))
+                .map(|e| e.rank)
+        });
+        order.sort_by(|a, b| {
+            (Some(b.0) == pinned)
+                .cmp(&(Some(a.0) == pinned))
+                .then_with(|| b.1.total_cmp(&a.1))
+        });
         // Preserve rank gaps (e.g. tests) and give all windows of a file its
         // new primary rank. Supplemental ranges stay in planner order.
         let ranks: HashMap<_, _> = order
@@ -337,10 +351,10 @@ impl CodeIndex<'_> {
         query: &Query<'_>,
         views: &[String],
         result: &mut Results,
-    ) -> Result<HashMap<String, FileScore>> {
+        verified: &mut Verified,
+    ) -> Result<Option<HashMap<String, FileScore>>> {
         let mut files = HashMap::<String, Candidate>::new();
         let root = Path::new(self.project);
-        let mut verified = Verified::from_visibility(Visibility::start(root, false)?);
         for hits in self.function_views(views)? {
             verified
                 .allowed
@@ -361,7 +375,7 @@ impl CodeIndex<'_> {
                 {
                     continue;
                 }
-                if !verify(&mut verified, root, path, hash.clone())?
+                if !verify(verified, root, path, hash.clone())?
                     || result
                         .checked
                         .get(path)
@@ -458,16 +472,15 @@ impl CodeIndex<'_> {
         result.stale.extend(
             verified
                 .checked
-                .into_iter()
+                .drain()
                 .filter_map(|(path, hash)| hash.is_none().then_some(path)),
         );
         // The new representatives can include competing cfg definitions.
         let explicit = query.resolve(&mut leaders, root, &result.checked)?;
-        if explicit || literal_match {
-            scores.clear();
-        }
         result.hits = leaders;
-        Ok(scores)
+        // A protected literal is different from a project that simply has
+        // no indexed functions. Constants can still compete in the latter.
+        Ok((!explicit && !literal_match).then_some(scores))
     }
 
     fn merge_definition_fallback(
@@ -532,14 +545,15 @@ impl CodeIndex<'_> {
     pub(super) fn compact_candidates(
         &self,
         raw: &str,
+        parsed: &Query<'_>,
     ) -> Result<(Results, String, Option<Evidence>)> {
-        anyhow::ensure!(raw.trim().len() <= 4096, "query exceeds 4096 bytes");
-        let parsed = Query::parse(raw.trim());
         let task = parsed.retrieval.trim();
+        let quantities = super::quantity::Quantity::parse(task);
         let prose = parsed.source.files.is_empty()
             && parsed.rejected.is_empty()
             && (task.chars().any(super::han)
-                || (!literal::identifier(task) && query_terms(&terms(task)).take(3).count() >= 3));
+                || (!literal::identifier(task)
+                    && (!quantities.is_empty() || query_terms(&terms(task)).take(3).count() >= 3)));
         if !prose {
             return Ok((
                 self.search(raw, SHALLOW_SYMBOLS, true, &[])?,
@@ -581,19 +595,38 @@ impl CodeIndex<'_> {
             }
         });
         let (views, concepts) = queries(focus, focused.as_deref().unwrap_or(&prompt));
-        let scores = self.function_candidates(&parsed, &views, &mut result)?;
-        let evidence = Evidence {
+        let mut verified =
+            Verified::from_visibility(Visibility::start(Path::new(self.project), false)?);
+        let scores = self.function_candidates(parsed, &views, &mut result, &mut verified)?;
+        let may_rerank = scores.is_some();
+        let mut evidence = Evidence {
             symbols,
-            scores,
+            scores: scores.unwrap_or_default(),
             concepts,
             task: task.to_owned(),
             focused: focused.as_deref().map(terms),
+            numeric: None,
         };
         evidence.select(&mut result.hits);
         // Compare translated types, enums and constants against the actual
         // last function, before a different representative can hide them.
         if prompt != task {
             self.merge_definition_fallback(&mut result, &evidence.symbols, &prompt)?;
+        }
+        // Explicit scope, quoted literals and direct lookups retain priority.
+        if may_rerank
+            && !parsed.quoted_call
+            && parsed.requested.is_empty()
+            && let [quantity] = quantities.as_slice()
+        {
+            evidence.numeric = self.numeric_evidence(
+                parsed,
+                *quantity,
+                &prompt,
+                &evidence.concepts,
+                &mut result,
+                &mut verified,
+            )?;
         }
         Ok((result, prompt, Some(evidence)))
     }

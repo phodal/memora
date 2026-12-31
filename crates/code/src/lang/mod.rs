@@ -582,7 +582,7 @@ pub fn is_versioned_body_hash(hash: &str) -> bool {
     hash.starts_with(BODY_HASH_PREFIX)
 }
 
-fn is_comment_kind(kind: &str) -> bool {
+pub(crate) fn is_comment_kind(kind: &str) -> bool {
     matches!(
         kind,
         "comment"
@@ -595,7 +595,7 @@ fn is_comment_kind(kind: &str) -> bool {
     )
 }
 
-fn is_literal_kind(kind: &str) -> bool {
+pub(crate) fn is_literal_kind(kind: &str) -> bool {
     kind.contains("string")
         || kind.contains("char_literal")
         || matches!(
