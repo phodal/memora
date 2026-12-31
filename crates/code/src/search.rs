@@ -2,7 +2,9 @@ mod behavior;
 mod bilingual;
 mod companions;
 mod context;
+mod context_concepts;
 mod context_files;
+mod lexical_views;
 pub use context::{CodeContext, ContextExcerpt};
 mod aggregate;
 #[cfg(feature = "local-model")]
@@ -316,6 +318,14 @@ pub struct Hint {
 pub(crate) fn han(c: char) -> bool {
     ('\u{3400}'..='\u{9fff}').contains(&c)
 }
+pub(crate) fn stem(word: &str) -> &str {
+    if word.len() > 4 && !word.ends_with("ss") {
+        word.strip_suffix('s').unwrap_or(word)
+    } else {
+        word
+    }
+}
+
 pub(crate) fn terms(s: &str) -> String {
     let mut out = String::new();
     let mut prev = None;

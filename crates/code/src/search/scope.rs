@@ -67,15 +67,16 @@ impl Query<'_> {
         self.rejected.contains(name)
     }
 
+    /// Return whether an explicit target takes precedence over file scoring.
     pub(super) fn resolve(
         &self,
         hits: &mut Vec<Hit>,
         root: &Path,
         checked: &HashMap<String, Option<String>>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         hits.retain(|h| !self.excluded_name(&h.location.name));
         if self.anchor_end.is_some() || !self.source.files.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         if self.intent.implementation_only_or_general()
             && self.requested.len() == 1
@@ -84,9 +85,10 @@ impl Query<'_> {
                 .position(|h| self.requested.contains(&h.location.name))
         {
             hits[..=i].rotate_right(1);
-            return Ok(());
+            return Ok(true);
         }
 
+        let mut explicit = false;
         // A qualified target can be split by prose or CJK text. Require
         // both independent name components, a unique function, and no
         // stronger explicit route. Keep relation questions in graph order.
@@ -117,6 +119,7 @@ impl Query<'_> {
                 && candidates.next().is_none()
             {
                 hits[..=i].rotate_right(1);
+                explicit = true;
             }
         }
 
@@ -199,7 +202,7 @@ impl Query<'_> {
                 qualities.swap(i, j);
             }
         }
-        Ok(())
+        Ok(explicit)
     }
 }
 
