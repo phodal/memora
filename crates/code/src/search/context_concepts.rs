@@ -99,13 +99,19 @@ pub(super) fn support(page: &[ContextExcerpt], groups: &[Vec<String>], task: &st
     let mut scores = Vec::new();
     for (index, file) in files.iter().enumerate() {
         // A module clue can disambiguate the same operation in different clients.
-        let duplicate = !names[index].is_empty()
-            && names
-                .iter()
-                .enumerate()
-                .any(|(i, n)| i != index && n == &names[index]);
+        // A shared directory cannot distinguish two implementations.
+        let module = !names[index].is_empty()
+            && names.iter().enumerate().any(|(i, n)| {
+                i != index
+                    && n == &names[index]
+                    && file
+                        .path
+                        .iter()
+                        .zip(&files[i].path)
+                        .any(|(here, there)| *here && !there)
+            });
         let topic = file.path.first() == Some(&true) && file.name[0];
-        let mut label = usize::from(topic || (duplicate && file.path.iter().any(|&v| v)));
+        let mut label = usize::from(topic || module);
         let tokens: Vec<_> = fields[index].body.split_whitespace().map(stem).collect();
         let pairs: HashSet<_> = tokens.windows(2).map(|w| (w[0], w[1])).collect();
         let mut phrase = !requested.is_empty()
@@ -170,6 +176,8 @@ mod tests {
         page.swap(0, 1);
         assert_eq!(support(&page, &groups, ""), [1., 0.]);
         assert_eq!(support(&page, &[], ""), [0., 0.]);
+        page[1].path = "local/other.rs".into();
+        assert_eq!(support(&page, &groups, ""), [0., 0.]);
     }
 
     #[test]
