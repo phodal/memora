@@ -1,18 +1,11 @@
 //! Query-aware augmentation for tasks and test queries. Search verified lines for rare query identifiers,
 //! paired field reads/writes and tests near concrete literals.
 use super::*;
+use crate::search::stem;
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .filter(|s| s.len() >= 3 && s.len() <= 96)
-}
-
-fn stem(word: &str) -> &str {
-    if word.len() > 4 && !word.ends_with("ss") {
-        word.strip_suffix('s').unwrap_or(word)
-    } else {
-        word
-    }
 }
 
 pub(super) fn test_intent(lower: &str) -> bool {

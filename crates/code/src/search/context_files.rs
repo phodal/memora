@@ -17,7 +17,7 @@ const CANDIDATE_SYMBOLS: usize = 48;
 
 // Matching a phrase and its joined spelling covers both tokenized names
 // and unsplit compounds. Don't manufacture phrase pairs across synonyms.
-fn queries(task: &str, prompt: &str) -> Vec<String> {
+fn queries(task: &str, prompt: &str) -> (Vec<String>, Vec<Vec<String>>) {
     let (repeated, groups) = crate::dictionary::ordered_terms(task, task != prompt);
     let mut ordered: Vec<_> = groups.iter().flatten().cloned().collect();
     for pair in groups.windows(2) {
@@ -51,7 +51,7 @@ fn queries(task: &str, prompt: &str) -> Vec<String> {
         .map(|word| word.replace('-', "").to_ascii_lowercase())
         .collect();
     let mut seen = HashSet::new();
-    [all, repeated, ordered, literal, native]
+    let expressions = [all, repeated, ordered, literal, native]
         .into_iter()
         .filter_map(|mut words| {
             // Bound generated MATCH expressions, never interpolate user syntax.
@@ -68,7 +68,8 @@ fn queries(task: &str, prompt: &str) -> Vec<String> {
                 .join(" OR ");
             (expr.len() <= 4 * 4096).then_some(expr)
         })
-        .collect()
+        .collect();
+    (expressions, groups)
 }
 
 struct Candidate {
@@ -80,6 +81,8 @@ struct Candidate {
 
 pub(super) struct Evidence {
     pub(super) symbols: Vec<Hit>,
+    concepts: Vec<Vec<String>>,
+    task: String,
     scores: HashMap<String, f64>,
 }
 
@@ -117,12 +120,14 @@ impl Evidence {
             })
             .collect();
         let total: f64 = support.iter().sum();
+        let concepts = super::context_concepts::support(page, &self.concepts, &self.task);
         let mut order: Vec<_> = page
             .iter()
             .zip(support)
-            .map(|(e, weight)| {
+            .zip(concepts)
+            .map(|((e, weight), alignment)| {
                 let share = if total > 0. { weight / total } else { 0. };
-                (e.rank, self.scores[&e.path] + share)
+                (e.rank, self.scores[&e.path] + share + alignment)
             })
             .collect();
         order.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -220,14 +225,13 @@ impl CodeIndex<'_> {
     fn function_candidates(
         &self,
         query: &Query<'_>,
-        prompt: &str,
+        views: &[String],
         result: &mut Results,
     ) -> Result<HashMap<String, f64>> {
         let mut files = HashMap::<String, Candidate>::new();
         let root = Path::new(self.project);
         let mut verified = Verified::from_visibility(Visibility::start(root, false)?);
-        let views = queries(query.retrieval.trim(), prompt);
-        for hits in self.function_views(&views)? {
+        for hits in self.function_views(views)? {
             let mut seen = HashSet::new();
             let mut definitions = HashSet::new();
             let mut peak = None;
@@ -388,8 +392,18 @@ impl CodeIndex<'_> {
         // available when function votes do not fill the requested page.
         let (mut result, prompt) = self.expand_evidence(raw, result, CANDIDATE_SYMBOLS, false)?;
         let symbols = result.hits.clone();
-        let scores = self.function_candidates(&parsed, &prompt, &mut result)?;
-        Ok((result, prompt, Some(Evidence { symbols, scores })))
+        let (views, concepts) = queries(task, &prompt);
+        let scores = self.function_candidates(&parsed, &views, &mut result)?;
+        Ok((
+            result,
+            prompt,
+            Some(Evidence {
+                symbols,
+                scores,
+                concepts,
+                task: task.to_owned(),
+            }),
+        ))
     }
 }
 
@@ -444,7 +458,7 @@ mod tests {
     #[test]
     fn phrases_follow_source_order_and_never_interpret_query_syntax() {
         let q = "openCache \" OR (archive-file*)";
-        let views = queries(q, q);
+        let (views, _) = queries(q, q);
         assert!(views.iter().any(|v| v.contains("\"open cache\"")));
         assert!(views.iter().any(|v| v.contains("\"archivefile\"")));
         assert!(
@@ -458,9 +472,10 @@ mod tests {
     #[test]
     fn no_dictionary_expansion_when_the_original_prompt_is_unchanged() {
         let task = "缓存文件";
-        assert!(queries(task, task).iter().all(|q| !q.contains("cache")));
+        assert!(queries(task, task).0.iter().all(|q| !q.contains("cache")));
         assert!(
             queries(task, "缓存文件 cache file")
+                .0
                 .iter()
                 .any(|q| q.contains("cache"))
         );
@@ -497,6 +512,8 @@ mod tests {
         };
         let mut evidence = Evidence {
             symbols: vec![],
+            concepts: vec![],
+            task: String::new(),
             scores: HashMap::new(),
         };
         let query = HashSet::from(["shared", "send", "parcel"]);
