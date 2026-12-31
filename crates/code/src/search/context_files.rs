@@ -1,11 +1,12 @@
 //! Project-local function retrieval for compact source excerpts. Compare
 //! BM25 scores within each query, never raw scores across vocabularies.
 use super::{
-    CodeContext, CodeIndex, Hit, Location, Query, Results, Verified, Visibility, literal, location,
-    query_terms, terms, verify,
+    CodeContext, CodeIndex, Hit, Location, Query, Results, Verified, Visibility, lexical_views,
+    literal, location, query_terms, terms, verify,
 };
 use crate::postings::Lookup;
 use anyhow::Result;
+use rusqlite::OptionalExtension;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::Path,
@@ -16,7 +17,7 @@ const CANDIDATE_SYMBOLS: usize = 48;
 
 // Matching a phrase and its joined spelling covers both tokenized names
 // and unsplit compounds. Don't manufacture phrase pairs across synonyms.
-fn queries(task: &str, prompt: &str) -> Vec<String> {
+fn queries(task: &str, prompt: &str) -> (Vec<String>, Vec<Vec<String>>) {
     let (repeated, groups) = crate::dictionary::ordered_terms(task, task != prompt);
     let mut ordered: Vec<_> = groups.iter().flatten().cloned().collect();
     for pair in groups.windows(2) {
@@ -50,7 +51,7 @@ fn queries(task: &str, prompt: &str) -> Vec<String> {
         .map(|word| word.replace('-', "").to_ascii_lowercase())
         .collect();
     let mut seen = HashSet::new();
-    [all, repeated, ordered, literal, native]
+    let expressions = [all, repeated, ordered, literal, native]
         .into_iter()
         .filter_map(|mut words| {
             // Bound generated MATCH expressions, never interpolate user syntax.
@@ -67,7 +68,8 @@ fn queries(task: &str, prompt: &str) -> Vec<String> {
                 .join(" OR ");
             (expr.len() <= 4 * 4096).then_some(expr)
         })
-        .collect()
+        .collect();
+    (expressions, groups)
 }
 
 struct Candidate {
@@ -79,6 +81,8 @@ struct Candidate {
 
 pub(super) struct Evidence {
     pub(super) symbols: Vec<Hit>,
+    concepts: Vec<Vec<String>>,
+    task: String,
     scores: HashMap<String, f64>,
 }
 
@@ -116,12 +120,14 @@ impl Evidence {
             })
             .collect();
         let total: f64 = support.iter().sum();
+        let concepts = super::context_concepts::support(page, &self.concepts, &self.task);
         let mut order: Vec<_> = page
             .iter()
             .zip(support)
-            .map(|(e, weight)| {
+            .zip(concepts)
+            .map(|((e, weight), alignment)| {
                 let share = if total > 0. { weight / total } else { 0. };
-                (e.rank, self.scores[&e.path] + share)
+                (e.rank, self.scores[&e.path] + share + alignment)
             })
             .collect();
         order.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -139,14 +145,57 @@ impl Evidence {
     }
 }
 
+type FunctionView = Vec<(Location, String, f64)>;
+
 impl CodeIndex<'_> {
-    fn function_candidates(
-        &self,
-        query: &Query<'_>,
-        prompt: &str,
-        result: &mut Results,
-    ) -> Result<HashMap<String, f64>> {
-        let join = match self.document_lookup()? {
+    fn function_views(&self, views: &[String]) -> Result<Vec<FunctionView>> {
+        // Keep document ownership, independent FTS scans and symbol hydration
+        // on the same snapshot. Release it before checking the working tree.
+        let _snapshot = self
+            .db
+            .is_autocommit()
+            .then(|| self.db.unchecked_transaction())
+            .transpose()?;
+        let lookup = self.document_lookup()?;
+        let mut output = Vec::new();
+        let read = |row: &rusqlite::Row| {
+            Ok((
+                location(row)?,
+                row.get::<_, String>(5)?,
+                -row.get::<_, f64>(6)?,
+            ))
+        };
+        if lookup == Lookup::Single
+            && views.len() > 1
+            && let Some(scores) = lexical_views::Scores::<5>::collect(
+                self.db,
+                lexical_views::Source::Definitions,
+                views,
+            )?
+        {
+            let mut stmt = self.db.prepare_cached(
+                "SELECT f.path,s.qualified,s.kind,s.first_line,s.last_line,f.digest,?3
+                 FROM code_symbol s JOIN code_file f ON f.id=s.file
+                 WHERE f.project=?1 AND s.id=?2 AND s.kind='function' AND s.is_test=0",
+            )?;
+            for i in 0..views.len() {
+                let mut view = Vec::new();
+                for (id, score) in scores.ranked(i, crate::postings::DEFINITION_LIMIT) {
+                    if let Some(hit) = stmt
+                        .query_row(rusqlite::params![self.project, id, score], read)
+                        .optional()?
+                    {
+                        view.push(hit);
+                        if view.len() == crate::postings::DEFINITION_LIMIT {
+                            break;
+                        }
+                    }
+                }
+                output.push(view);
+            }
+            return Ok(output);
+        }
+        let join = match lookup {
             Lookup::Single | Lookup::Local => "s.id=+p.rowid",
             Lookup::Scoped => "s.project=?1 AND coalesce(s.fts,s.id)=+p.rowid",
             Lookup::Mapped => "coalesce(s.fts,s.id)=+p.rowid",
@@ -161,22 +210,36 @@ impl CodeIndex<'_> {
             ORDER BY score,p.rowid LIMIT ?3"
         );
         let mut stmt = self.db.prepare_cached(&sql)?;
+        for expr in views {
+            output.push(
+                stmt.query_map(
+                    rusqlite::params![self.project, expr, crate::postings::DEFINITION_LIMIT as i64],
+                    read,
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+            );
+        }
+        Ok(output)
+    }
+
+    fn function_candidates(
+        &self,
+        query: &Query<'_>,
+        views: &[String],
+        result: &mut Results,
+    ) -> Result<HashMap<String, f64>> {
         let mut files = HashMap::<String, Candidate>::new();
         let root = Path::new(self.project);
         let mut verified = Verified::from_visibility(Visibility::start(root, false)?);
-        for expr in queries(query.retrieval.trim(), prompt) {
-            let mut rows = stmt.query(rusqlite::params![
-                self.project,
-                expr,
-                crate::postings::DEFINITION_LIMIT as i64
-            ])?;
+        for hits in self.function_views(views)? {
+            verified
+                .allowed
+                .prime(hits.iter().map(|(loc, _, _)| loc.path.as_str()))?;
             let mut seen = HashSet::new();
             let mut definitions = HashSet::new();
             let mut peak = None;
-            while let Some(row) = rows.next()? {
-                let loc = location(row)?;
+            for (loc, hash, strength) in hits {
                 let path = &loc.path;
-                let strength = -row.get::<_, f64>(6)?;
                 if !strength.is_finite()
                     || strength <= 0.
                     || query.excludes(path)
@@ -188,7 +251,6 @@ impl CodeIndex<'_> {
                 {
                     continue;
                 }
-                let hash: String = row.get(5)?;
                 if !verify(&mut verified, root, path, hash.clone())?
                     || result
                         .checked
@@ -333,8 +395,18 @@ impl CodeIndex<'_> {
         // available when function votes do not fill the requested page.
         let (mut result, prompt) = self.expand_evidence(raw, result, CANDIDATE_SYMBOLS, false)?;
         let symbols = result.hits.clone();
-        let scores = self.function_candidates(&parsed, &prompt, &mut result)?;
-        Ok((result, prompt, Some(Evidence { symbols, scores })))
+        let (views, concepts) = queries(task, &prompt);
+        let scores = self.function_candidates(&parsed, &views, &mut result)?;
+        Ok((
+            result,
+            prompt,
+            Some(Evidence {
+                symbols,
+                scores,
+                concepts,
+                task: task.to_owned(),
+            }),
+        ))
     }
 }
 
@@ -344,9 +416,52 @@ mod tests {
     use crate::ContextExcerpt;
 
     #[test]
+    fn direct_and_scoped_views_filter_before_limiting() -> Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../schema.sql"))?;
+        crate::postings::migrate(&db)?;
+        db.execute_batch(
+            "INSERT INTO code_file VALUES(1,'repo','store.rs','hash');
+             WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<320)
+             INSERT INTO code_symbol(id,file,name,qualified,kind,first_line,last_line,snippet,calls,is_test,project)
+             SELECT i,1,'load','load',CASE WHEN i<=80 THEN 'type' ELSE 'function' END,
+                    i,i,'','',i BETWEEN 81 AND 160,'repo' FROM ids;
+             INSERT INTO code_terms(rowid,symbol,body) SELECT id,name,'open store' FROM code_symbol;
+             INSERT INTO code_terms(rowid,symbol,body) VALUES(0,'open','open store');",
+        )?;
+        let index = CodeIndex::new(&db, "repo");
+        let views = [
+            r#""open" OR "open store""#.to_owned(),
+            r#""load""#.to_owned(),
+        ];
+        let run = || -> Result<Vec<Vec<_>>> {
+            Ok(index
+                .function_views(&views)?
+                .into_iter()
+                .map(|hits| {
+                    hits.into_iter()
+                        .map(|(loc, _, strength)| (loc.start, strength))
+                        .collect()
+                })
+                .collect())
+        };
+        let direct = run()?;
+        for view in &direct {
+            assert_eq!(view.len(), crate::postings::DEFINITION_LIMIT);
+            assert_eq!(view[0].0, 161);
+        }
+        db.execute_batch("INSERT INTO code_file VALUES(2,'other','store.rs','hash');")?;
+        assert_eq!(direct, run()?);
+        db.execute_batch("UPDATE code_symbol SET fts=id WHERE project='repo';")?;
+        assert_eq!(index.document_lookup()?, Lookup::Scoped);
+        assert_eq!(direct, run()?);
+        Ok(())
+    }
+
+    #[test]
     fn phrases_follow_source_order_and_never_interpret_query_syntax() {
         let q = "openCache \" OR (archive-file*)";
-        let views = queries(q, q);
+        let (views, _) = queries(q, q);
         assert!(views.iter().any(|v| v.contains("\"open cache\"")));
         assert!(views.iter().any(|v| v.contains("\"archivefile\"")));
         assert!(
@@ -360,9 +475,10 @@ mod tests {
     #[test]
     fn no_dictionary_expansion_when_the_original_prompt_is_unchanged() {
         let task = "缓存文件";
-        assert!(queries(task, task).iter().all(|q| !q.contains("cache")));
+        assert!(queries(task, task).0.iter().all(|q| !q.contains("cache")));
         assert!(
             queries(task, "缓存文件 cache file")
+                .0
                 .iter()
                 .any(|q| q.contains("cache"))
         );
@@ -399,6 +515,8 @@ mod tests {
         };
         let mut evidence = Evidence {
             symbols: vec![],
+            concepts: vec![],
+            task: String::new(),
             scores: HashMap::new(),
         };
         let query = HashSet::from(["shared", "send", "parcel"]);

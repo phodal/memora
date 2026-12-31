@@ -1,6 +1,6 @@
 //! Bounded, model-free reranking. BM25 scores are comparable only within a
 //! field. Keep four independent lists and normalize each against its winner.
-use super::{Candidate, CodeIndex, Scores};
+use super::{Candidate, CodeIndex, Scores, lexical_views};
 use anyhow::Result;
 use rusqlite::params;
 
@@ -28,6 +28,15 @@ impl CodeIndex<'_> {
         {
             return Ok(());
         }
+        let _snapshot = self
+            .db
+            .is_autocommit()
+            .then(|| self.db.unchecked_transaction())
+            .transpose()?;
+        let single = self.document_lookup()? == crate::postings::Lookup::Single;
+        let mut valid = self.db.prepare_cached(
+            "SELECT 1 FROM code_symbol WHERE project=?1 AND id=?2 AND fts IS NULL",
+        )?;
         let mut stmt = self.db.prepare_cached(
             "SELECT s.id, -bm25(code_functions) AS relevance
              FROM code_functions CROSS JOIN code_symbol s
@@ -36,16 +45,34 @@ impl CodeIndex<'_> {
              ORDER BY relevance DESC,s.id LIMIT 64",
         )?;
         for (i, field) in COLUMNS.iter().enumerate() {
-            let mut rows = stmt.query(params![self.project, format!("{field} : ({query})")])?;
+            let mut hits = Vec::new();
+            if single
+                && let Some(rankings) = lexical_views::Scores::<1>::collect(
+                    self.db,
+                    lexical_views::Source::Field(field),
+                    &[query],
+                )?
+            {
+                for (id, score) in rankings.ranked(0, 64) {
+                    if valid.exists(params![self.project, id])? {
+                        hits.push((id, -score as f32));
+                        if hits.len() == 64 {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                let mut rows = stmt.query(params![self.project, format!("{field} : ({query})")])?;
+                while let Some(row) = rows.next()? {
+                    hits.push((row.get(0)?, row.get(1)?));
+                }
+            }
             let mut best = 0_f32;
-            let mut rank = 0;
-            while let Some(row) = rows.next()? {
-                let score: f32 = row.get(1)?;
+            for (rank, (id, score)) in hits.into_iter().enumerate() {
                 best = best.max(score);
-                rank += 1;
                 if best > 0. {
-                    scores.entry(row.get(0)?).or_default().fields.0[i] =
-                        score / best * super::recall::rr(rank);
+                    scores.entry(id).or_default().fields.0[i] =
+                        score / best * super::recall::rr(rank + 1);
                 }
             }
         }

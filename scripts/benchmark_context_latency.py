@@ -60,9 +60,14 @@ def main():
             print(f'pass {i + 1} {label} median={statistics.median(elapsed):.1f} ms', flush=True)
     for label, times in samples.items():
         ranks = rankings[label]
-        p95 = sorted(times)[math.ceil(.95 * len(times)) - 1]
-        print(f'{label} n={len(times)} p50={statistics.median(times):.1f} ms p95={p95:.1f} ms '
-              f'file@1={ranks.count(1)}/{len(cases)} file@4={sum(map(bool, ranks))}/{len(cases)}')
+        for lang in [None, *sorted({case['lang'] for case in cases})]:
+            selected = [i for i, case in enumerate(cases) if lang is None or case['lang'] == lang]
+            values = [times[begin + i] for begin in range(0, len(times), len(cases)) for i in selected]
+            results = [ranks[i] for i in selected]
+            p95 = sorted(values)[math.ceil(.95 * len(values)) - 1]
+            print(f"{label} lang={lang or 'all'} n={len(values)} "
+                  f'p50={statistics.median(values):.1f} ms p95={p95:.1f} ms '
+                  f'file@1={results.count(1)}/{len(results)} file@4={sum(map(bool, results))}/{len(results)}')
 
 
 if __name__ == '__main__':
