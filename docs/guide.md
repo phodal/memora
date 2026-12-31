@@ -117,6 +117,8 @@ archival knowledge query can still show previous and pending records.
 
 [Lexical replay](context-engine.html) · [Download HTML](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-engine.html) · [Vector recall and reranking](#vector-recall-and-reranking)
 
+The replay shows how `task-context` budgets an entire task response. For ranked source excerpts from `code.context` on a `--code-only` server, see [Code search](#code-search).
+
 ### Reproduce the example
 
 <details>
@@ -209,7 +211,7 @@ Memora infers intent from English or Chinese keywords. Use `--intent` to control
 
 The token or byte budget covers the entire JSON result, including metadata. Check `omitted_lines` and `omitted` to see what didn't fit. For MCP, start `memora mcp --code --pin-tool code.task`, then use `code.task` to gather evidence and `code.read` to read a source range by handle in the same session.
 
-On a [fixed bilingual regression set](https://github.com/phodal/memora-benchmarks/blob/7c41f9c8bd92588db771e0a085177e04fdefcba9/eval/evidence/budget/task/README.md), Memora returned every required source line in the first response for **100 of 150 queries at 4,096 tokens** and **119 of 150 at 8,192 tokens**. These figures measure evidence coverage on the cases used for tuning. See [task context and budgets](task-context.md) for details.
+In the [December 21, 2026 bilingual regression run](https://github.com/phodal/memora-benchmarks/blob/7c41f9c8bd92588db771e0a085177e04fdefcba9/eval/evidence/budget/task/README.md), `code.task` returned every required source line in the first response for **100 of 150 queries at 4,096 tokens** and **119 of 150 at 8,192 tokens**. These figures measure evidence coverage on the cases used for tuning. See [task context and budgets](task-context.md) for details.
 
 ### Vector recall and reranking
 
@@ -629,11 +631,15 @@ Run `memora code setup` to install project guidance for Graph. Run `memora memor
 
 Use `memora mcp --code-only` for a fixed, read-only catalog of `code.search`, `code.def` and `code.context`. This mode disables memory, handoff and tool discovery routes. In this mode `code.context` requires `query` and returns source directly, with up to four distinct target files, four same-file definitions named in the query and one matching test file.
 
-For natural-language requests, compact context can search up to 48 symbol candidates using bilingual retrieval. When running without semantic matches, it keeps the first two eligible source files and ranks the rest by filename, path, terms in nearby lines and original rank. It reserves space for later files and can shorten oversized matches to whole lines. Single identifiers and explicit file requests retain the direct search path.
+For natural-language requests, compact context can search up to 48 symbol candidates using bilingual retrieval. For lexical implementation questions, it combines evidence from matching functions, paths and source text. Distinct query terms in the selected excerpts help [rank the files](../crates/code/src/search/context_files.rs). Single identifiers and explicit file requests retain the direct search path.
 
-The default 8 KiB source budget excludes metadata. Verified files of up to 40 lines and 3 KiB can be returned whole. For larger files, a matched function can be included in full if it fits the remaining per-excerpt budget. Related definitions include up to 12 lines each. Explicit test requests also check tracked test files for anonymous assertions when no matching indexed test is available. Empty test results do not establish that no tests exist.
+Keep the quantity and its purpose in the query. For example, `32 KiB` can match `32<<10`, `32 * 1024` or `32_768`. The words `bearer token file` help distinguish the size check from unrelated buffers. When one constraint is clear and the surrounding terms agree, Memora can put the file first after verifying the expression in the working tree. `MiB` and explicit byte counts require an exact value. `MB` also allows the common binary interpretation. Durations such as `1.95 seconds` can match `1950` milliseconds.
 
-Setting `source_bytes` (1024–24576) opts into an experimental excerpt policy, even at an explicit 8192 bytes. It can shorten oversized indexed snippets and use spare space for additional windows in the same verified files. These windows repeat the file rank, have an empty name and carry their own inclusive line range. A larger byte limit does not guarantee more relevant code or control the token count of the full response.
+The default 8 KiB source budget excludes metadata. A verified file or function can fit in one excerpt, up to 3 KiB. For longer functions, Memora can center the excerpt on a verified limit or a condition that changes a value. A short wrapper can lead to a single [same-file branch](../crates/code/src/search/context/layout.rs) in `related_definitions`, up to five lines and 512 source bytes. Explicit test requests also check tracked test files for anonymous assertions when no matching indexed test is available. Empty test results do not establish that no tests exist.
+
+Omit `source_bytes` for compact results. Passing any integer from 1,024 to 24,576, including `8192`, enables wider excerpts in the same verified files. Additional ranges can share a file rank and have an empty `name`. Use `path`, `start` and `end` to identify each range. The limit covers source bytes only.
+
+In a [3,504-request replay](context-quantities.md), passing `8192` explicitly covered all required lines on five additional requests at a cost of 714,662 extra tokens. Across the replay, three responses with that setting exceeded 4,096 tokens.
 
 With `memora mcp --code`, use `code.context` to locate related files and signatures within a byte budget. Pass a returned handle to `code.read` in the same session to read verified source. See the [navigation guide](code-navigation.md).
 

@@ -51,6 +51,8 @@ echo "$demo/context.json"
 
 ## 上下文引擎
 
+**需要任务背景时**，用 CLI 的 `task-context` 或 MCP 的 `code.task`。源码、测试、Git 历史、已采纳的规则和 JSON 元数据共用一份预算。下图展示了[一次预算为 4,096 token 的任务检索](docs/guide.md#reproduce-the-example)。
+
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/memora-overview-mobile.zh-CN.svg">
   <img src="docs/assets/memora-overview.zh-CN.svg" width="100%" alt="BM25 和可选向量检索召回候选符号，调用图扩展后进行文件排序、代码块选择和预算校验。一次词项检索从 489 个候选符号中选出 32 项命中，最终返回 282 行源码，整个响应占 4,090 个 token。">
@@ -71,9 +73,33 @@ Memora 会根据中英文关键词识别意图。也可以用 `--intent` 指定�
 
 预算覆盖整个 JSON，包括元数据。`omitted_lines` 和 `omitted` 分别统计未装入的候选源码行数和记录数。通过 MCP 接入时，用 `memora mcp --code --pin-tool code.task` 启动服务，先调用 `code.task` 收集证据，再在同一会话里把句柄交给 `code.read` 读取对应源码。
 
-在[固定中英文回归集](https://github.com/phodal/memora-benchmarks/blob/7c41f9c8bd92588db771e0a085177e04fdefcba9/eval/evidence/budget/task/README.md)的 150 次查询中，**4,096 token 预算下有 100 次首轮就找齐了全部指定源码行，8,192 token 下有 119 次**。这些题参与过调优，结果只衡量这组题的证据覆盖情况。详见[任务上下文、预算与多工作区](docs/task-context.md)。
+在 [2026 年 12 月 21 日的 `code.task` 回归测试](https://github.com/phodal/memora-benchmarks/blob/7c41f9c8bd92588db771e0a085177e04fdefcba9/eval/evidence/budget/task/README.md)中，150 次中英文查询有 100 次在 4,096 token 内找齐全部指定源码行，8,192 token 下有 119 次。这些题参与过调优。详见[任务上下文、预算与多工作区](docs/task-context.md)。
 
 下载交互示例后用浏览器打开。[词项检索](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-engine.html) · [混合检索与重排](https://github.com/phodal/memora/raw/refs/heads/main/docs/context-fusion.html)
+
+</details>
+
+**只需要源码片段时**，用 `memora mcp --code-only` 启动服务，调用 `code.context` 时先只传 `query`。最多四个目标文件、相关定义和测试共用 **8 KiB 源码预算**，元数据另计。显式传入 [`source_bytes`](docs/code-navigation.md#只返回源码片段) 会启用更宽的补充窗口，即使传的是 `8192`。
+
+<details>
+<summary>搜索 32 KiB，怎么找到源码里的 32&lt;&lt;10？</summary>
+
+[从源码构建 Memora](docs/guide.md#build-from-source)，在[这个版本的 Pero](https://github.com/phodal/pero/tree/bab5d83356144475b18861f72b718d992dbc7770) 中运行 `memora code-index`，再用以下参数调用 `code.context`。
+
+```json
+{"query":"从文件读取 bearer token 时，在哪里检查 32 KiB 的大小限制？"}
+```
+
+第一条结果就包含 [`len(token) > 32<<10`](https://github.com/phodal/pero/blob/bab5d83356144475b18861f72b718d992dbc7770/server/cmd/pero-artifact-collector/main.go#L130-L140)。Memora 会核对源码算式，再根据问题里的用途区分大小相同的缓冲区。查询 `SessionMaxBytes` 的默认值时，还可以从包装函数找到[同文件内被调函数中的零值判断和赋值](https://github.com/phodal/pero/blob/bab5d83356144475b18861f72b718d992dbc7770/agent/harness/go/tool/spill_local.go#L48-L55)。
+
+| 4,096 token 内的检索结果 | Memora #301 | Memora #302 | Auggie |
+|---|---:|---:|---:|
+| 目标文件排第一 | 141/216 | 143/216 | 119/216 |
+| 目标文件进前四 | 185/216 | 186/216 | 171/216 |
+| 任意名次找到目标文件 | 185/216 | 186/216 | 188/216 |
+| Pero 正式集 48 题的关键行命中 | 77/92 | 82/92 | 71/92 |
+
+[2026 年 12 月 31 日的对照评测](docs/context-quantities.md)使用相同的源码快照，只对每份响应的前 4,096 个 token 计分。Auggie 为当次在线实测。这些题参与过开发调优，结果只衡量检索效果。
 
 </details>
 
