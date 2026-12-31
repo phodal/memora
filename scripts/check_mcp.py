@@ -390,6 +390,9 @@ def run(binary, root, server=None):
                 assert gaps == set(range(1, len(ledger.splitlines()) + 1)) - shown, block
 
             data = context("normalizeHeaders")
+            assert any(x["path"] == "src/header.js" and x["start"] == 1 and x["end"] == 9
+                       for x in data["targets"]), data
+            data = context("normalizeHeaders", source_bytes=8192)
             assert any(x["path"] == "src/header.js" and x["start"] == 1 and x["end"] == 27
                        for x in data["targets"]), data
             tests = context("normalizeHeaders tests")["relevant_tests"]
@@ -409,7 +412,7 @@ def run(binary, root, server=None):
         (fixture / "src/other.test.js").write_text(
             "function unrelatedInvoice() { return true; }\n")
         (fixture / "src/invoice.js").write_text(
-            "    function computeInvoice(v) { return v + 1; }\n" + "\n" * 45 +
+            "    function computeInvoice(v) { return v + 1; }\n" + "// unrelated padding\n" * 200 +
             "    function checkInvoice(v) { return v > 0; }\n")
         subprocess.run(["git", "add", "src/invoice.js", "src/other.test.js", "src/ledger.js"], cwd=fixture, check=True)
         subprocess.run([*args, "code-index"], check=True, stdout=subprocess.DEVNULL)

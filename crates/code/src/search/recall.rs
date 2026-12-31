@@ -55,7 +55,7 @@ fn clues(task: &str, modules: bool) -> BTreeSet<&str> {
 
 // One pass for the whole request. Distinct quotes for the same
 // key are one observation, and overlapping keys retain their boundaries.
-struct Clues<'a> {
+pub(super) struct Clues<'a> {
     patterns: Vec<(&'a str, Boundary)>,
     matcher: Option<aho_corasick::AhoCorasick>,
 }
@@ -68,7 +68,7 @@ enum Boundary {
 }
 
 impl<'a> Clues<'a> {
-    fn new(task: &'a str, modules: bool) -> Result<Self> {
+    pub(super) fn new(task: &'a str, modules: bool) -> Result<Self> {
         let patterns = clues(task, modules)
             .into_iter()
             .filter_map(|s| {
@@ -98,7 +98,7 @@ impl<'a> Clues<'a> {
         Ok(Self { patterns, matcher })
     }
 
-    fn support(&self, body: &str) -> usize {
+    pub(super) fn support(&self, body: &str) -> usize {
         let Some(matcher) = self.matcher.as_ref() else {
             return 0;
         };

@@ -31,7 +31,7 @@ pub(crate) fn senses(word: &str) -> impl Iterator<Item = &'static str> {
 #[derive(Default)]
 pub(crate) struct Translation {
     pub branch: Option<String>,
-    pub general: Option<String>,
+    pub focused: Option<String>,
     extra: String,
 }
 
@@ -74,10 +74,10 @@ static SOFTWARE: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
         .collect()
 });
 
-const MAX_GLOSSES: usize = 24;
-const DOMAIN_GLOSSES: usize = 16;
-
-fn glosses(q: &str, dict: &HashMap<&str, &'static str>, limit: usize) -> Vec<&'static str> {
+// A long question can introduce its only distinctive term in the last clause.
+// Scan the entire request and deduplicate before applying the wire byte budget.
+fn glosses(q: &str, dict: &HashMap<&str, &'static str>) -> Vec<&'static str> {
+    let mut seen = std::collections::HashSet::new();
     let mut words = Vec::new();
     for mut run in q.split(|c| !han(c)) {
         while run.len() >= 6 {
@@ -85,55 +85,103 @@ fn glosses(q: &str, dict: &HashMap<&str, &'static str>, limit: usize) -> Vec<&'s
                 run = &run[3..];
                 continue;
             };
-            for word in entry.split_whitespace() {
-                if !words.contains(&word) && !crate::search::query(word).is_empty() {
-                    words.push(word);
-                    if words.len() == limit {
-                        return words;
-                    }
-                }
-            }
+            words.extend(entry.split_whitespace().filter(|word| seen.insert(*word)));
             run = &run[term.len()..];
         }
     }
     words
 }
 
-fn domain_words(q: &str) -> Vec<&'static str> {
-    glosses(q, &SOFTWARE, DOMAIN_GLOSSES)
+/// Ordered alternatives for proximity queries. One source token can have
+/// multiple senses. Keep their boundaries so synonyms never form a phrase.
+pub(crate) fn ordered_terms(q: &str, translate: bool) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut repeated = Vec::new();
+    let mut groups = Vec::new();
+    let mut rest = q;
+    while let Some(first) = rest.chars().next() {
+        let n = rest.find(|c| han(c) != han(first)).unwrap_or(rest.len());
+        let (mut run, tail) = rest.split_at(n);
+        rest = tail;
+        if !han(first) {
+            let normalized = crate::search::terms(run);
+            for word in crate::search::query_terms(&normalized) {
+                repeated.push(word.to_owned());
+                groups.push(vec![word.to_owned()]);
+            }
+        } else if translate {
+            while run.len() >= 6 {
+                let best = [longest_in(run, &FORWARD), longest_in(run, &SOFTWARE)]
+                    .into_iter()
+                    .flatten()
+                    .max_by_key(|(term, _)| term.len());
+                if let Some((term, entry)) = best {
+                    // Preserve all senses for the frequency query. For adjacent
+                    // pairs prefer the domain reading to avoid a Cartesian
+                    // product of unrelated general dictionary meanings.
+                    let mut seen = std::collections::HashSet::new();
+                    for variants in [Some(entry), FORWARD.get(term).copied()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        repeated.extend(
+                            crate::search::query_terms(variants)
+                                .filter(|w| seen.insert(*w))
+                                .map(str::to_owned),
+                        );
+                    }
+                    groups.push(
+                        crate::search::query_terms(entry)
+                            .map(str::to_owned)
+                            .collect(),
+                    );
+                    run = &run[term.len()..];
+                } else {
+                    run = &run[3..];
+                }
+            }
+        }
+    }
+    (repeated, groups)
 }
 
 fn domain_lookup(q: &str) -> Translation {
-    finish(q, domain_words(q))
+    finish(q, glosses(q, &SOFTWARE))
 }
 
 fn lookup(q: &str) -> Translation {
     if !q.chars().any(han) {
         return Translation::default();
     }
-    let words = glosses(q, &FORWARD, MAX_GLOSSES);
-    let mut combined = domain_words(q);
-    if combined.is_empty() {
-        return finish(q, words);
-    }
-    for &word in &words {
-        if !combined.contains(&word) {
-            combined.push(word);
+    let mut combined = glosses(q, &SOFTWARE);
+    let domain = combined.len();
+    let mut seen: std::collections::HashSet<_> = combined.iter().copied().collect();
+    combined.extend(
+        glosses(q, &FORWARD)
+            .into_iter()
+            .filter(|word| seen.insert(*word)),
+    );
+    let mut full = finish(q, combined);
+    if domain > 0 && full.branch.is_some() {
+        let focused = domain_lookup(q).branch;
+        if focused != full.branch {
+            full.focused = focused;
         }
     }
-    // Preserve the original lexical search when aliases would evict glosses.
-    let overflow = combined.len() > MAX_GLOSSES;
-    combined.truncate(MAX_GLOSSES);
-    let mut translation = finish(q, combined);
-    if overflow && translation.branch.is_some() {
-        translation.general = finish(q, words).branch;
-    }
-    translation
+    full
 }
 
 fn finish(q: &str, words: Vec<&str>) -> Translation {
-    let extra = words.join(" ");
-    if extra.is_empty() || q.len() + extra.len() + 1 > 4096 {
+    let mut extra = String::new();
+    for word in words {
+        if q.len() + extra.len() + word.len() + 1 + usize::from(!extra.is_empty()) > 4096 {
+            break;
+        }
+        if !extra.is_empty() {
+            extra.push(' ');
+        }
+        extra.push_str(word);
+    }
+    if extra.is_empty() {
         return Translation::default();
     }
     let ascii = q
@@ -148,7 +196,7 @@ fn finish(q: &str, words: Vec<&str>) -> Translation {
     }
     Translation {
         branch: Some(branch),
-        general: None,
+        focused: None,
         extra,
     }
 }
@@ -228,6 +276,19 @@ mod tests {
     }
 
     #[test]
+    fn late_distinct_terms_survive_long_questions() {
+        let q = "文件，缓存，网络，目录，登录，数据，处理，操作，用户，检查，控制，连接，启动，失败，错误，参数，服务，消息，系统，日志，设置，更新，配置，路径，线程，内存，下载，重启";
+        let translation = lookup(q);
+        let branch = translation.branch.unwrap();
+        assert!(branch.split_whitespace().count() > 24);
+        assert!(branch.split_whitespace().any(|w| w == "restart"));
+        let (_, groups) = ordered_terms("loadCache 重启 loadCache", true);
+        assert_eq!(groups[0], ["load"]);
+        assert_eq!(groups.last().unwrap(), &["cache"]);
+        assert!(groups.iter().any(|g| g.iter().any(|w| w == "restart")));
+    }
+
+    #[test]
     fn software_phrases_fill_missing_code_terms() {
         let t = lookup("服务重启后有批次停在等待执行");
         let prompt = t.prompt("服务重启后有批次停在等待执行");
@@ -260,9 +321,7 @@ mod tests {
         assert!(words.contains(&"callback") && words.contains(&"retry"));
         assert!(!words.contains(&"edit"));
         assert_eq!(words.iter().filter(|&&w| w == "restart").count(), 1);
-        assert_eq!(
-            domain_words(include_str!("../data/software-terms.tsv")).len(),
-            DOMAIN_GLOSSES
-        );
+        let q = include_str!("../data/software-terms.tsv");
+        assert!(domain_lookup(q).branch.is_none());
     }
 }

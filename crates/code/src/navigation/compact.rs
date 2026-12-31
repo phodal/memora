@@ -6,7 +6,9 @@ mod assertion_paths;
 mod blocks;
 mod candidates;
 mod chains;
+mod context;
 mod continuity;
+pub(crate) use context::append_context_blocks;
 mod edit;
 mod flow;
 mod focus;
@@ -304,15 +306,15 @@ impl NavigationSession {
         };
         plan.collect(
             &index,
-            &expanded,
-            q,
+            (&expanded, q),
             &allowed,
             result.as_ref(),
             o.supplement,
+            &self.layouts,
         )?;
         let mut pair = vec![];
         let order = if test_query && result.as_ref().is_some_and(|r| !r.literal_only) {
-            plan.focus_tests(&expanded);
+            plan.focus_tests(&expanded, &self.layouts);
             pair = plan.python_pairs(&index, &allowed, q)?;
             plan.continuous_order(&index, &expanded.to_ascii_lowercase())?
         } else {

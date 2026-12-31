@@ -20,6 +20,12 @@
 
 查询多层上游调用时，通过 `tool.search` 发现 `code.impact`，指定 `symbol`、`file` 和 `depth`。返回边的 `depth` 从 1 开始，入边的 `via_id` 指向上一层的被调用符号。已有足够证据时可以直接作答。
 
+## 只返回源码片段
+
+以 `memora mcp --code-only` 启动时，`code.context` 只接收 `query` 和可选的 `source_bytes`。它返回 `targets`、`related_definitions`、`relevant_tests` 和 `stale`。默认最多四个目标文件，共用 8,192 字节源码预算。精准查询单个函数时，默认只摘取该定义。普通实现问题在主要定义之后，可以补充同文件中不重叠的片段。文件排名按路径第一次出现计算。显式传入 `source_bytes` 可以请求更多源码，范围为 1,024 到 24,576 字节。
+
+以下导航参数适用于 `memora mcp --code`。
+
 ## 查找相关文件
 
 调用 `code.context`，例如
@@ -84,3 +90,5 @@ stage 能区分不可见或不支持、未入索引、无符号、未入排序�
 max_bytes 默认 8192，支持 4–65536。offset 是当前区间文本内的 UTF-8 字节偏移。使用 next_offset 继续，直到返回 null。区间按行拼接，换行归一为 LF。每次读取重新检查路径可见性和文件内容摘要。旧版本、已忽略、会话外或过期的句柄会失败。重新索引变化文件后再导航。会话保留最近 256 条定位记录，正文不存入句柄表。
 
 [词法回放与指标](https://github.com/phodal/memora-benchmarks/blob/7c41f9c8bd92588db771e0a085177e04fdefcba9/eval/indexing/navigation/README.md)
+
+[默认检索与历史 Auggie 结果复测](context-recall.md)

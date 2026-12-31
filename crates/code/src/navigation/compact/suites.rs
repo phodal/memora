@@ -87,9 +87,9 @@ fn numeric_inputs(query: &str) -> HashSet<&str> {
 }
 
 impl Plan {
-    pub(super) fn focus_tests(&mut self, query: &str) {
+    pub(super) fn focus_tests(&mut self, query: &str, cache: &Layouts) {
         let first = self.items.len();
-        self.focus(query);
+        self.focus(query, cache);
         let lower = query.to_ascii_lowercase();
         let numbers = numeric_inputs(&lower);
         let mut suites = vec![];
@@ -307,7 +307,7 @@ mod tests {
             vec![item(1, 2, 2, 100., Role::Definition)],
         );
         plan.focus_tests(
-            "With static_url_path set to /foo/ including the final slash, what status and generated URL does the test assert for index.html",
+            "With static_url_path set to /foo/ including the final slash, what status and generated URL does the test assert for index.html", &Layouts::default(),
         );
         let lines = visible_lines(&plan);
         assert!(
@@ -391,7 +391,7 @@ mod tests {
             ],
         );
         plan.focus_tests(
-            "For input unicorn with a string prefixUrl ending in /api without a final slash, what text is asserted, which assertion method checks a leading slash in the input, which method tests for a final slash on the prefix in production, and which field receives the concatenation?",
+            "For input unicorn with a string prefixUrl ending in /api without a final slash, what text is asserted, which assertion method checks a leading slash in the input, which method tests for a final slash on the prefix in production, and which field receives the concatenation?", &Layouts::default(),
         );
         let lines = visible_lines(&plan);
         assert!(
@@ -449,7 +449,7 @@ mod tests {
             ];
             let mut p = plan(files, vec![item(3, 1, 1, 91., Role::Definition)]);
             p.limit = 2;
-            p.focus_tests(q);
+            p.focus_tests(q, &Layouts::default());
             assert!(p.order().contains(&(2, 2)), "{q}");
             assert_eq!(p.items[0].score, 91.);
         }

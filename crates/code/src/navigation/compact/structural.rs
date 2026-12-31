@@ -1,12 +1,13 @@
 //! BM25 over the request's verified block corpus. No repository-specific
 //! vocabulary, stemming rules, or intent-dependent line weights.
 use super::{candidates::Seed, *};
+pub(super) const BLOCK_LIMIT: usize = 256;
 mod anchors;
 mod blocks;
 mod flow;
 mod rank;
 mod statements;
-pub(in crate::navigation) use blocks::Layouts;
+pub(in crate::navigation) use blocks::{Layout, Layouts};
 
 /// Link only two resolved sites in the same caller with an observed
 /// local dependency. Calls sharing a line are ambiguous at line precision.
@@ -86,13 +87,13 @@ pub(super) fn branch(
     ranges.next().is_none().then_some(range)
 }
 
-pub(super) fn guard_end(cache: &Layouts, src: &File, line: usize) -> usize {
-    cache
-        .get(src)
-        .conditions
-        .iter()
-        .find(|p| p.start == line)
-        .map_or(line, |p| p.end)
+// Index once per file when packing many statements from a single page.
+pub(super) fn guard_ends(cache: &Layouts, src: &File) -> HashMap<usize, usize> {
+    let mut ends = HashMap::new();
+    for condition in &cache.get(src).conditions {
+        ends.entry(condition.start).or_insert(condition.end);
+    }
+    ends
 }
 
 fn compact_tests(lower: &str) -> bool {
@@ -122,7 +123,6 @@ fn tokens(text: &str) -> String {
 
 struct Block {
     pub evidence: Evidence,
-    pub matched: u128,
     counts: Vec<(usize, usize)>,
     length: usize,
 }
@@ -141,41 +141,29 @@ impl Corpus {
         let mut corpus = Self::default();
         for term in tokens(q).split_whitespace().filter(|t| t.len() <= 128) {
             let i = corpus.query.len();
-            if i == 128 {
-                break;
-            }
             corpus.query.entry(term.to_owned()).or_insert(i);
         }
         corpus.df.resize(corpus.query.len(), 0);
         corpus
     }
     fn add(&mut self, evidence: Evidence, body: &[String]) {
-        let mut counts = [0usize; 128];
+        let mut counts = std::collections::BTreeMap::new();
         let mut length = 0;
-        let mut matched = 0;
         for term in tokens(&body.join("\n")).split_whitespace() {
             length += 1;
             if let Some(&i) = self.query.get(term) {
-                matched |= 1u128 << i;
-                counts[i] += 1;
+                *counts.entry(i).or_insert(0usize) += 1;
             }
         }
-        let counts = counts[..self.df.len()]
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &n)| {
-                if n == 0 {
-                    return None;
-                }
-                self.df[i] += 1;
-                Some((i, n))
-            })
-            .collect();
+        // A sparse, ordered histogram keeps late query terms and makes
+        // floating-point accumulation deterministic across requests.
+        for &i in counts.keys() {
+            self.df[i] += 1;
+        }
         self.total += length;
         self.blocks.push(Block {
             evidence,
-            matched,
-            counts,
+            counts: counts.into_iter().collect(),
             length,
         });
     }
@@ -231,7 +219,7 @@ impl Corpus {
         self.blocks.retain(|b| b.evidence.score > 0.);
         self.blocks
             .sort_by(|a, b| b.evidence.score.total_cmp(&a.evidence.score));
-        self.blocks.truncate(256);
+        self.blocks.truncate(BLOCK_LIMIT);
         self.blocks
     }
 }
@@ -265,6 +253,35 @@ impl Plan {
         self.select_blocks(&mut blocks, boundaries, enabled("MMR"))
     }
 
+    // The same verified, disjoint syntax blocks are useful as a lexical
+    // channel in the default task planner. Use only their own BM25 evidence
+    // here. Search priors have already entered the planner through collect.
+    pub(super) fn focus_blocks(&mut self, cache: &Layouts, q: &str) {
+        let scale = self.search_scale();
+        if scale == 0. {
+            return;
+        }
+        // Repeated assignments and logging can produce many equivalent
+        // blocks. Only the highest-ranked block for a given set of query
+        // terms and syntactic role earns a lexical vote in each file.
+        let mut seen = HashSet::new();
+        for block in self.structural_blocks(cache, q, &[]) {
+            let mut e = block.evidence;
+            let terms: Vec<_> = block.counts.iter().map(|(term, _)| *term).collect();
+            if !seen.insert((e.file, e.role, terms)) {
+                continue;
+            }
+            let f = &self.files[e.file];
+            e.score *= scale;
+            // The default MMR pass subtracts line costs in UTF-8 byte units.
+            e.cost = f.lines[e.start - 1..e.end]
+                .iter()
+                .map(|l| 1 + l.len() / 3)
+                .sum();
+            self.items.push(e);
+        }
+    }
+
     fn structural_blocks(&self, cache: &Layouts, q: &str, seeds: &[Seed]) -> Vec<Block> {
         let mut corpus = Corpus::new(q);
         let ast = enabled("AST");
@@ -287,6 +304,7 @@ impl Plan {
             };
             let mut local = seeds.iter().filter(|s| s.file == file).collect::<Vec<_>>();
             let mut tests = vec![false; f.lines.len() + 1];
+            let test_file = supplement::test_file(&f.path);
             for seed in &local {
                 if seed.role == Role::Test && seed.origin == Origin::Companion {
                     tests[seed.start..=seed.end].fill(true);
@@ -318,8 +336,13 @@ impl Plan {
                     score: prior,
                     cost: layout.cost(start, end),
                     origin: seed.map_or(Origin::Companion, |s| s.origin),
-                    role: if tests[start] {
+                    role: if tests[start]
+                        || test_file
+                        || layout.tests[start - 1..end].iter().any(|&t| t)
+                    {
                         Role::Test
+                    } else if seeds.is_empty() {
+                        layout.statement_at(start).map_or(Role::Use, |s| s.0)
                     } else {
                         seed.map_or(Role::Use, |s| s.role)
                     },
@@ -346,6 +369,17 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_terms_are_kept_for_structural_ranking() {
+        let query = (0..180)
+            .map(|n| format!("field{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let corpus = Corpus::new(&query);
+        assert_eq!(corpus.query.len(), 180);
+        assert!(corpus.query.contains_key("field179"));
+    }
 
     #[test]
     fn shares_segmentation_and_preserves_compound_names() {

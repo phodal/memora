@@ -929,3 +929,126 @@ fn compact_file_ranking_keeps_distinct_evidence_and_checks_visibility() -> Resul
     assert!(!stale.targets.iter().any(|x| x.path == "invoice_refund.rs"));
     Ok(())
 }
+
+#[test]
+fn compact_prose_preserves_execution_and_platform_scope() -> Result<()> {
+    // Larger than a single excerpt so returning the whole file cannot mask
+    // selection of the wrong declaration.
+    let io = format!(
+        "class Disk:\n    def flush(self):\n        return self.buffer\nclass Remote:\n    async def flush(self):\n        return await self.fetch()\n{}",
+        "# padding\n".repeat(500)
+    );
+    let paths = format!(
+        "#[cfg(unix)]\npub fn clean_path() {{ native(); }}\n#[cfg(not(unix))]\npub fn clean_path() {{ convert(); }}\n{}",
+        "// padding\n".repeat(500)
+    );
+    let tmp = repo(&[("io.py", &io), ("paths.rs", &paths)])?;
+    let path = tmp.path().canonicalize()?;
+    let db = Connection::open_in_memory()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+    for (query, name, start) in [
+        ("Find asynchronous flush implementation", "Remote::flush", 5),
+        ("Find synchronous flush implementation", "Disk::flush", 2),
+        ("non-Unix clean_path", "clean_path", 4),
+        ("Unix clean_path", "clean_path", 2),
+    ] {
+        let ctx = index().context(query)?;
+        let target = &ctx.targets[0];
+        assert_eq!(
+            (target.name.as_str(), target.start),
+            (name, start),
+            "{query}: {ctx:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_translated_types_and_stale_implementations() -> Result<()> {
+    let tmp = repo(&[
+        (
+            "settings.rs",
+            "pub struct CacheConfiguration { pub size: usize }",
+        ),
+        ("worker.rs", "pub fn wait_execution() { run(); }"),
+    ])?;
+    let path = tmp.path().canonicalize()?;
+    let db = Connection::open_in_memory()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+    let ctx = index().context("缓存配置")?;
+    assert!(
+        ctx.targets.iter().any(|t| t.name == "CacheConfiguration"),
+        "{ctx:?}"
+    );
+    let ctx = index().context("等待执行")?;
+    assert!(ctx.targets.iter().any(|t| t.path == "worker.rs"), "{ctx:?}");
+    fs::write(path.join("worker.rs"), "fn changed() {}")?;
+    let stale = index().context("等待执行")?;
+    assert_eq!(stale.stale, ["worker.rs"]);
+    assert!(!stale.targets.iter().any(|t| t.path == "worker.rs"));
+    Ok(())
+}
+
+#[test]
+fn compact_ranking_follows_renamed_evidence_across_files() -> Result<()> {
+    // Swap the paths as well as the vocabulary. Neither the file name nor
+    // a familiar API spelling should determine which function wins.
+    let tmp = repo(&[("alpha.rs", ""), ("omega.rs", "")])?;
+    let path = tmp.path().canonicalize()?;
+    let db = Connection::open_in_memory()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    for (target, other, [a, b, c]) in [
+        ("omega.rs", "alpha.rs", ["virel", "kavos", "zulen"]),
+        ("alpha.rs", "omega.rs", ["lurox", "femak", "siven"]),
+    ] {
+        let body = format!("fn apply() {{ {a}({b}, {c}); }}");
+        fs::write(path.join(target), &body)?;
+        fs::write(
+            path.join(other),
+            format!("fn apply() {{ {a}({b}, data); }}"),
+        )?;
+        index().refresh()?;
+        let ctx = index().context(&format!("{a} {b} {c}"))?;
+        assert_eq!(ctx.targets[0].path, target, "{ctx:?}");
+        assert_eq!(ctx.targets[0].snippet, body);
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_statements_use_spare_bytes_without_repeating_source() -> Result<()> {
+    let source = ["prepare", "validate", "publish", "settle"].map(|name| {
+        format!("fn {name}_parcel_status() {{\n    if parcel.pending {{\n        send(status);\n    }}\n}}")
+    }).join(&format!("\n{}", "// unrelated material\n".repeat(180)));
+    let tmp = repo(&[("work.rs", &source)])?;
+    let db = Connection::open_in_memory()?;
+    let path = tmp.path().canonicalize()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+    let q = "locate pending parcel status";
+    for (ctx, limit) in [
+        (index().context(q)?, 8192),
+        (index().context_with_budget(q, 1024)?, 1024),
+    ] {
+        let mut seen = std::collections::HashSet::new();
+        let mut bytes = 0;
+        let mut branches = 0;
+        for e in ctx.targets.iter().chain(&ctx.related_definitions) {
+            assert_eq!(e.path, "work.rs");
+            assert_eq!(e.snippet.split('\n').count(), e.end - e.start + 1);
+            bytes += e.snippet.len();
+            for (n, line) in e.snippet.split('\n').enumerate() {
+                assert!(seen.insert(e.start + n));
+                assert_eq!(source.lines().nth(e.start + n - 1), Some(line));
+                branches += usize::from(line.contains("send(status)"));
+            }
+        }
+        assert!(bytes <= limit);
+        if limit == 8192 {
+            assert!(branches >= 3, "{ctx:?}");
+        }
+    }
+    Ok(())
+}

@@ -56,12 +56,14 @@ pub(in crate::navigation) struct Layout {
     pub(super) tuples: HashMap<(String, usize), String>,
     pub(super) projections: HashMap<(usize, usize), usize>,
     pub(super) comments: Vec<bool>,
+    pub(in crate::navigation::compact) tests: Vec<bool>,
+    pub(in crate::navigation::compact) accesses: Vec<(usize, usize, usize, Role)>,
 }
 #[derive(Default)]
 pub(in crate::navigation) struct Layouts(Mutex<VecDeque<(String, String, Arc<Layout>)>>);
 
 impl Layouts {
-    pub(super) fn get(&self, f: &File) -> Arc<Layout> {
+    pub(in crate::navigation::compact) fn get(&self, f: &File) -> Arc<Layout> {
         let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = cache
             .iter()
@@ -85,10 +87,11 @@ impl Layouts {
                     .iter()
                     .map(|((a, _), b)| (a.len() + b.len()) / 8)
                     .sum::<usize>()
-                + l.comments.len() / 8
+                + (l.comments.len() + l.tests.len()) / 8
                 + l.projections.len() * 3
                 + 5 * l.bindings.len()
                 + 3 * l.identifiers.len()
+                + 4 * l.accesses.len()
                 + 2 * l.guards.len()
                 + 7 * l.conditions.len()
                 + 4 * l.statements.len()
@@ -111,11 +114,13 @@ impl Layout {
             bindings: vec![],
             conditions: vec![],
             identifiers: vec![],
+            accesses: vec![],
             guards: vec![],
             initializers: HashMap::new(),
             tuples: HashMap::new(),
             projections: HashMap::new(),
             comments: vec![false; f.lines.len()],
+            tests: vec![false; f.lines.len()],
         };
         for line in &f.lines {
             // Lines above the excerpt limit cannot be emitted. Treat them as
@@ -145,7 +150,35 @@ impl Layout {
             let mut duplicates = HashSet::new();
             let mut locals = vec![];
             while let Some((n, parent, enclosing)) = nodes.pop() {
-                let (owner, scope) = if crate::parse::function_boundary(n) {
+                if let Some(access) = super::super::flow::access(n) {
+                    out.accesses.push(access);
+                }
+                let function = crate::parse::function_boundary(n);
+                if let Some(family) = family
+                    && (function || n.kind() == "mod_item")
+                {
+                    let name = n
+                        .child_by_field_name("name")
+                        .map_or("", |node| &src[node.byte_range()]);
+                    let test_module = n.kind() == "mod_item"
+                        && (name == "tests"
+                            || std::iter::successors(n.prev_named_sibling(), |a| {
+                                a.prev_named_sibling()
+                            })
+                            .take_while(|a| a.kind() == "attribute_item")
+                            .any(|a| {
+                                src[a.byte_range()].split_whitespace().collect::<String>()
+                                    == "#[cfg(test)]"
+                            }));
+                    if test_module || crate::lang::semantic::is_test_name(family, name, n, &src) {
+                        let start = n.start_position().row;
+                        let end = (n.end_position().row + 1).min(f.lines.len());
+                        if start < end {
+                            out.tests[start..end].fill(true);
+                        }
+                    }
+                }
+                let (owner, scope) = if function {
                     // Rust function items cannot capture their surroundings.
                     let outer = if n.kind() == "function_item" {
                         None
@@ -519,6 +552,55 @@ mod tests {
             lines: text.lines().map(str::to_owned).collect(),
         })
     }
+    #[test]
+    fn field_roles_follow_syntax_and_ignore_quoted_assignments() {
+        for (path, src) in [
+            (
+                "lib.rs",
+                "fn run() {\n let obj = Options { flag: compute() };\n obj.flag=next;\n read(obj.flag);\n obj.flag();\n // obj.flag = bad;\n let s = \"obj.flag = bad;\";\n}",
+            ),
+            (
+                "app.ts",
+                "function run() {\n const obj = { flag: compute() };\n obj.flag=next;\n read(obj.flag);\n obj.flag();\n // obj.flag = bad;\n const s = \"obj.flag = bad;\";\n}",
+            ),
+            (
+                "main.go",
+                "package main; func run() {\n obj.flag = true\n (obj.flag), x = next, 1\n x = obj.flag\n obj.flag()\n // obj.flag = bad\n s := \"obj.flag = bad\"\n}",
+            ),
+        ] {
+            let tree = layout(src, path);
+            let mut roles = tree
+                .accesses
+                .iter()
+                .map(|&(n, a, b, role)| {
+                    assert_eq!(&src.lines().nth(n - 1).unwrap()[a..b], "flag");
+                    (n, role)
+                })
+                .collect::<Vec<_>>();
+            roles.sort_by_key(|r| r.0);
+            assert!(
+                roles
+                    == [
+                        (2, Role::Write),
+                        (3, Role::Write),
+                        (4, Role::Read),
+                        (5, Role::Call)
+                    ],
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_tests_stop_at_their_syntax_boundary() {
+        let tree = layout(
+            "#[cfg(test)]\nmod helpers {\n fn example() {}\n}\nfn ordinary() {}\n#[test]\nfn example() {}\nfn later() {}",
+            "lib.rs",
+        );
+        assert!(tree.tests[2] && tree.tests[6]);
+        assert!(!tree.tests[4] && !tree.tests[7]);
+    }
+
     #[test]
     fn distinguish_guard_inputs_from_its_body_and_literal_text() {
         let f=File{path:"sample.py".into(),hash:String::new(),lines:

@@ -1799,7 +1799,20 @@ fn task_pairs_a_go_package_call_but_does_not_expand_a_shadowed_call() -> Result<
     );
     caller.push_str("    return foldPayload(value)\n}\n");
     fs::write(root.join("dispatch.go"), &caller)?;
-    let definition = "func foldPayload(value int) int {\n    return value * 3\n}";
+    // A tiny callee can already fit the unpaired page depending on the
+    // token cost of the generated revision and handles. Leave enough work
+    // in the callee to exercise pairing even at that budget boundary.
+    let definition = "func foldPayload(value int) int {
+    if value < 0 {
+        value = -value
+    }
+    folded := 0
+    for value > 0 {
+        folded = folded * 3 + value % 10
+        value /= 10
+    }
+    return folded
+}";
     fs::write(
         root.join("payload.go"),
         format!("package handler\n\n{definition}\n"),

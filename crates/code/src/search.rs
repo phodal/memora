@@ -25,7 +25,7 @@ mod importers;
 mod intent;
 #[cfg(feature = "local-model")]
 mod quant;
-pub(crate) use first::upper_class;
+pub(crate) use first::{UpperClass, upper_class};
 pub(crate) use intent::{
     CallPosition, affirmative_prose, compound_identifier, explicit_test_scope, history_keys,
     task_head,

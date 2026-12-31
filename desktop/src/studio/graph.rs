@@ -861,20 +861,20 @@ impl Studio {
                 )
                 .into_any_element();
         };
-        let changes = d.changes();
+        let (modules, symbols, changes) = (&d.modules, &d.symbols, d.changes());
         let query = self.graph_search.read(cx).value().trim().to_lowercase();
         let mut list = v(2.);
         let mut total = 0;
         let count = match g.view {
-            View::Architecture => d.modules.len(),
-            View::Explore => d.symbols.len(),
+            View::Architecture => modules.len(),
+            View::Explore => symbols.len(),
             View::Impact => changes.len(),
         };
         let view = g.view;
         for i in 0..count {
             let (title, subtitle) = match view {
                 View::Architecture => (
-                    &d.modules[i],
+                    &modules[i],
                     format!(
                         "{} · {} 依赖  ·  {} 被依赖",
                         d.architecture_group_label(i),
@@ -883,7 +883,7 @@ impl Studio {
                     ),
                 ),
                 View::Explore => {
-                    let s = &d.symbols[i];
+                    let s = &symbols[i];
                     if g.scope.as_ref().is_some_and(|m| m != &s.module) {
                         continue;
                     }

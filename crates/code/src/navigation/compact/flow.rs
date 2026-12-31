@@ -1,108 +1,133 @@
-//! Follow the same property through a default, a forwarding call, a setter
-//! and a consumer. Only verified files can contribute to the evidence.
+//! Corroborate a query field with reads, writes and calls in verified syntax.
+//! A shared spelling is a retrieval hint, never a resolved graph edge.
 use super::{candidates::Seed, *};
+use tree_sitter::Node;
+
+// Keep source coordinates only. The layout is built from the same redacted
+// lines used to emit evidence. Comments and string literals have no access node.
+pub(super) fn access(node: Node<'_>) -> Option<(usize, usize, usize, Role)> {
+    let (key, initializer) = match node.kind() {
+        "field_initializer" => ("field", true),
+        "pair" if node.parent()?.kind() == "object" => ("key", true),
+        "field_expression" | "field_access" | "selector_expression" => ("field", false),
+        "member_expression" => ("property", false),
+        "attribute" => ("attribute", false),
+        _ => return None,
+    };
+    let id = node.child_by_field_name(key)?;
+    if !matches!(
+        id.kind(),
+        "identifier" | "field_identifier" | "property_identifier"
+    ) {
+        return None;
+    }
+    let role = if initializer {
+        Role::Write
+    } else {
+        let mut target = node;
+        let mut parent = target.parent()?;
+        // Go wraps both sides of an assignment in expression lists. Only
+        // transparent wrappers preserve the role of the selected field.
+        while matches!(
+            parent.kind(),
+            "expression_list" | "parenthesized_expression"
+        ) {
+            target = parent;
+            parent = target.parent()?;
+        }
+        if parent.child_by_field_name("function") == Some(target) {
+            Role::Call
+        } else if parent.child_by_field_name("left") == Some(target)
+            && matches!(
+                parent.kind(),
+                "assignment"
+                    | "assignment_expression"
+                    | "assignment_statement"
+                    | "compound_assignment_expr"
+                    | "augmented_assignment"
+                    | "augmented_assignment_expression"
+            )
+        {
+            Role::Write
+        } else {
+            Role::Read
+        }
+    };
+    let a = id.start_position();
+    let b = id.end_position();
+    (a.row == b.row && a.column < b.column).then_some((a.row + 1, a.column, b.column, role))
+}
 
 #[derive(Default)]
 struct Field {
     roles: HashSet<Role>,
-    files: HashSet<usize>,
-    sites: Vec<(usize, usize, Role)>,
-    default: bool,
+    counts: HashMap<(usize, Role), usize>,
+    sites: Vec<(usize, usize, usize, Role)>,
 }
 
 impl Plan {
-    pub(super) fn flows(&mut self, focus: impl Fn(&str) -> usize) {
-        let mut fields = HashMap::<String, Field>::new();
-        let mut bytes = 1024 * 1024usize;
-        for (file, f) in self.files.iter().enumerate().take(16) {
-            if supplement::test_file(&f.path) {
+    pub(super) fn flows(&mut self, cache: &Layouts, focus: impl Fn(&str) -> usize) {
+        let scale = self.search_scale();
+        if scale == 0. {
+            return;
+        }
+        let mut fields = std::collections::BTreeMap::<String, Field>::new();
+        let mut budget = 1024 * 1024;
+        for (file, f) in self.files.iter().enumerate() {
+            let size = f.lines.iter().map(|s| s.len() + 1).sum::<usize>();
+            if size > budget || supplement::test_file(&f.path) {
                 continue;
             }
-            for (i, line) in f.lines.iter().enumerate() {
-                bytes = bytes.saturating_sub(line.len() + 1);
-                if bytes == 0 {
-                    break;
-                }
-                let line = line.trim();
-                if line.len() > 512 || line.starts_with("//") {
+            budget -= size;
+            let layout = cache.get(f);
+            let mut seen = HashSet::new();
+            for &(n, start, end, role) in &layout.accesses {
+                let Some(word) = f.lines.get(n - 1).and_then(|s| s.get(start..end)) else {
+                    continue;
+                };
+                if layout.tests[n - 1] || !seen.insert((n, word, role)) {
                     continue;
                 }
-                let mut track = |name: &str, role: Role, default: bool| {
-                    if name.len() < 3 || name.len() > 96 {
-                        return;
-                    }
-                    let name = name.to_ascii_lowercase();
-                    if focus(&name) == 0 {
-                        return;
-                    }
-                    let field = fields.entry(name).or_default();
-                    field.default |= default;
-                    field.files.insert(file);
-                    field.roles.insert(role);
-                    if field.sites.len() < 96 {
-                        field.sites.push((file, i + 1, role));
-                    }
-                };
-                if let Some((name, value)) = line.split_once(':')
-                    && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                    && matches!(
-                        value.trim().trim_end_matches(','),
-                        "true" | "false" | "None" | "null" | "0" | "nil"
-                    )
-                {
-                    track(name, Role::Write, true);
+                let name = word.to_ascii_lowercase();
+                if focus(&name) == 0 {
+                    continue;
                 }
-                for suffix in line.match_indices('.').map(|(at, _)| &line[at + 1..]) {
-                    let end = suffix
-                        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                        .unwrap_or(suffix.len());
-                    let after = suffix[end..].trim_start();
-                    if after.starts_with('.') {
-                        continue;
-                    }
-                    let role = if after.starts_with('(') {
-                        Role::Call
-                    } else if after.starts_with("= ") {
-                        Role::Write
-                    } else {
-                        Role::Read
-                    };
-                    track(&suffix[..end], role, false);
-                }
+                let field = fields.entry(name).or_default();
+                field.roles.insert(role);
+                *field.counts.entry((file, role)).or_default() += 1;
+                let stop = layout.statement_at(n).map_or(n, |s| s.1);
+                field.sites.push((file, n, stop, role));
             }
         }
-        let mut fields = fields
-            .into_iter()
-            .filter(|(_, f)| f.roles.contains(&Role::Write) && f.roles.len() >= 2)
-            .collect::<Vec<_>>();
-        fields.sort_by_cached_key(|(name, f)| {
-            (
-                std::cmp::Reverse((focus(name), f.roles.len(), f.default, f.files.len())),
-                name.clone(),
-            )
-        });
-        for (rank, (name, field)) in fields.into_iter().take(5).enumerate() {
-            let mut counts = HashMap::new();
-            for (file, n, role) in field.sites {
-                let count = counts.entry((file, role)).or_insert(0);
-                *count += 1;
-                if *count > 8 {
-                    continue;
-                }
-                let score = 202. - rank as f32 * 18. - (*count - 1) as f32 * 4.;
-                let seed = Seed {
-                    file,
-                    start: n,
-                    end: n,
-                    role,
-                    symbol: name.clone(),
-                    score,
-                    confidence: 1.,
-                    origin: Origin::Companion,
-                };
-                self.offer(&seed, n, n, score);
-                self.offer(&seed, n.saturating_sub(1).max(1), n + 1, score - 13.);
+        fields.retain(|_, f| f.roles.contains(&Role::Write) && f.roles.len() > 1);
+        let Some(peak) = fields.keys().map(|name| focus(name)).max() else {
+            return;
+        };
+        let mut offers = Vec::new();
+        for (name, field) in &fields {
+            // The strongest match has the weight of the leading search hit.
+            // Share support across repeated observations of the same role.
+            let weight = scale * focus(name) as f32 / peak as f32;
+            for &(file, start, end, role) in &field.sites {
+                let score = weight / (field.counts[&(file, role)] as f32).sqrt();
+                offers.push((score, name, file, start, end, role));
             }
+        }
+        offers.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (score, name, file, start, end, role) in
+            offers.into_iter().take(structural::BLOCK_LIMIT)
+        {
+            let seed = Seed {
+                file,
+                start,
+                end,
+                role,
+                symbol: name.clone(),
+                score,
+                confidence: 1.,
+                origin: Origin::Companion,
+            };
+            self.offer(&seed, start, end, score);
         }
     }
 }

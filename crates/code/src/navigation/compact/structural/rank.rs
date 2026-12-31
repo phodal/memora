@@ -11,7 +11,7 @@ impl Plan {
         let mut order = vec![];
         let mut covered = HashSet::new();
         let mut files = HashSet::new();
-        let mut terms = 0u128;
+        let mut terms = HashSet::<usize>::new();
         // Compare actual source tokens, independently of path or role.
         // Build signatures only for the bounded shortlist, never for the tree.
         let mut signatures = if mmr {
@@ -36,8 +36,8 @@ impl Plan {
                 if !mmr {
                     return e.score;
                 }
-                let novel =
-                    (b.matched & !terms).count_ones() as f32 / b.matched.count_ones().max(1) as f32;
+                let novel = b.counts.iter().filter(|(i, _)| !terms.contains(i)).count() as f32
+                    / b.counts.len().max(1) as f32;
                 let adjacent = covered.contains(&(e.file, e.start - 1))
                     || covered.contains(&(e.file, e.end + 1));
                 let overhead = if adjacent {
@@ -74,7 +74,7 @@ impl Plan {
                     }
                 }
             }
-            terms |= best.matched;
+            terms.extend(best.counts.iter().map(|(i, _)| *i));
             for n in e.start..=e.end {
                 if covered.insert((e.file, n)) {
                     order.push((e.file, n));

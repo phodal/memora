@@ -20,17 +20,16 @@ impl Plan {
     pub(super) fn collect(
         &mut self,
         index: &CodeIndex<'_>,
-        q: &str,
-        report: &str,
+        (q, report): (&str, &str),
         allowed: &HashSet<String>,
         result: Option<&Results>,
         supplement: bool,
+        cache: &Layouts,
     ) -> Result<Vec<Seed>> {
         let lower = q.to_ascii_lowercase();
-        let tests = ["test", "assert", "测试", "断言"]
-            .iter()
-            .any(|w| lower.contains(w));
-        let mut terms = supplement::words(&lower);
+        let tests = focus::test_intent(&lower);
+        let query_terms = supplement::words(&lower);
+        let mut terms = query_terms.clone();
         let mut seeds = vec![];
         let mut pool = vec![];
         let requested = q
@@ -156,8 +155,24 @@ impl Plan {
                 }
             }
         }
+        // Reuse the same per-snapshot syntax as the later flow pass. An
+        // unsupported or oversized file still supplies lexical evidence.
+        let mut budget = 1024 * 1024;
+        let layouts: HashMap<_, _> = self
+            .files
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                let bytes = f.lines.iter().map(|s| s.len() + 1).sum::<usize>();
+                if bytes > budget || !TrackedTree::supports(Path::new(&f.path)) {
+                    return None;
+                }
+                budget -= bytes;
+                Some((i, cache.get(f)))
+            })
+            .collect();
         if supplement {
-            self.pairs(&seeds, &terms, tests);
+            self.pairs(&seeds, &terms, tests, &layouts);
             self.chains(&seeds, &lower, tests);
             if result.is_some_and(|r| !r.literal_only) {
                 self.repair(index, q, report, &seeds, allowed)?;
@@ -168,14 +183,25 @@ impl Plan {
             }
         }
         for seed in &seeds {
-            self.granular(seed, &terms, tests);
+            self.granular(
+                seed,
+                &query_terms,
+                tests,
+                layouts.get(&seed.file).map(AsRef::as_ref),
+            );
         }
         Ok(seeds)
     }
 
     // Look for concrete uses of distinctive seed identifiers in already
     // verified files. This also covers unlinked fields and anonymous tests.
-    fn pairs(&mut self, seeds: &[Seed], terms: &HashSet<String>, tests: bool) {
+    fn pairs(
+        &mut self,
+        seeds: &[Seed],
+        terms: &HashSet<String>,
+        tests: bool,
+        layouts: &HashMap<usize, std::sync::Arc<structural::Layout>>,
+    ) {
         let mut clues = HashMap::new();
         for seed in seeds.iter().filter(|s| s.origin == Origin::Search).take(8) {
             let name = &seed.symbol;
@@ -216,34 +242,25 @@ impl Plan {
                 else {
                     continue;
                 };
-                let (role, bonus) = if tests && supplement::assertion(line) {
-                    (Role::Test, 9.)
-                } else if line.contains(" = ")
-                    || line.contains(": true")
-                    || line.contains(": false")
+                let role = if tests && supplement::assertion(line) {
+                    Role::Test
+                } else if let Some((role, _)) =
+                    layouts.get(&file).and_then(|l| l.statement_at(j + 1))
                 {
-                    (Role::Write, 4.)
-                } else if line.contains("if ")
-                    || line.contains("return ")
-                    || line.contains("defer ")
-                {
-                    (Role::Read, 5.)
-                } else if line.contains('(') {
-                    (Role::Call, 1.)
+                    role
                 } else {
                     continue;
                 };
-                let score = score + bonus
-                    - if !tests && supplement::test_file(&f.path) {
-                        32.
-                    } else {
-                        0.
-                    };
+                // Test files still participate via direct hits. Expand incidental
+                // uses in tests only when the request actually asks for tests.
+                if !tests && supplement::test_file(&f.path) {
+                    continue;
+                }
                 matches.push(Seed {
                     file,
                     start: j + 1,
                     end: j + 1,
-                    score: score - 7.,
+                    score,
                     origin: Origin::Companion,
                     symbol: name.into(),
                     role,
@@ -296,66 +313,56 @@ impl Plan {
         });
     }
 
-    fn granular(&mut self, seed: &Seed, terms: &HashSet<String>, tests: bool) {
+    fn granular(
+        &mut self,
+        seed: &Seed,
+        terms: &HashSet<String>,
+        tests: bool,
+        layout: Option<&structural::Layout>,
+    ) {
         let start = seed.start;
-        let end = seed
-            .end
-            .min(self.files[seed.file].lines.len())
-            .min(start + 127);
+        let end = seed.end.min(self.files[seed.file].lines.len());
         if start == 0 || start > end {
             return;
         }
-        let score = seed.score;
+        self.offer(seed, start, end, seed.score);
+        if start == end || seed.score <= 0. {
+            return;
+        }
+        self.offer(seed, start, start, seed.score);
         let mut statements = vec![];
         for n in start..=end {
             let line = self.files[seed.file].lines[n - 1].trim();
-            if line.is_empty() || line.starts_with("//") || line.starts_with('#') {
+            if line.is_empty() || layout.is_some_and(|l| l.comment_at(n)) {
                 continue;
             }
             let lower = line.to_ascii_lowercase();
             let matched = identifiers(&lower)
                 .filter(|s| terms.contains(*s))
-                .count()
-                .min(4);
-            let role = if supplement::assertion(line) {
-                Role::Test
-            } else if line.contains(" = ") {
-                Role::Write
-            } else if line.contains('[') {
-                Role::Read
-            } else if n == start {
-                seed.role
-            } else {
-                Role::Use
-            };
-            let value = matched * 4
-                + usize::from(line.contains("return ") || line.starts_with("if ")) * 2
-                + usize::from(tests && role == Role::Test) * 9
-                + usize::from(matches!(role, Role::Read | Role::Write)) * 2;
-            if value > 0 {
-                statements.push((value, n, role));
+                .collect::<HashSet<_>>()
+                .len();
+            let (role, last) = layout
+                .and_then(|l| l.statement_at(n))
+                .unwrap_or((Role::Use, n));
+            let assertion = tests && supplement::assertion(line);
+            if matched == 0 && !assertion {
+                continue;
             }
+            let role = if assertion { Role::Test } else { role };
+            statements.push((matched + usize::from(assertion), n, last.min(end), role));
         }
-        statements.sort_by_key(|&(v, n, _)| (std::cmp::Reverse(v), n));
-        if end - start <= 24 {
-            self.offer(seed, start, end, score + 6.);
-        } else {
-            self.offer(seed, start, start + 1, score - 3.);
-            self.offer(seed, start, end, score - 24.);
-        }
-        for (v, n, role) in statements.into_iter().take(4) {
+        statements.sort_by_key(|&(count, n, ..)| (std::cmp::Reverse(count), n));
+        // Only user terms provide independent evidence. A name inferred
+        // from the ranking must not give its own search result another vote.
+        let possible = (terms.len() + usize::from(tests)).max(1);
+        for (matched, n, last, role) in statements.into_iter().take(self.limit) {
             let statement = Seed {
                 symbol: seed.symbol.clone(),
                 role,
                 ..*seed
             };
-            self.offer(&statement, n, n, score + v as f32);
-            self.offer(
-                &statement,
-                n.saturating_sub(2).max(start),
-                (n + 3).min(end),
-                score + v as f32 - 5.,
-            );
+            let support = seed.score * matched as f32 / possible as f32;
+            self.offer(&statement, n, last, seed.score.hypot(support));
         }
     }
 }

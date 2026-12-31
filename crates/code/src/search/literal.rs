@@ -139,8 +139,8 @@ pub(super) fn search(root: &Path, paths: &[String], task: &str, limit: usize) ->
 }
 
 pub(super) fn line_hit(path: &str, task: &str, n: usize, snippet: String) -> Hit {
-    Hit {
-        location: Location {
+    location_hit(
+        Location {
             path: path.into(),
             name: task.into(),
             kind: "text".into(),
@@ -151,6 +151,14 @@ pub(super) fn line_hit(path: &str, task: &str, n: usize, snippet: String) -> Hit
             resolution: None,
             confidence: None,
         },
+        snippet,
+    )
+}
+
+pub(super) fn location_hit(location: Location, snippet: String) -> Hit {
+    let n = location.start;
+    Hit {
+        location,
         snippet,
         opening_lines: vec![],
         snippet_start: n,

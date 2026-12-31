@@ -82,6 +82,7 @@ cmp "$dir/software-terms.tsv" crates/code/data/software-terms.tsv
 ```
 
 The generator checks both SHA-256 revisions before writing the table. The
-runtime reads at most sixteen software glosses for a natural-language query,
-then preserves the general dictionary branch when the two vocabularies would
-compete for the bounded query expansion.
+runtime scans the whole request and deduplicates glosses within the 4096-byte
+query budget. Software senses and the full vocabulary are searched separately
+when they differ. Compact context also preserves repetition and adjacent
+concepts in the original question when scoring function bodies.

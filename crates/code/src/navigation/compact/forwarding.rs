@@ -322,13 +322,19 @@ impl Plan {
                 }
             }
         }
+        let mut guards = HashMap::new();
         for (file, scope, line, id, method, pair) in tuple_calls {
             if let Some(sites) = resolved_sites.get(&id) {
                 for &(i, caller, n, confidence) in sites {
                     if i != file {
                         continue;
                     }
-                    let end = structural::guard_end(layouts, &self.files[i], n);
+                    let boundaries = guards
+                        .entry(i)
+                        .or_insert_with(|| structural::guard_ends(layouts, &self.files[i]));
+                    let Some(&end) = boundaries.get(&n) else {
+                        continue;
+                    };
                     if end == n {
                         continue;
                     }
