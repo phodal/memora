@@ -982,6 +982,26 @@ fn compact_translated_types_and_stale_implementations() -> Result<()> {
         ctx.targets.iter().any(|t| t.name == "CacheConfiguration"),
         "{ctx:?}"
     );
+    let crowded = repo(&[
+        (
+            "config.rs",
+            "pub struct CacheConfiguration {\n    pub size: usize,\n}\npub enum CachePolicy {\n    Lru,\n}\npub const CACHE_LIMIT: usize = 8;\n",
+        ),
+        ("a.rs", "pub fn cache_one() { let _ = \"cache\"; }\n"),
+        ("b.rs", "pub fn cache_two() { let _ = \"cache\"; }\n"),
+        ("c.rs", "pub fn cache_three() { let _ = \"cache\"; }\n"),
+        ("d.rs", "pub fn cache_four() { let _ = \"cache\"; }\n"),
+        ("e.rs", "pub fn cache_five() { let _ = \"cache\"; }\n"),
+    ])?;
+    let crowded_path = crowded.path().canonicalize()?;
+    let crowded_db = Connection::open_in_memory()?;
+    let crowded_index = CodeIndex::new(&crowded_db, crowded_path.to_str().unwrap());
+    crowded_index.refresh()?;
+    let crowded_ctx = crowded_index.context("缓存配置")?;
+    assert!(
+        crowded_ctx.targets.iter().any(|t| t.path == "config.rs"),
+        "{crowded_ctx:?}"
+    );
     let ctx = index().context("等待执行")?;
     assert!(ctx.targets.iter().any(|t| t.path == "worker.rs"), "{ctx:?}");
     fs::write(path.join("worker.rs"), "fn changed() {}")?;

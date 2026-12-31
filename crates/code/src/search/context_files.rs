@@ -1,8 +1,8 @@
 //! Project-local function retrieval for compact source excerpts. Compare
 //! BM25 scores within each query, never raw scores across vocabularies.
 use super::{
-    CodeIndex, Location, Query, Results, Verified, literal, location, query_terms, terms, verify,
-    visible,
+    CodeIndex, Hit, Location, Query, Results, Verified, literal, location, query_terms, terms,
+    verify, visible,
 };
 use crate::postings::Lookup;
 use anyhow::Result;
@@ -68,6 +68,44 @@ fn queries(task: &str, prompt: &str) -> Vec<String> {
             (expr.len() <= 4 * 4096).then_some(expr)
         })
         .collect()
+}
+
+fn unique_files(hits: &[Hit]) -> Vec<String> {
+    let mut files = Vec::new();
+    for hit in hits {
+        if !files.iter().any(|path| path == &hit.location.path) {
+            files.push(hit.location.path.clone());
+        }
+    }
+    files
+}
+
+fn term_coverage(hit: &Hit, prompt: &str) -> usize {
+    let text = format!(
+        "{} {} {}",
+        hit.location.path, hit.location.name, hit.snippet
+    );
+    let normalized = terms(&text);
+    query_terms(&terms(prompt))
+        .filter(|term| {
+            normalized.split_whitespace().any(|word| word == *term)
+                || text.to_ascii_lowercase().contains(term)
+        })
+        .count()
+}
+
+fn file_slot(hits: &[Hit], file_index: usize) -> usize {
+    let mut seen = Vec::new();
+    for (i, hit) in hits.iter().enumerate() {
+        if seen.iter().any(|path| path == &hit.location.path) {
+            continue;
+        }
+        if seen.len() == file_index {
+            return i;
+        }
+        seen.push(hit.location.path.clone());
+    }
+    hits.len()
 }
 
 struct Candidate {
@@ -212,6 +250,50 @@ impl CodeIndex<'_> {
         Ok(())
     }
 
+    fn merge_definition_fallback(result: &mut Results, expanded: &[Hit], prompt: &str) {
+        let top = super::context::TARGET_FILES;
+        let expanded_top = unique_files(expanded);
+        let mut promoted = false;
+        for hit in expanded
+            .iter()
+            .filter(|hit| hit.location.kind != "function")
+        {
+            let path = hit.location.path.clone();
+            let files = unique_files(&result.hits);
+            if files.iter().take(top).any(|seen| seen == &path) {
+                continue;
+            }
+            let last_coverage = files.get(top - 1).and_then(|last| {
+                result
+                    .hits
+                    .iter()
+                    .find(|existing| existing.location.path == *last)
+                    .map(|existing| term_coverage(existing, prompt))
+            });
+            let replace_last = !promoted
+                && files.len() >= top
+                && expanded_top.iter().take(top).any(|seen| seen == &path)
+                && last_coverage.is_some_and(|cover| term_coverage(hit, prompt) > cover);
+            if replace_last {
+                if let Some(index) = result
+                    .hits
+                    .iter()
+                    .position(|existing| existing.location.path == path)
+                {
+                    let existing = result.hits.remove(index);
+                    let at = file_slot(&result.hits, top - 1);
+                    result.hits.insert(at, existing);
+                } else {
+                    let at = file_slot(&result.hits, top - 1);
+                    result.hits.insert(at, hit.clone());
+                }
+                promoted = true;
+            } else if !files.iter().any(|seen| seen == &path) {
+                result.hits.push(hit.clone());
+            }
+        }
+    }
+
     pub(super) fn compact_candidates(
         &self,
         raw: &str,
@@ -254,6 +336,11 @@ impl CodeIndex<'_> {
         let (mut result, prompt) = self.expand_evidence(raw, result, CANDIDATE_SYMBOLS, false)?;
         let symbols = result.hits.clone();
         self.function_candidates(&parsed, &prompt, &mut result)?;
+        // Weak function votes must not push a stronger translated type,
+        // enum or constant out of the four-file context page.
+        if prompt != task {
+            Self::merge_definition_fallback(&mut result, &symbols, &prompt);
+        }
         Ok((result, prompt, Some(symbols)))
     }
 }
