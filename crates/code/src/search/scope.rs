@@ -20,12 +20,7 @@ fn execution(text: &str) -> Option<bool> {
     (asynchronous != synchronous).then_some(asynchronous)
 }
 
-fn python_async(hit: &Hit) -> Option<bool> {
-    let line = if hit.location.start == hit.snippet_start {
-        hit.snippet.lines().next()?
-    } else {
-        hit.opening_lines.first()?
-    };
+fn python_async(line: &str) -> Option<bool> {
     let mut words = line.split_whitespace();
     match words.next()? {
         "async" if words.next()? == "def" => Some(true),
@@ -134,27 +129,48 @@ impl Query<'_> {
             if loc.kind != "function" {
                 continue;
             }
-            if loc.path.ends_with(".py")
-                && let Some(want) = mode
-            {
-                qualities[i] = python_async(hit).map(|yes| yes == want);
-            } else if loc.path.ends_with(".rs")
+            let python = loc.path.ends_with(".py") && mode.is_some();
+            if python {
+                let declaration = if loc.start == hit.snippet_start {
+                    hit.snippet.lines().next()
+                } else {
+                    hit.opening_lines.first().map(String::as_str)
+                };
+                if let Some(line) = declaration {
+                    qualities[i] = python_async(line).map(|yes| Some(yes) == mode);
+                    continue;
+                }
+            }
+            // Function-only FTS representatives carry coordinates without a
+            // preview. Resolve them from the same verified source as cfg peers.
+            let cfg = loc.path.ends_with(".rs")
                 && loc.start > 1
                 && hits.iter().any(|peer| {
                     peer.location.name == loc.name
                         && peer.location.path == loc.path
                         && peer.location.start != loc.start
-                })
+                });
+            if (cfg || (python && loc.start > 0))
                 && let Some(Some(hash)) = checked.get(&loc.path)
             {
                 if !sources.contains_key(&loc.path) {
                     let src = read(root, &loc.path)?.filter(|s| digest(s) == *hash);
                     sources.insert(loc.path.clone(), src);
                 }
-                qualities[i] = sources[&loc.path]
-                    .as_ref()
-                    .and_then(|s| s.lines().nth(loc.start - 2))
-                    .and_then(|s| cfg_match(s, &platform));
+                if let Some(source) = &sources[&loc.path] {
+                    qualities[i] = if cfg {
+                        source
+                            .lines()
+                            .nth(loc.start - 2)
+                            .and_then(|s| cfg_match(s, &platform))
+                    } else {
+                        source
+                            .lines()
+                            .nth(loc.start - 1)
+                            .and_then(python_async)
+                            .map(|yes| Some(yes) == mode)
+                    };
+                }
             }
         }
         for i in 0..hits.len() {

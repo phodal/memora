@@ -112,24 +112,32 @@ impl blocks::Layout {
 }
 
 impl Plan {
+    // Repeated windows with the same score provide a single observation.
+    pub(in crate::navigation::compact) fn strong_anchors(
+        &self,
+        origin: Origin,
+        include_tests: bool,
+    ) -> crate::search::UpperClass {
+        let mut scores: Vec<_> = self
+            .items
+            .iter()
+            .filter(|e| {
+                e.origin == origin
+                    && (origin == Origin::Search || e.start == e.end)
+                    && (include_tests || e.role != Role::Test)
+            })
+            .map(|e| e.score)
+            .collect();
+        scores.sort_by(f32::total_cmp);
+        scores.dedup();
+        crate::search::upper_class(scores.into_iter())
+    }
+
     pub(in crate::navigation::compact) fn statements(&mut self, cache: &Layouts, q: &str) {
         let lower = q.to_ascii_lowercase();
         let query = focus::query_terms(&lower);
-        // Compare like evidence with like. Distinct scores avoid letting
-        // many equivalent windows from a single symbol set the cutoff.
-        let strong = |origin| {
-            let mut scores: Vec<_> = self
-                .items
-                .iter()
-                .filter(|e| e.origin == origin && (origin == Origin::Search || e.start == e.end))
-                .map(|e| e.score)
-                .collect();
-            scores.sort_by(f32::total_cmp);
-            scores.dedup();
-            crate::search::upper_class(scores.into_iter())
-        };
-        let direct = strong(Origin::Search);
-        let related = strong(Origin::Companion);
+        let direct = self.strong_anchors(Origin::Search, true);
+        let related = self.strong_anchors(Origin::Companion, true);
         let mut anchors: Vec<_> = self
             .items
             .iter()

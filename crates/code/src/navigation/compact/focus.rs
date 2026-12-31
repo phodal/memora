@@ -50,6 +50,14 @@ pub(super) fn query_terms(lower: &str) -> HashSet<&str> {
 }
 
 impl Plan {
+    pub(super) fn search_scale(&self) -> f32 {
+        self.items
+            .iter()
+            .filter(|e| e.origin == Origin::Search)
+            .map(|e| e.score)
+            .fold(0f32, f32::max)
+    }
+
     pub(super) fn focus(&mut self, q: &str, cache: &Layouts) {
         let lower = q.to_ascii_lowercase();
         let terms = query_terms(&lower);
@@ -62,7 +70,7 @@ impl Plan {
             self.test_pairs(&lower, &literals, |name| terms.contains(stem(name)));
         }
         if !terms.is_empty() {
-            self.flows(|word| {
+            self.flows(cache, |word| {
                 word.split('_').filter(|s| terms.contains(stem(s))).count()
                     + usize::from(terms.contains(stem(word)))
             });

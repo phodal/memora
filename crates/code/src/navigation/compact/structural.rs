@@ -1,6 +1,7 @@
 //! BM25 over the request's verified block corpus. No repository-specific
 //! vocabulary, stemming rules, or intent-dependent line weights.
 use super::{candidates::Seed, *};
+pub(super) const BLOCK_LIMIT: usize = 256;
 mod anchors;
 mod blocks;
 mod flow;
@@ -218,7 +219,7 @@ impl Corpus {
         self.blocks.retain(|b| b.evidence.score > 0.);
         self.blocks
             .sort_by(|a, b| b.evidence.score.total_cmp(&a.evidence.score));
-        self.blocks.truncate(256);
+        self.blocks.truncate(BLOCK_LIMIT);
         self.blocks
     }
 }
@@ -256,12 +257,7 @@ impl Plan {
     // channel in the default task planner. Use only their own BM25 evidence
     // here. Search priors have already entered the planner through collect.
     pub(super) fn focus_blocks(&mut self, cache: &Layouts, q: &str) {
-        let scale = self
-            .items
-            .iter()
-            .filter(|e| e.origin == Origin::Search)
-            .map(|e| e.score)
-            .fold(0f32, f32::max);
+        let scale = self.search_scale();
         if scale == 0. {
             return;
         }
@@ -308,6 +304,7 @@ impl Plan {
             };
             let mut local = seeds.iter().filter(|s| s.file == file).collect::<Vec<_>>();
             let mut tests = vec![false; f.lines.len() + 1];
+            let test_file = supplement::test_file(&f.path);
             for seed in &local {
                 if seed.role == Role::Test && seed.origin == Origin::Companion {
                     tests[seed.start..=seed.end].fill(true);
@@ -339,7 +336,10 @@ impl Plan {
                     score: prior,
                     cost: layout.cost(start, end),
                     origin: seed.map_or(Origin::Companion, |s| s.origin),
-                    role: if tests[start] || (seeds.is_empty() && supplement::test_file(&f.path)) {
+                    role: if tests[start]
+                        || test_file
+                        || layout.tests[start - 1..end].iter().any(|&t| t)
+                    {
                         Role::Test
                     } else if seeds.is_empty() {
                         layout.statement_at(start).map_or(Role::Use, |s| s.0)

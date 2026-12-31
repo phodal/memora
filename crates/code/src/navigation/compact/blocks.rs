@@ -208,14 +208,7 @@ impl Plan {
         let terms = supplement::words(&q);
         let tests = focus::test_intent(&q);
         let mut effects = HashMap::new();
-        let strong = crate::search::upper_class(
-            self.items
-                .iter()
-                .filter(|e| {
-                    e.origin == Origin::Companion && e.start == e.end && e.role != Role::Test
-                })
-                .map(|e| e.score),
-        );
+        let strong = self.strong_anchors(Origin::Companion, false);
         for item in &mut self.items {
             let file = &self.files[item.file];
             let lines = &file.lines;
@@ -274,7 +267,42 @@ impl Plan {
 
 #[cfg(test)]
 mod tests {
-    use super::linked_end;
+    use super::*;
+
+    #[test]
+    fn equally_supported_guards_both_expand() {
+        let src = "fn run() {\n    if left {\n        first();\n    }\n    if right {\n        second();\n    }\n}";
+        let mut plan = Plan {
+            head: None,
+            id: String::new(),
+            project: ".".into(),
+            files: vec![File {
+                path: "lib.rs".into(),
+                hash: digest(src),
+                lines: src.lines().map(str::to_owned).collect(),
+            }],
+            items: [2, 5]
+                .map(|start| Evidence {
+                    file: 0,
+                    start,
+                    end: start,
+                    symbol: String::new(),
+                    role: Role::Use,
+                    origin: Origin::Companion,
+                    confidence: 1.,
+                    score: 100.,
+                    cost: 1,
+                })
+                .into(),
+            trace_items: vec![],
+            limit: 2,
+            semantic: false,
+            offline: false,
+        };
+        plan.blocks("left right", &Layouts::default());
+        assert_eq!(plan.items.iter().map(|e| e.end).collect::<Vec<_>>(), [4, 7]);
+    }
+
     fn end(src: &str) -> usize {
         linked_end(&src.lines().map(str::to_owned).collect::<Vec<_>>(), 0)
     }

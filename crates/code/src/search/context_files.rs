@@ -200,6 +200,14 @@ impl CodeIndex<'_> {
             let loc = &hit.location;
             emitted.insert((loc.path.clone(), loc.name.clone(), loc.start))
         });
+        result.stale.extend(
+            verified
+                .checked
+                .into_iter()
+                .filter_map(|(path, hash)| hash.is_none().then_some(path)),
+        );
+        // The new representatives can include competing cfg definitions.
+        query.resolve(&mut leaders, root, &result.checked)?;
         result.hits = leaders;
         Ok(())
     }
@@ -219,7 +227,7 @@ impl CodeIndex<'_> {
                 false,
             ));
         }
-        let mut result = self.search(raw, CANDIDATE_SYMBOLS, true, &[])?;
+        let result = self.search(raw, CANDIDATE_SYMBOLS, true, &[])?;
         let direct = parsed.intent.implementation_only_or_general()
             && parsed.language.is_none()
             && !result
@@ -238,7 +246,9 @@ impl CodeIndex<'_> {
             }
             return Ok((result, prompt, false));
         }
-        let prompt = crate::dictionary::translate(task, false).prompt(task);
+        // Keep translated types, constants and other non-function definitions
+        // available when function votes do not fill the requested page.
+        let (mut result, prompt) = self.expand_evidence(raw, result, CANDIDATE_SYMBOLS, false)?;
         self.function_candidates(&parsed, &prompt, &mut result)?;
         Ok((result, prompt, true))
     }

@@ -411,6 +411,8 @@ impl CodeIndex<'_> {
             remaining -= item.snippet.len();
             out.targets.push(item);
         }
+        out.stale.sort();
+        out.stale.dedup();
         Ok(out)
     }
 }
@@ -471,7 +473,8 @@ fn best_window(
     }
     let mut active = std::collections::VecDeque::new();
     let mut counts = std::collections::HashMap::new();
-    let (mut size, mut support) = (0, 0);
+    let mut starts = std::collections::VecDeque::<(usize, usize)>::new();
+    let (mut size, mut support, mut bytes) = (0, 0, 0);
     let mut best = None;
     let mut high = None;
     let cut = |i: usize| cuts.get(offset + i).copied().unwrap_or_default();
@@ -485,11 +488,12 @@ fn best_window(
         }
         support += words.len();
         size += line.len() + 1;
-        active.push_back(words);
+        active.push_back((words, bytes));
+        bytes += line.len() + 1;
         let hi = i + 1;
         while size > budget + 1 {
             size -= lines[hi - active.len()].len() + 1;
-            let removed = active.pop_front()?;
+            let (removed, _) = active.pop_front()?;
             support -= removed.len();
             for w in removed {
                 let n = counts.get_mut(w)?;
@@ -502,9 +506,29 @@ fn best_window(
         if counts.is_empty() {
             continue;
         }
-        let lo = hi - active.len();
+        // Any start through the first match preserves all support. Keep a
+        // monotone queue of cuts, preferring longer windows on equal cuts.
+        // The first match is always the last queued start. Once it expires,
+        // scan the next disjoint run of leading lines exactly once.
+        let first = hi - active.len();
+        while starts.front().is_some_and(|&(n, _)| n < first) {
+            starts.pop_front();
+        }
+        if starts.is_empty() {
+            for (j, (words, pos)) in active.iter().enumerate() {
+                let n = first + j;
+                while starts.back().is_some_and(|&(k, _)| cut(k) > cut(n)) {
+                    starts.pop_back();
+                }
+                starts.push_back((n, *pos));
+                if !words.is_empty() {
+                    break;
+                }
+            }
+        }
+        let &(lo, pos) = starts.front()?;
         let score = (counts.len(), support);
-        let quality = (score, std::cmp::Reverse(cut(lo) + cut(hi)), size);
+        let quality = (score, std::cmp::Reverse(cut(lo) + cut(hi)), bytes - pos);
         if high.is_none_or(|q| quality > q) {
             high = Some(quality);
             best = Some((lo, hi, score));
@@ -559,6 +583,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!((window.0, window.1), (0, 3));
+    }
+
+    #[test]
+    fn skip_unmatched_prefix_when_it_splits_a_neighboring_function() {
+        let src = "fn previous() {\n    other();\n}\nfn target() {\n    alpha(omega);\n}";
+        let lines: Vec<_> = src.lines().collect();
+        let cuts = syntax_cuts("lib.rs", src, lines.len());
+        let words = HashSet::from(["other", "alpha", "omega"]);
+        let budget = lines[2..].join("\n").len();
+        assert_eq!(
+            best_window(&lines, &words, budget, &cuts, 0),
+            Some((3, 6, (2, 2)))
+        );
+        assert_eq!(
+            best_window(&lines[1..], &words, budget, &cuts, 1),
+            Some((2, 5, (2, 2)))
+        );
     }
 
     #[test]
