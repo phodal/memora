@@ -34,7 +34,7 @@ impl QueryPlan<'_> {
 
 pub(super) struct RecallState<'a> {
     pub(super) plan: QueryPlan<'a>,
-    quantity_chunks: Vec<i64>,
+    quantity_chunks: Vec<super::quantity::Passage>,
     pub(super) scores: Scores,
     pub(super) ranks: HashMap<i64, usize>,
     pub(super) fusion: fusion::Fusion,

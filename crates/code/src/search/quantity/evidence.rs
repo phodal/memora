@@ -26,9 +26,10 @@ impl Candidate {
     }
 
     fn confirm(self, quantity: Quantity, source: &str) -> Option<Hit> {
+        let source = super::source::executable(self.path(), source)?;
         match self {
             Self::Import { path, name } => {
-                let line = quantity.declaration(source, &name)?;
+                let line = quantity.declaration(&source, &name)?;
                 Some(literal::line_hit(&path, &name, line, String::new()))
             }
             Self::Passage(loc, line) => {
@@ -143,27 +144,26 @@ impl CodeIndex<'_> {
             // Reuse the bounded shortlist from the original question. Do
             // not repeat MATCH after translation or scan the whole project.
             let mut stmt = self.db.prepare_cached(
-                "SELECT f.path,s.qualified,s.kind,s.first_line,s.last_line,f.digest,c.first_line,c.body
+                "SELECT f.path,s.qualified,s.kind,s.first_line,s.last_line,f.digest,c.first_line,c.body,j.key
                  FROM json_each(?2) j CROSS JOIN code_chunk c ON c.id=j.value
                  CROSS JOIN code_symbol s ON s.id=c.symbol CROSS JOIN code_file f ON f.id=s.file
                  WHERE f.project=?1 AND s.is_test=0 AND s.kind IN ('function','constant','type')
                  ORDER BY j.key",
             )?;
-            let mut rows = stmt.query(params![
-                self.project,
-                serde_json::to_string(&results.quantity_chunks)?
-            ])?;
+            let ids: Vec<_> = results.quantity_chunks.iter().map(|p| p.id).collect();
+            let mut rows = stmt.query(params![self.project, serde_json::to_string(&ids)?])?;
             while let Some(row) = rows.next()? {
                 let loc = location(row)?;
                 let hash: String = row.get(5)?;
                 let start = row.get::<_, u32>(6)? as usize;
                 let body = row.get_ref(7)?.as_str()?;
-                let Some((local, exact, offset)) = body
-                    .lines()
-                    .enumerate()
+                let passage = &results.quantity_chunks[row.get::<_, u32>(8)? as usize];
+                let Some((local, exact, offset)) = passage
+                    .lines
+                    .iter()
                     .filter_map(|(i, l)| {
-                        let (code, exact) = quantity.evidence(l)?;
-                        Some((overlap(&code).len(), exact, std::cmp::Reverse(i)))
+                        let exact = quantity.quality(l)?;
+                        Some((overlap(l).len(), exact, std::cmp::Reverse(*i)))
                     })
                     .max()
                 else {

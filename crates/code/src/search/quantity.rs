@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 
 mod evidence;
+mod source;
+pub(super) use source::Passage;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Quantity {
@@ -60,7 +62,7 @@ fn numbers(text: &str) -> impl Iterator<Item = (&str, u64, &str)> {
         })
 }
 
-fn arithmetic(mut value: u64, rest: &str) -> Option<u64> {
+fn arithmetic(before: &str, mut value: u64, rest: &str) -> Option<u64> {
     let mut tail = rest.trim_start();
     if let Some(shift) = tail.strip_prefix("<<") {
         let (bits, after) = number(shift.trim_start())?;
@@ -79,41 +81,65 @@ fn arithmetic(mut value: u64, rest: &str) -> Option<u64> {
             tail = after.trim_start();
         }
     }
-    if continues_expression(tail)
-        || tail.strip_prefix('.').is_some_and(|s| {
-            let after = s.trim_start_matches('0');
-            after.starts_with(identifier) || after.starts_with('.')
-        })
-        || rest.starts_with(identifier)
-    {
+    if rest.starts_with(identifier) {
         return None;
     }
-    Some(value)
+    // Accept a trailing decimal point or a zero fraction, then check what
+    // follows it too. A non-zero fraction or exponent changes the value.
+    if let Some(fraction) = tail.strip_prefix('.') {
+        tail = fraction.trim_start_matches('0');
+        if tail.starts_with(identifier) || tail.starts_with('.') {
+            return None;
+        }
+    }
+    whole_expression(before, tail).then_some(value)
 }
 
-fn continues_expression(tail: &str) -> bool {
-    tail.starts_with("<<") || tail.starts_with(">>") || tail.starts_with(['*', '/', '+', '-', '%'])
+// A complete grouped limit is useful, an operand of a larger calculation
+// is not. Comparisons and short-circuit operators delimit separate values.
+fn whole_expression(before: &str, after: &str) -> bool {
+    let left = before.trim_end_matches(|c: char| c.is_whitespace() || c == '(');
+    let right = after.trim_start_matches(|c: char| c.is_whitespace() || c == ')');
+    let operators = ['*', '/', '+', '-', '%', '^', '~'];
+    !(left.ends_with(operators)
+        || right.starts_with(operators)
+        || ["<<", ">>"]
+            .iter()
+            .any(|op| left.ends_with(op) || right.starts_with(op))
+        || (left.ends_with(['&', '|']) && !left.ends_with("&&") && !left.ends_with("||"))
+        || (right.starts_with(['&', '|']) && !right.starts_with("&&") && !right.starts_with("||")))
 }
 
 // Recognize an entire duration argument or multiplier. A similar identifier,
 // or the first operand of a longer expression, is not the requested duration.
 fn time_scale(before: &str, after: &str) -> Option<u64> {
-    for (ctor, unit, scale) in [
-        ("from_secs(", "time.Second", 1000),
-        ("from_millis(", "time.Millisecond", 1),
-    ] {
-        if before
-            .strip_suffix(ctor)
-            .is_some_and(|s| !s.ends_with(identifier))
-        {
-            return Some(if after.starts_with(')') { scale } else { 0 });
+    if before.ends_with('(') {
+        let grouped = before.trim_end_matches(|c: char| c.is_whitespace() || c == '(');
+        let name = grouped.rsplit(|c| !identifier(c)).next()?;
+        let scale = match name {
+            "from_secs" => Some(1000),
+            "from_millis" => Some(1),
+            "from_micros" | "from_nanos" | "from_secs_f32" | "from_secs_f64" => Some(0),
+            _ => None,
+        };
+        if let Some(scale) = scale {
+            let prefix = grouped.trim_end_matches(|c| identifier(c) || c == ':');
+            return Some(
+                if after.starts_with(')') && whole_expression(prefix, after) {
+                    scale
+                } else {
+                    0
+                },
+            );
         }
+    }
+    for (unit, scale) in [("time.Second", 1000), ("time.Millisecond", 1)] {
         if let Some(rest) = after
             .strip_prefix('*')
             .and_then(|s| s.trim_start().strip_prefix(unit))
             && !rest.starts_with(identifier)
             && !rest.starts_with('.')
-            && !continues_expression(rest.trim_start())
+            && whole_expression(before, rest)
         {
             return Some(scale);
         }
@@ -183,9 +209,9 @@ impl Quantity {
             return quantities;
         }
         let mut bounds = BTreeSet::new();
-        for (_, n, rest) in numbers(text) {
+        for (before, n, rest) in numbers(text) {
             let next = with_unit(n, rest).or_else(|| {
-                let value = arithmetic(n, rest)?;
+                let value = arithmetic(before, n, rest)?;
                 // Plain years, ordinals, protocol versions and small counts
                 // should not initiate a search for numeric expressions.
                 if value != 0
@@ -221,7 +247,7 @@ impl Quantity {
     pub(super) fn expressions(self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         // Underscores in numeric literals split into separate FTS terms.
-        let literal = |n: u64| {
+        let spellings = |n: u64| {
             let digits = n.to_string();
             let mut grouped = String::new();
             for (i, ch) in digits.chars().enumerate() {
@@ -230,8 +256,9 @@ impl Quantity {
                 }
                 grouped.push(ch);
             }
-            [format!("\"{digits}\""), format!("\"{grouped}\"")]
+            [digits, grouped]
         };
+        let literal = |n| spellings(n).map(|s| format!("\"{s}\""));
         match self {
             Self::Bytes(value, alt) => {
                 for bytes in [Some(value), alt].into_iter().flatten() {
@@ -266,9 +293,10 @@ impl Quantity {
             Self::Millis(n) => {
                 out.extend(literal(n));
                 if n.is_multiple_of(1000) {
-                    let s = n / 1000;
-                    out.insert(format!("\"{s} time second\""));
-                    out.insert(format!("\"from secs {s}\""));
+                    for s in spellings(n / 1000) {
+                        out.insert(format!("\"{s} time second\""));
+                        out.insert(format!("\"from secs {s}\""));
+                    }
                 }
             }
             Self::Bounds(a, b) => {
@@ -292,7 +320,7 @@ impl Quantity {
                 }
                 continue;
             }
-            let Some(value) = arithmetic(n, rest) else {
+            let Some(value) = arithmetic(before, n, rest) else {
                 continue;
             };
             match self {
@@ -318,17 +346,9 @@ impl Quantity {
         quality
     }
 
-    fn evidence(self, line: &str) -> Option<(String, bool)> {
-        if !line.bytes().any(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        let code = crate::navigation::code_line(line);
-        let exact = self.quality(&code)?;
-        Some((code, exact))
-    }
-
     pub(super) fn matches(self, line: &str) -> bool {
-        self.evidence(line).is_some()
+        line.bytes().any(|c| c.is_ascii_digit())
+            && self.quality(&crate::navigation::code_line(line)).is_some()
     }
 
     fn declaration(self, source: &str, name: &str) -> Option<usize> {
@@ -403,6 +423,8 @@ mod tests {
         assert!(!ms.matches("elapsed > 2500.01"));
         assert!(!ms.matches("2500 * time.Second"));
         assert!(Millis(5000).matches("Duration::from_secs(5)"));
+        assert!(Millis(5000).matches("Duration::from_secs ((5))"));
+        assert!(ms.matches("Duration::from_millis ((2500))"));
         assert!(Millis(5000).matches("5 * time.Second"));
         for code in [
             "5 * time.Secondary",
@@ -415,10 +437,52 @@ mod tests {
         }
         assert!(!Millis(2048).matches("let size = 2 * 1024;"));
         assert!(!Bytes(5000, None).matches("Duration::from_millis(5000)"));
+        assert!(ms.matches("sleep(2500)"));
+        for code in [
+            "Duration::from_secs((2500))",
+            "Duration::from_secs (2500)",
+            "Duration::from_micros(2500)",
+            "Duration::from_nanos(2500)",
+            "Duration::from_secs_f64(2500.0)",
+            "Duration::from_millis(2500) + jitter",
+            "3 * Duration::from_millis(2500)",
+            "2 * (2500 * time.Millisecond)",
+        ] {
+            assert!(!ms.matches(code), "{code}");
+        }
         assert_eq!(
             Quantity::parse("2s, 2000ms and 9 KiB"),
             [Millis(2000), Bytes(9216, None)]
         );
+    }
+
+    #[test]
+    fn numeric_evidence_needs_the_whole_expression() {
+        let q = Bytes(48 * 1024, None);
+        for code in [
+            "if payload.len() > (48 << 10) - 1 { abort(); }",
+            "if size > (48 * 1024) * 1024 {",
+            "const CAP = ((48 * 1024)) / 2;",
+            "const CAP = 2 * (48 << 10);",
+            "const CAP = base + ((49152));",
+            "let cap = -(49152);",
+            "let cap = 49152.0 + 10.0;",
+            "let cap = (49152.00) % 10;",
+            "let cap = 49152 | mask;",
+            "let cap = mask & (49152);",
+            "let cap = 49152.0e2;",
+        ] {
+            assert!(!q.matches(code), "{code}");
+        }
+        for code in [
+            "const CAP = (48 * 1024);",
+            "if (size > ((48 << 10)) && enabled) {",
+            "if (enabled && 49152.0 <= size) {",
+            "read(49152);",
+            "if size > 49152 || expired {",
+        ] {
+            assert!(q.matches(code), "{code}");
+        }
     }
 
     #[test]

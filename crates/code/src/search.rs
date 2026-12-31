@@ -142,7 +142,7 @@ pub struct Results {
     pub(super) checked: HashMap<String, Option<String>>,
     /// Query-local FTS shortlist, rechecked against source before use.
     #[serde(skip)]
-    quantity_chunks: Vec<i64>,
+    quantity_chunks: Vec<quantity::Passage>,
     #[serde(skip)]
     pub(super) scored_symbols: Vec<i64>,
     #[serde(skip)]

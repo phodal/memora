@@ -203,7 +203,7 @@ fn anchors(task: &str) -> Anchors {
             )
         }
     };
-    let fallback = (mixed && words.len() > 1 && !phrases.is_empty())
+    let fallback = ((mixed && words.len() > 1 || !quantities.is_empty()) && !phrases.is_empty())
         .then(|| expression(std::mem::take(&mut phrases)));
     Anchors {
         primary: expression(if precise { constraints } else { phrases }),
@@ -222,7 +222,7 @@ fn anchors(task: &str) -> Anchors {
 
 pub(super) struct Passages {
     pub(super) precise: bool,
-    pub(super) quantity_chunks: Vec<i64>,
+    pub(super) quantity_chunks: Vec<super::quantity::Passage>,
 }
 
 impl CodeIndex<'_> {
@@ -263,26 +263,25 @@ impl CodeIndex<'_> {
             (numeric.as_str(), true, true),
             (anchor.as_str(), false, true),
         ] {
-            if q.is_empty() {
+            let fallback = (is_anchor && !is_number && quantity_chunks.is_empty())
+                .then_some(fallback.as_deref())
+                .flatten();
+            if q.is_empty() && fallback.is_none() {
                 continue;
             }
             let mut rank = 0;
             let with_body = literals.matcher.is_some() || is_number;
-            let mut rows = self.passage_rows(lookup, q, with_body)?;
+            let mut rows = if q.is_empty() {
+                Vec::new()
+            } else {
+                self.passage_rows(lookup, q, with_body)?
+            };
             if is_number {
                 // FTS drops arithmetic operators. Never award a phrase vote
                 // for addition, a longer product, or a quoted example.
-                rows.retain(|r| {
-                    r.body.as_deref().is_some_and(|b| {
-                        b.lines()
-                            .any(|l| quantities.iter().any(|qty| qty.matches(l)))
-                    })
-                });
-                quantity_chunks.extend(rows.iter().map(|row| row.chunk));
-            } else if is_anchor
-                && rows.is_empty()
-                && quantity_chunks.is_empty()
-                && let Some(phrase) = &fallback
+                quantity_chunks = self.quantity_passages(&mut rows, &quantities)?;
+            } else if rows.is_empty()
+                && let Some(phrase) = fallback
             {
                 // A compound name alone does not corroborate the whole
                 // conjunction or any quantity attached to it.
@@ -702,6 +701,65 @@ mod tests {
                 count
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn numeric_votes_use_the_enclosing_source_and_fall_back_to_phrases() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        // The delimiter and the apparent match need not be in the same chunk.
+        let padding = "documentation only\n".repeat(90);
+        std::fs::write(
+            root.join("lib.rs"),
+            format!(
+                "fn commented() {{ /*\n{padding}payload limit 48 * 1024\n*/ read(17); }}\n\
+                 fn raw() {{ let s = r#\"\n{padding}payload limit 48 * 1024\n\"#; }}\n\
+                 fn real() {{ /*\nold 48 * 1024\n*/\nread(48 << 10); }}\n\
+                 fn grouped() {{ if size > (48 << 10) - 1 {{ abort(); }} }}\n\
+                 fn continued() {{ let limit = (48 << 10)\n    - 1; }}\n\
+                 fn scaled() {{ let limit = factor *\n    (48 << 10); }}\n\
+                 fn last() {{ let s = r#\"\nexample\n\"#; read(48 * 1024); }}\n\
+                 fn archive() {{ Duration::from_secs(2_500); }}\n\
+                 fn retry_backoff() {{ schedule(DEFAULT_DELAY); }}\n"
+            ),
+        )?;
+        std::fs::write(
+            root.join("message.py"),
+            "def write():\n    doc = \"\"\"\npayload limit 48 * 1024\n\"\"\"\n    read(11)\n",
+        )?;
+        std::fs::write(
+            root.join("wait.go"),
+            "package delay\nfunc wait() { sleep(2_500 * time.Second) }\n\
+             func doc() { text := `\npayload limit 48 * 1024\n` }\n",
+        )?;
+        for args in [vec!["init", "-q"], vec!["add", "."]] {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .status()?
+                    .success()
+            );
+        }
+        let db = rusqlite::Connection::open_in_memory()?;
+        let index = CodeIndex::new(&db, root.to_str().unwrap());
+        index.refresh()?;
+        for (task, count) in [("48KiB", 2), ("archive timeout 2500 seconds", 2)] {
+            let mut scores = Scores::default();
+            let result = index.passages(task, "", &mut scores)?;
+            assert_eq!(result.quantity_chunks.len(), count, "{task}");
+            assert!(result.precise);
+        }
+        let mut scores = Scores::default();
+        let result = index.passages("find retry backoff after 3 seconds", "", &mut scores)?;
+        assert!(!result.precise && result.quantity_chunks.is_empty());
+        let id: i64 = db.query_row(
+            "SELECT id FROM code_symbol WHERE name='retry_backoff'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert!(scores.get(&id).is_some_and(|c| c.anchor_rank.is_some()));
         Ok(())
     }
 

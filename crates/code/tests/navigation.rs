@@ -1158,6 +1158,14 @@ fn compact_quantity_uses_real_operators_and_current_project_source() -> Result<(
             "fake.rs",
             "fn payload_limit() { log(\"payload limit 48 * 1024\"); }",
         ),
+        (
+            "demo.rs",
+            "fn check_payload_limit() {\n    /* example\n    let payload_limit = 48 * 1024;\n    */\n    read(128);\n}",
+        ),
+        (
+            "grouped.rs",
+            "fn payload_limit() { let payload_limit = (48 << 10) - 1; }",
+        ),
         ("other.rs", "fn payload_frame_limit() { report(); }"),
     ])?;
     let other = repo(&[(
@@ -1347,6 +1355,18 @@ fn compact_quantity_checks_shared_imports_when_a_macro_hides_the_declaration() -
     assert!(missing()?);
     index().refresh()?;
     assert!(missing()?);
+    for comment in [
+        "/* Previous setting:\n    const PACKET_LIMIT: usize = 6 * 1024;\n    */",
+        "const PACKET_LIMIT: usize = /* old /* units */ (6 * 1024) */ 8192;",
+        "const TEXT: &str = r#\"\n    const PACKET_LIMIT: usize = 6 * 1024;\n    \"#;",
+    ] {
+        fs::write(
+            path.join("src/limits.rs"),
+            format!("feature_gate! {{\n    {comment}\n    const PACKET_LIMIT: usize = 8192;\n}}\n"),
+        )?;
+        index().refresh()?;
+        assert!(missing()?, "{comment}");
+    }
     fs::write(path.join("src/limits.rs"), source)?;
     fs::write(
         path.join("src/send.rs"),

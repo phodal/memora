@@ -24,9 +24,15 @@ pub(crate) fn visible(line: &str) -> String {
         }
         if ch == '/' && chars.peek() == Some(&'*') {
             chars.next();
+            let mut depth = 1;
             while let Some(c) = chars.next() {
-                if c == '*' && chars.next_if_eq(&'/').is_some() {
-                    break;
+                if c == '/' && chars.next_if_eq(&'*').is_some() {
+                    depth += 1;
+                } else if c == '*' && chars.next_if_eq(&'/').is_some() {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
                 }
             }
             out.push(' ');
