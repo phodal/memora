@@ -1,5 +1,7 @@
 # 默认代码检索与历史 Auggie 结果复测
 
+这页记录 [#301](https://github.com/phodal/memora/pull/301) 的历史对照。后续的数字语义、调用目标定位、补充窗口成本与在线检索结果见[新一轮评测](context-quantities.md)。
+
 **同一题换五种问法，目标文件每次都排第一的题从 104/216 增至 119/216。** 原题首位从 140 增至 141，前四从 181 增至 185。Pero 正式集原题的关键行从 75/92 增至 77/92，五种问法都可见的关键行从 68 增至 69。主要改善出现在给问题加上普通请求的场景。
 
 基线是合入 [#300](https://github.com/phodal/memora/pull/300) 和 [#298](https://github.com/phodal/memora/pull/298) 后的 [主线 `f4ca6dbe`](https://github.com/phodal/memora/commit/f4ca6dbefc01e04f0cba8ec288ed65073bae7f99)。本轮重跑两版的本地词法检索。Auggie 对照来自 [memora-benchmarks 的固定版本](https://github.com/phodal/memora-benchmarks/tree/7c41f9c8bd92588db771e0a085177e04fdefcba9/eval)，未重新调用云服务、向量模型或答题 Agent。五组题在开发期间用于诊断。它们与早先 Pero、Point、AiWorkforce 的 90 条查询不同，以下结果不能外推到当前线上服务。
