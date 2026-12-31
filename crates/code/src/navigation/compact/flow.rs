@@ -24,10 +24,20 @@ pub(super) fn access(node: Node<'_>) -> Option<(usize, usize, usize, Role)> {
     let role = if initializer {
         Role::Write
     } else {
-        let parent = node.parent()?;
-        if parent.child_by_field_name("function") == Some(node) {
+        let mut target = node;
+        let mut parent = target.parent()?;
+        // Go wraps both sides of an assignment in expression lists. Only
+        // transparent wrappers preserve the role of the selected field.
+        while matches!(
+            parent.kind(),
+            "expression_list" | "parenthesized_expression"
+        ) {
+            target = parent;
+            parent = target.parent()?;
+        }
+        if parent.child_by_field_name("function") == Some(target) {
             Role::Call
-        } else if parent.child_by_field_name("left") == Some(node)
+        } else if parent.child_by_field_name("left") == Some(target)
             && matches!(
                 parent.kind(),
                 "assignment"

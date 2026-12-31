@@ -563,6 +563,10 @@ mod tests {
                 "app.ts",
                 "function run() {\n const obj = { flag: compute() };\n obj.flag=next;\n read(obj.flag);\n obj.flag();\n // obj.flag = bad;\n const s = \"obj.flag = bad;\";\n}",
             ),
+            (
+                "main.go",
+                "package main; func run() {\n obj.flag = true\n (obj.flag), x = next, 1\n x = obj.flag\n obj.flag()\n // obj.flag = bad\n s := \"obj.flag = bad\"\n}",
+            ),
         ] {
             let tree = layout(src, path);
             let mut roles = tree
