@@ -180,7 +180,7 @@ impl CodeIndex<'_> {
             )?;
             for i in 0..views.len() {
                 let mut view = Vec::new();
-                for (id, score) in scores.ranked(i) {
+                for (id, score) in scores.ranked(i, crate::postings::DEFINITION_LIMIT) {
                     if let Some(hit) = stmt
                         .query_row(rusqlite::params![self.project, id, score], read)
                         .optional()?
@@ -232,6 +232,9 @@ impl CodeIndex<'_> {
         let root = Path::new(self.project);
         let mut verified = Verified::from_visibility(Visibility::start(root, false)?);
         for hits in self.function_views(views)? {
+            verified
+                .allowed
+                .prime(hits.iter().map(|(loc, _, _)| loc.path.as_str()))?;
             let mut seen = HashSet::new();
             let mut definitions = HashSet::new();
             let mut peak = None;

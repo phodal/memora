@@ -53,7 +53,7 @@ impl CodeIndex<'_> {
                     &[query],
                 )?
             {
-                for (id, score) in rankings.ranked(0) {
+                for (id, score) in rankings.ranked(0, 64) {
                     if valid.exists(params![self.project, id])? {
                         hits.push((id, -score as f32));
                         if hits.len() == 64 {

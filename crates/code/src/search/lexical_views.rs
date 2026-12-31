@@ -86,7 +86,13 @@ impl<const N: usize> Scores<N> {
         Ok(Some(Self { first, rows }))
     }
 
-    pub(super) fn ranked(&self, view: usize) -> Vec<(i64, f64)> {
+    // Select the head in linear time. A hole, test or non-function can force
+    // hydration past it. Keep every remaining match available in score order.
+    pub(super) fn ranked(
+        &self,
+        view: usize,
+        limit: usize,
+    ) -> impl Iterator<Item = (i64, f64)> + use<N> {
         let mut hits: Vec<_> = self
             .rows
             .iter()
@@ -94,8 +100,22 @@ impl<const N: usize> Scores<N> {
             .filter(|(_, row)| row[view] != 0.)
             .map(|(i, row)| (self.first + i as i64, row[view]))
             .collect();
-        hits.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-        hits
+        let compare = |a: &(i64, f64), b: &(i64, f64)| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0));
+        let head = limit.saturating_mul(2);
+        let mut rest = if hits.len() > head {
+            hits.select_nth_unstable_by(head, compare);
+            hits.split_off(head)
+        } else {
+            Vec::new()
+        };
+        hits.sort_unstable_by(compare);
+        hits.into_iter().chain(
+            std::iter::once_with(move || {
+                rest.sort_unstable_by(compare);
+                rest
+            })
+            .flatten(),
+        )
     }
 }
 
@@ -138,7 +158,7 @@ mod tests {
                         Ok((row.get(0)?, row.get(1)?))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                assert_eq!(scores.ranked(i), expected);
+                assert_eq!(scores.ranked(i, 1).collect::<Vec<_>>(), expected);
             }
         }
         Ok(())
