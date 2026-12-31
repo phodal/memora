@@ -78,8 +78,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/recall"
           "$RUNNER_TEMP/recall/bin/pip" install --only-binary=:all: tiktoken==0.14.0
           "$RUNNER_TEMP/recall/bin/python" scripts/check_context_recall.py target/debug/memora deps/pero-recall deps/memora-benchmarks
-      - name: Check task evidence at 4096 tokens against the archived Auggie results
-        timeout-minutes: 8
+      - name: Check default context and task evidence at 4096 tokens against archived Auggie
+        timeout-minutes: 12
         run: |
           crate=("${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/ignore-0.4.35)
           "$RUNNER_TEMP/recall/bin/python" -B scripts/replay_context_comparison.py \

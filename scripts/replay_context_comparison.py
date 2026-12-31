@@ -80,6 +80,41 @@ def compare_files(binary, bench, name, source, env):
     return passed
 
 
+def context_lines(binary, project, cases, env):
+    """Score the default code-only response on the same coordinates as code.task."""
+    encoder = tiktoken.get_encoding('cl100k_base')
+    rows = []
+    with tempfile.TemporaryDirectory() as temp:
+        base = [binary, '--db', Path(temp) / 'db', '--home', Path(temp) / 'home', '--project', project]
+        subprocess.run([*base, 'code-index'], env=env, check=True, stdout=subprocess.DEVNULL, timeout=360)
+        with subprocess.Popen([*base, 'mcp', '--code-only'], env=env, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
+            try:
+                send(server, 'initialize', protocolVersion='2025-06-18', capabilities={},
+                     clientInfo={'name': 'context-lines', 'version': '1'})
+                send(server, 'notifications/initialized')
+                for case in cases:
+                    for lang in ('en', 'zh'):
+                        key = 'rust' + case['id'] + lang
+                        text, ctx = call(server, 'code.context', query=case[lang])
+                        items = ctx['targets'] + ctx['related_definitions'] + ctx['relevant_tests']
+                        require(len({e['path'] for e in ctx['targets']}) <= 4 and
+                                len(encoder.encode_ordinary(text)) <= 4096 and
+                                sum(len(e['snippet'].encode()) for e in items) <= 8192, f'Over budget {key}')
+                        seen = set()
+                        for item in items:
+                            lines = check_excerpt(project, item, key)
+                            for n, line in enumerate(lines, item['start']):
+                                if line != '[redacted]':
+                                    seen.add(f"{item['path']}:{n}")
+                        hits = ''.join('1' if ref in seen else '0' for ref in case['refs'].split())
+                        rows.append(dict(key=key, hits=hits))
+            finally:
+                server.stdin.close()
+                require(server.wait(timeout=10) == 0, 'MCP exited with an error')
+    return rows
+
+
 def compare_lines(binary, check, project, env):
     cases = [r for r in read(check.HERE.parent / 'cases.tsv') if r['refs']]
     rows = check.capture(project.resolve(), binary, cases, variants=['task-4096'], env=env)
@@ -88,14 +123,15 @@ def compare_lines(binary, check, project, env):
     expected = {'rust' + c['id'] + lang: len(c['refs'].split()) for c in cases for lang in ('en', 'zh')}
     require(len(expected) == 150 and sum(expected.values()) == 450, 'Incomplete task cases')
     metrics = []
-    for name, results in [('Memora', rows), ('stored Auggie', reference)]:
+    context = context_lines(binary, project.resolve(), cases, env)
+    for name, results in [('code.context', context), ('code.task', rows), ('stored Auggie', reference)]:
         require(len(results) == len(expected) and {r['key']: len(r['hits']) for r in results} == expected,
                 f'Incomplete {name} evidence')
         complete = sum(set(r['hits']) == {'1'} for r in results)
         lines = sum(r['hits'].count('1') for r in results)
-        print(f'{name} task@4096: complete={complete}/150, lines={lines}/450', flush=True)
+        print(f'{name} @4096: complete={complete}/150, lines={lines}/450', flush=True)
         metrics.append((complete, lines))
-    return all(x > y for x, y in zip(*metrics))
+    return all(min(context, task) > stored for context, task, stored in zip(*metrics))
 
 
 def main():

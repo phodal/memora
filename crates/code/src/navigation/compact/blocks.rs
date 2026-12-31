@@ -208,6 +208,7 @@ impl Plan {
         let terms = supplement::words(&q);
         let tests = focus::test_intent(&q);
         let mut effects = HashMap::new();
+        let mut guards = HashMap::new();
         let strong = self.strong_anchors(Origin::Companion, false);
         for item in &mut self.items {
             let file = &self.files[item.file];
@@ -243,7 +244,12 @@ impl Plan {
             {
                 // Only extend through the matching syntax node. A comment,
                 // string or a neighboring statement cannot start a branch.
-                let end = structural::guard_end(cache, file, item.start);
+                let boundaries = guards
+                    .entry(item.file)
+                    .or_insert_with(|| structural::guard_ends(cache, file));
+                let Some(&end) = boundaries.get(&item.start) else {
+                    continue;
+                };
                 if end <= item.start || end > lines.len() {
                     continue;
                 }

@@ -87,13 +87,13 @@ pub(super) fn branch(
     ranges.next().is_none().then_some(range)
 }
 
-pub(super) fn guard_end(cache: &Layouts, src: &File, line: usize) -> usize {
-    cache
-        .get(src)
-        .conditions
-        .iter()
-        .find(|p| p.start == line)
-        .map_or(line, |p| p.end)
+// Index once per file when packing many statements from a single page.
+pub(super) fn guard_ends(cache: &Layouts, src: &File) -> HashMap<usize, usize> {
+    let mut ends = HashMap::new();
+    for condition in &cache.get(src).conditions {
+        ends.entry(condition.start).or_insert(condition.end);
+    }
+    ends
 }
 
 fn compact_tests(lower: &str) -> bool {

@@ -10,6 +10,9 @@ pub(super) const TARGET_FILES: usize = 4;
 const DEFAULT_SOURCE_BYTES: usize = 8192;
 const MAX_SOURCE_BYTES: usize = 24576;
 const MAX_EXCERPT_BYTES: usize = 3072;
+// Match the default compact response budget when adding optional ranges.
+// An explicit byte budget must still allow a larger page.
+const DEFAULT_RESPONSE_TOKENS: usize = 4096;
 
 #[derive(Serialize, Debug)]
 pub struct CodeContext {
@@ -88,7 +91,8 @@ impl CodeIndex<'_> {
         expand: bool,
     ) -> Result<CodeContext> {
         anyhow::ensure!(!sensitive(query), "sensitive query");
-        let (mut results, prompt, ranked_files) = self.compact_candidates(query)?;
+        let (mut results, prompt, symbols) = self.compact_candidates(query)?;
+        let ranked_files = symbols.is_some();
         results.prefer_source(query);
         let mut out = CodeContext {
             targets: vec![],
@@ -98,7 +102,7 @@ impl CodeIndex<'_> {
             literal_only: results.literal_only,
             semantic: results.semantic,
             offline: results.offline,
-            stale: results.stale,
+            stale: std::mem::take(&mut results.stale),
         };
         let names: HashSet<_> = query
             .split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -137,7 +141,7 @@ impl CodeIndex<'_> {
                 out.truncated = true;
             }
         }
-        for (index, hit) in results.hits.into_iter().enumerate() {
+        for (index, hit) in std::mem::take(&mut results.hits).into_iter().enumerate() {
             let loc = hit.location;
             let path = loc.path;
             let test = crate::navigation::test_file(&path);
@@ -385,6 +389,10 @@ impl CodeIndex<'_> {
             out.related_definitions.push(item);
         }
         windows.sort_by_key(|(score, item)| (std::cmp::Reverse(*score), item.rank));
+        // Reserve a lexical view for concentrated matches outside the
+        // primary definitions. Share the remaining space across files and
+        // let the statement planner fill the rest without repeating lines.
+        let share = remaining / out.targets.len().max(1);
         for (_, mut item) in windows {
             if out
                 .related_definitions
@@ -393,16 +401,20 @@ impl CodeIndex<'_> {
             {
                 continue;
             }
-            if item.snippet.len() > remaining && remaining > 0 {
+            let limit = if ranked_files { share } else { remaining };
+            if item.snippet.len() > limit {
                 let region: Vec<_> = item.snippet.split('\n').collect();
-                if let Some((lo, hi, score)) = best_window(&region, &terms, remaining, &[], 0)
-                    && score.0 >= 2
-                {
-                    item.end = item.start + hi - 1;
-                    item.start += lo;
-                    item.snippet = region[lo..hi].join("\n");
-                    out.truncated = true;
-                }
+                out.truncated = true;
+                // A small share may not fit even one supporting line. Use
+                // spare bytes only if the smaller window lost its evidence.
+                let fit =
+                    |bytes| best_window(&region, &terms, bytes, &[], 0).filter(|w| w.2.0 >= 2);
+                let Some((lo, hi, _)) = fit(limit).or_else(|| fit(remaining)) else {
+                    continue;
+                };
+                item.end = item.start + hi - 1;
+                item.start += lo;
+                item.snippet = region[lo..hi].join("\n");
             }
             if item.snippet.len() > remaining || sensitive(&item.snippet) {
                 out.truncated = true;
@@ -410,6 +422,23 @@ impl CodeIndex<'_> {
             }
             remaining -= item.snippet.len();
             out.targets.push(item);
+            if ranked_files {
+                break;
+            }
+        }
+        if let Some(symbols) = symbols
+            && remaining > 0
+            && !out.targets.is_empty()
+        {
+            results.hits = symbols;
+            crate::navigation::append_context_blocks(
+                self,
+                (query, &prompt),
+                &results,
+                &mut out,
+                remaining,
+                (!expand).then_some(DEFAULT_RESPONSE_TOKENS),
+            )?;
         }
         out.stale.sort();
         out.stale.dedup();

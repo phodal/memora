@@ -1016,3 +1016,39 @@ fn compact_ranking_follows_renamed_evidence_across_files() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn compact_statements_use_spare_bytes_without_repeating_source() -> Result<()> {
+    let source = ["prepare", "validate", "publish", "settle"].map(|name| {
+        format!("fn {name}_parcel_status() {{\n    if parcel.pending {{\n        send(status);\n    }}\n}}")
+    }).join(&format!("\n{}", "// unrelated material\n".repeat(180)));
+    let tmp = repo(&[("work.rs", &source)])?;
+    let db = Connection::open_in_memory()?;
+    let path = tmp.path().canonicalize()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    index().refresh()?;
+    let q = "locate pending parcel status";
+    for (ctx, limit) in [
+        (index().context(q)?, 8192),
+        (index().context_with_budget(q, 1024)?, 1024),
+    ] {
+        let mut seen = std::collections::HashSet::new();
+        let mut bytes = 0;
+        let mut branches = 0;
+        for e in ctx.targets.iter().chain(&ctx.related_definitions) {
+            assert_eq!(e.path, "work.rs");
+            assert_eq!(e.snippet.split('\n').count(), e.end - e.start + 1);
+            bytes += e.snippet.len();
+            for (n, line) in e.snippet.split('\n').enumerate() {
+                assert!(seen.insert(e.start + n));
+                assert_eq!(source.lines().nth(e.start + n - 1), Some(line));
+                branches += usize::from(line.contains("send(status)"));
+            }
+        }
+        assert!(bytes <= limit);
+        if limit == 8192 {
+            assert!(branches >= 3, "{ctx:?}");
+        }
+    }
+    Ok(())
+}

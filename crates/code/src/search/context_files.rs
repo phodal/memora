@@ -212,7 +212,10 @@ impl CodeIndex<'_> {
         Ok(())
     }
 
-    pub(super) fn compact_candidates(&self, raw: &str) -> Result<(Results, String, bool)> {
+    pub(super) fn compact_candidates(
+        &self,
+        raw: &str,
+    ) -> Result<(Results, String, Option<Vec<super::Hit>>)> {
         anyhow::ensure!(raw.trim().len() <= 4096, "query exceeds 4096 bytes");
         let parsed = Query::parse(raw.trim());
         let task = parsed.retrieval.trim();
@@ -224,7 +227,7 @@ impl CodeIndex<'_> {
             return Ok((
                 self.search(raw, SHALLOW_SYMBOLS, true, &[])?,
                 raw.to_owned(),
-                false,
+                None,
             ));
         }
         let result = self.search(raw, CANDIDATE_SYMBOLS, true, &[])?;
@@ -244,13 +247,14 @@ impl CodeIndex<'_> {
             if result.literal_only || result.semantic {
                 result.hits.truncate(SHALLOW_SYMBOLS);
             }
-            return Ok((result, prompt, false));
+            return Ok((result, prompt, None));
         }
         // Keep translated types, constants and other non-function definitions
         // available when function votes do not fill the requested page.
         let (mut result, prompt) = self.expand_evidence(raw, result, CANDIDATE_SYMBOLS, false)?;
+        let symbols = result.hits.clone();
         self.function_candidates(&parsed, &prompt, &mut result)?;
-        Ok((result, prompt, true))
+        Ok((result, prompt, Some(symbols)))
     }
 }
 

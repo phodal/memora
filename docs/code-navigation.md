@@ -20,6 +20,12 @@
 
 查询多层上游调用时，通过 `tool.search` 发现 `code.impact`，指定 `symbol`、`file` 和 `depth`。返回边的 `depth` 从 1 开始，入边的 `via_id` 指向上一层的被调用符号。已有足够证据时可以直接作答。
 
+## 只返回源码片段
+
+以 `memora mcp --code-only` 启动时，`code.context` 只接收 `query` 和可选的 `source_bytes`。它返回 `targets`、`related_definitions`、`relevant_tests` 和 `stale`。默认最多四个目标文件，共用 8,192 字节源码预算。精准查询单个函数时，默认只摘取该定义。普通实现问题在主要定义之后，可以补充同文件中不重叠的片段。文件排名按路径第一次出现计算。显式传入 `source_bytes` 可以请求更多源码，范围为 1,024 到 24,576 字节。
+
+以下导航参数适用于 `memora mcp --code`。
+
 ## 查找相关文件
 
 调用 `code.context`，例如
