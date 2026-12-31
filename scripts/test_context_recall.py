@@ -1,6 +1,6 @@
 """Check the source-coordinate and per-question invariants of the MCP replay."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
@@ -8,11 +8,26 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from benchmark_context_latency import paired_order
 from benchmark_context_variations import report, variants
 from check_context_recall import check_excerpt, measure
 
 
 class ContextRecall(unittest.TestCase):
+    def test_paired_timing_balances_each_questions_execution_order(self):
+        schedule = list(paired_order(5, 4))
+        self.assertEqual(schedule, list(paired_order(5, 4)))
+        self.assertEqual(len(schedule), 5 * 4 * 2)
+        for i in range(5):
+            first = Counter(label for _, case, pos, label in schedule if case == i and pos == 1)
+            self.assertEqual(first, {'baseline': 2, 'candidate': 2})
+        for left, right in zip(schedule[::2], schedule[1::2], strict=True):
+            self.assertEqual(left[:2], right[:2])
+            self.assertEqual((left[2], right[2]), (1, 2))
+            self.assertNotEqual(left[3], right[3])
+        with self.assertRaisesRegex(SystemExit, 'positive even'):
+            list(paired_order(5, 3))
+
     def test_unicode_separators_are_not_source_line_breaks(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()

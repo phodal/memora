@@ -64,9 +64,7 @@ def call(server, tool, **args):
 
 
 @contextmanager
-def context_server(binary, project, temp, env):
-    base = [binary, '--project', project, '--home', temp / 'home', '--db', temp / 'db']
-    subprocess.run([*base, 'code-index'], env=env, check=True, stdout=subprocess.DEVNULL, timeout=360)
+def mcp_server(base, env):
     with subprocess.Popen([*base, 'mcp', '--code-only'], env=env, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
@@ -77,6 +75,12 @@ def context_server(binary, project, temp, env):
         finally:
             proc.stdin.close()
             require(proc.wait(timeout=10) == 0, 'MCP exited with an error')
+
+
+def context_server(binary, project, temp, env):
+    base = [binary, '--project', project, '--home', temp / 'home', '--db', temp / 'db']
+    subprocess.run([*base, 'code-index'], env=env, check=True, stdout=subprocess.DEVNULL, timeout=360)
+    return mcp_server(base, env)
 
 
 @lru_cache(maxsize=64)
