@@ -100,11 +100,13 @@ impl CodeIndex<'_> {
         if files.is_empty() {
             return Ok(());
         }
+        // Start with the bounded seed set so SQLite can seek both import
+        // indexes instead of matching every project import against every seed.
         let ids = serde_json::to_string(&files.keys().copied().collect::<Vec<_>>())?;
         let mut stmt = self.db.prepare_cached(
             "SELECT i.file, i.target FROM json_each(?1) a
-             JOIN code_import i ON i.file=a.value OR i.target=a.value
-             JOIN code_file f ON f.id=i.file WHERE f.project=?2 AND i.target IS NOT NULL
+             CROSS JOIN code_import i ON i.file=a.value OR i.target=a.value
+             CROSS JOIN code_file f ON f.id=i.file WHERE f.project=?2 AND i.target IS NOT NULL
              ORDER BY i.file, i.target LIMIT 256",
         )?;
         let mut rows = stmt.query(params![ids, self.project])?;

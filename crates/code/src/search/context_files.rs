@@ -1,13 +1,13 @@
 //! Project-local function retrieval for compact source excerpts. Compare
 //! BM25 scores within each query, never raw scores across vocabularies.
 use super::{
-    CodeIndex, Location, Query, Results, Verified, literal, location, query_terms, terms, verify,
-    visible,
+    CodeContext, CodeIndex, Hit, Location, Query, Results, Verified, Visibility, literal, location,
+    query_terms, terms, verify,
 };
 use crate::postings::Lookup;
 use anyhow::Result;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::Path,
 };
 
@@ -77,29 +77,93 @@ struct Candidate {
     symbols: HashMap<(usize, usize), f64>,
 }
 
+pub(super) struct Evidence {
+    pub(super) symbols: Vec<Hit>,
+    scores: HashMap<String, f64>,
+}
+
+impl Evidence {
+    // Only reorder the already selected primary files. Voting after source
+    // allocation keeps extra ranges and byte budgets independent of rank.
+    pub(super) fn rerank(&self, out: &mut CodeContext, primary: usize, query: &HashSet<&str>) {
+        let page = &out.targets[..primary];
+        if primary < 2 || page.iter().any(|e| !self.scores.contains_key(&e.path)) {
+            return;
+        }
+        // Share one vote across distinct query terms visible in the returned
+        // source. IDF is local to this page. Repeated windows, mentions and
+        // words common to all files cannot add support.
+        let mut counts = HashMap::new();
+        let mut files = Vec::new();
+        for item in page {
+            let mut words = BTreeSet::new();
+            for excerpt in out.targets.iter().filter(|e| e.path == item.path) {
+                let text = terms(&excerpt.snippet);
+                words.extend(query_terms(&text).filter_map(|w| query.get(w).copied()));
+            }
+            for &word in &words {
+                *counts.entry(word).or_insert(0usize) += 1;
+            }
+            files.push(words);
+        }
+        let support: Vec<f64> = files
+            .iter()
+            .map(|words| {
+                words
+                    .iter()
+                    .map(|w| (primary as f64 / counts[w] as f64).ln())
+                    .sum()
+            })
+            .collect();
+        let total: f64 = support.iter().sum();
+        let mut order: Vec<_> = page
+            .iter()
+            .zip(support)
+            .map(|(e, weight)| {
+                let share = if total > 0. { weight / total } else { 0. };
+                (e.rank, self.scores[&e.path] + share)
+            })
+            .collect();
+        order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        // Preserve rank gaps (e.g. tests) and give all windows of a file its
+        // new primary rank. Supplemental ranges stay in planner order.
+        let ranks: HashMap<_, _> = order
+            .iter()
+            .zip(page)
+            .map(|((old, _), e)| (*old, e.rank))
+            .collect();
+        for e in out.targets.iter_mut().chain(&mut out.related_definitions) {
+            e.rank = ranks[&e.rank];
+        }
+        out.targets[..primary].sort_by_key(|e| e.rank);
+    }
+}
+
 impl CodeIndex<'_> {
     fn function_candidates(
         &self,
         query: &Query<'_>,
         prompt: &str,
         result: &mut Results,
-    ) -> Result<()> {
+    ) -> Result<HashMap<String, f64>> {
         let join = match self.document_lookup()? {
             Lookup::Single | Lookup::Local => "s.id=+p.rowid",
             Lookup::Scoped => "s.project=?1 AND coalesce(s.fts,s.id)=+p.rowid",
             Lookup::Mapped => "coalesce(s.fts,s.id)=+p.rowid",
         };
+        // Let SQLite keep a bounded top-k after project and kind filtering.
+        // ORDER BY the virtual rank column sorts all FTS matches first.
         let sql = format!(
-            "SELECT f.path,s.qualified,s.kind,s.first_line,s.last_line,f.digest,p.rank
+            "SELECT f.path,s.qualified,s.kind,s.first_line,s.last_line,f.digest,bm25(code_terms) AS score
             FROM code_terms p CROSS JOIN code_symbol s ON {join}
             CROSS JOIN code_file f ON f.id=s.file
             WHERE f.project=?1 AND code_terms MATCH ?2 AND s.kind='function' AND s.is_test=0
-            ORDER BY p.rank LIMIT ?3"
+            ORDER BY score,p.rowid LIMIT ?3"
         );
         let mut stmt = self.db.prepare_cached(&sql)?;
-        let mut verified = Verified::new(visible(self.project)?);
         let mut files = HashMap::<String, Candidate>::new();
         let root = Path::new(self.project);
+        let mut verified = Verified::from_visibility(Visibility::start(root, false)?);
         for expr in queries(query.retrieval.trim(), prompt) {
             let mut rows = stmt.query(rusqlite::params![
                 self.project,
@@ -107,6 +171,7 @@ impl CodeIndex<'_> {
                 crate::postings::DEFINITION_LIMIT as i64
             ])?;
             let mut seen = HashSet::new();
+            let mut definitions = HashSet::new();
             let mut peak = None;
             while let Some(row) = rows.next()? {
                 let loc = location(row)?;
@@ -144,6 +209,11 @@ impl CodeIndex<'_> {
                     entry.score += score;
                     entry.best = entry.best.max(score);
                 }
+                // A parser may emit multiple definitions on one source line.
+                // Each range can supply at most one vote in the same view.
+                if !definitions.insert((path.clone(), loc.start, loc.end)) {
+                    continue;
+                }
                 let current = entry
                     .symbols
                     .get(&(entry.loc.start, entry.loc.end))
@@ -156,6 +226,7 @@ impl CodeIndex<'_> {
                 }
             }
         }
+        verified.allowed.wait()?;
         let mut ranked: Vec<_> = files.into_values().collect();
         ranked.sort_by(|a, b| {
             // Balance the strongest individual reading with agreement
@@ -184,12 +255,18 @@ impl CodeIndex<'_> {
             }
         }
         exact.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+        let literal_match = !exact.is_empty();
+        let mut scores = HashMap::new();
         let mut leaders: Vec<_> = exact.into_iter().map(|(_, h)| h).collect();
         // collect_context rechecks the digest and admissibility before reading
         // full lines. Do not overwrite the first snapshot or revive stale hits.
         for candidate in ranked.into_iter().take(CANDIDATE_SYMBOLS) {
             let loc = candidate.loc;
             if let Some(Some(hash)) = verified.checked.remove(&loc.path) {
+                // Reward agreement on one function as well as on its file.
+                // Several unrelated functions can otherwise win one view each.
+                let support = candidate.symbols[&(loc.start, loc.end)];
+                scores.insert(loc.path.clone(), candidate.score + support);
                 result.checked.entry(loc.path.clone()).or_insert(Some(hash));
                 leaders.push(literal::location_hit(loc, String::new()));
             }
@@ -207,15 +284,18 @@ impl CodeIndex<'_> {
                 .filter_map(|(path, hash)| hash.is_none().then_some(path)),
         );
         // The new representatives can include competing cfg definitions.
-        query.resolve(&mut leaders, root, &result.checked)?;
+        let explicit = query.resolve(&mut leaders, root, &result.checked)?;
+        if explicit || literal_match {
+            scores.clear();
+        }
         result.hits = leaders;
-        Ok(())
+        Ok(scores)
     }
 
     pub(super) fn compact_candidates(
         &self,
         raw: &str,
-    ) -> Result<(Results, String, Option<Vec<super::Hit>>)> {
+    ) -> Result<(Results, String, Option<Evidence>)> {
         anyhow::ensure!(raw.trim().len() <= 4096, "query exceeds 4096 bytes");
         let parsed = Query::parse(raw.trim());
         let task = parsed.retrieval.trim();
@@ -253,14 +333,15 @@ impl CodeIndex<'_> {
         // available when function votes do not fill the requested page.
         let (mut result, prompt) = self.expand_evidence(raw, result, CANDIDATE_SYMBOLS, false)?;
         let symbols = result.hits.clone();
-        self.function_candidates(&parsed, &prompt, &mut result)?;
-        Ok((result, prompt, Some(symbols)))
+        let scores = self.function_candidates(&parsed, &prompt, &mut result)?;
+        Ok((result, prompt, Some(Evidence { symbols, scores })))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ContextExcerpt;
 
     #[test]
     fn phrases_follow_source_order_and_never_interpret_query_syntax() {
@@ -285,5 +366,58 @@ mod tests {
                 .iter()
                 .any(|q| q.contains("cache"))
         );
+    }
+
+    fn excerpt(path: &str, rank: usize, snippet: &str) -> ContextExcerpt {
+        ContextExcerpt {
+            path: path.into(),
+            rank,
+            snippet: snippet.into(),
+            name: String::new(),
+            start: 1,
+            end: 1,
+            omitted_ranges: vec![],
+        }
+    }
+
+    #[test]
+    fn only_distinct_visible_terms_move_primary_files_and_all_their_ranks() {
+        let mut page = CodeContext {
+            targets: vec![
+                excerpt("a.rs", 1, "send send shared"),
+                excerpt("b.rs", 3, "shared send"),
+                excerpt("a.rs", 1, "send shared"),
+                excerpt("b.rs", 3, "checkParcel"),
+            ],
+            related_definitions: vec![excerpt("a.rs", 1, "parcel")],
+            relevant_tests: vec![excerpt("test.rs", 2, "parcel")],
+            stale: vec![],
+            truncated: false,
+            literal_only: false,
+            semantic: false,
+            offline: false,
+        };
+        let mut evidence = Evidence {
+            symbols: vec![],
+            scores: HashMap::new(),
+        };
+        let query = HashSet::from(["shared", "send", "parcel"]);
+        // An explicit route or an unscored fallback cannot be displaced.
+        evidence.scores.insert("b.rs".into(), 2.);
+        evidence.rerank(&mut page, 2, &query);
+        assert_eq!(page.targets[0].path, "a.rs");
+        evidence.scores.insert("a.rs".into(), 2.5);
+        evidence.rerank(&mut page, 2, &HashSet::from(["shared", "send"]));
+        assert_eq!(page.targets[0].path, "a.rs");
+        evidence.rerank(&mut page, 2, &query);
+        assert_eq!(
+            page.targets
+                .iter()
+                .map(|e| (e.path.as_str(), e.rank))
+                .collect::<Vec<_>>(),
+            [("b.rs", 1), ("a.rs", 3), ("a.rs", 3), ("b.rs", 1)]
+        );
+        assert_eq!(page.related_definitions[0].rank, 3);
+        assert_eq!(page.relevant_tests[0].rank, 2);
     }
 }
