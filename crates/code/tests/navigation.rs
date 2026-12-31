@@ -1002,6 +1002,78 @@ fn compact_translated_types_and_stale_implementations() -> Result<()> {
         crowded_ctx.targets.iter().any(|t| t.path == "config.rs"),
         "{crowded_ctx:?}"
     );
+    let body = repo(&[
+        (
+            "cache_configuration_one.rs",
+            "pub fn cache_configuration_one() {}\n",
+        ),
+        (
+            "cache_configuration_two.rs",
+            "pub fn cache_configuration_two() {}\n",
+        ),
+        (
+            "cache_configuration_three.rs",
+            "pub fn cache_configuration_three() {}\n",
+        ),
+        (
+            "worker.rs",
+            "pub fn apply() {\n    let cache = 1;\n    let configuration = cache;\n    let _ = configuration;\n}\n",
+        ),
+        (
+            "settings.rs",
+            "pub struct CacheConfiguration {\n    pub size: usize,\n}\n",
+        ),
+    ])?;
+    let body_path = body.path().canonicalize()?;
+    let body_db = Connection::open_in_memory()?;
+    let body_index = CodeIndex::new(&body_db, body_path.to_str().unwrap());
+    body_index.refresh()?;
+    let body_ctx = body_index.context("缓存配置")?;
+    assert!(
+        body_ctx.targets.iter().any(|t| t.path == "worker.rs"),
+        "{body_ctx:?}"
+    );
+    assert!(
+        !body_ctx.targets.iter().any(|t| t.path == "settings.rs"),
+        "{body_ctx:?}"
+    );
+    let mixed = repo(&[
+        (
+            "cache_one.rs",
+            "pub fn cache_one() { let _ = \"cache\"; }\n",
+        ),
+        (
+            "cache_two.rs",
+            "pub fn cache_two() { let _ = \"cache\"; }\n",
+        ),
+        (
+            "cache_three.rs",
+            "pub fn cache_three() { let _ = \"cache\"; }\n",
+        ),
+        (
+            "cache_four.rs",
+            "pub fn cache_four() { let _ = \"cache\"; }\n",
+        ),
+        (
+            "mixed.rs",
+            "pub fn helper() { let _ = \"cache\"; }\npub struct CacheConfiguration {\n    pub size: usize,\n}\n",
+        ),
+    ])?;
+    let mixed_path = mixed.path().canonicalize()?;
+    let mixed_db = Connection::open_in_memory()?;
+    let mixed_index = CodeIndex::new(&mixed_db, mixed_path.to_str().unwrap());
+    mixed_index.refresh()?;
+    let mixed_ctx = mixed_index.context("缓存配置")?;
+    let mixed_target = mixed_ctx
+        .targets
+        .iter()
+        .find(|t| t.path == "mixed.rs")
+        .unwrap_or_else(|| panic!("{mixed_ctx:?}"));
+    assert_eq!(mixed_target.name, "CacheConfiguration", "{mixed_ctx:?}");
+    assert!(
+        mixed_target.snippet.contains("struct CacheConfiguration"),
+        "{mixed_ctx:?}"
+    );
     let ctx = index().context("等待执行")?;
     assert!(ctx.targets.iter().any(|t| t.path == "worker.rs"), "{ctx:?}");
     fs::write(path.join("worker.rs"), "fn changed() {}")?;

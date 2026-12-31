@@ -1,8 +1,8 @@
 //! Project-local function retrieval for compact source excerpts. Compare
 //! BM25 scores within each query, never raw scores across vocabularies.
 use super::{
-    CodeIndex, Hit, Location, Query, Results, Verified, literal, location, query_terms, terms,
-    verify, visible,
+    CodeIndex, Hit, Location, Query, Results, Verified, digest, literal, location, query_terms,
+    read, terms, verify, visible,
 };
 use crate::postings::Lookup;
 use anyhow::Result;
@@ -80,18 +80,44 @@ fn unique_files(hits: &[Hit]) -> Vec<String> {
     files
 }
 
-fn term_coverage(hit: &Hit, prompt: &str) -> usize {
-    let text = format!(
-        "{} {} {}",
-        hit.location.path, hit.location.name, hit.snippet
-    );
-    let normalized = terms(&text);
+fn term_coverage(text: &str, prompt: &str) -> usize {
+    let normalized = terms(text);
     query_terms(&terms(prompt))
         .filter(|term| {
             normalized.split_whitespace().any(|word| word == *term)
                 || text.to_ascii_lowercase().contains(term)
         })
         .count()
+}
+
+fn hit_evidence(
+    root: &Path,
+    hit: &Hit,
+    checked: &HashMap<String, Option<String>>,
+) -> Result<String> {
+    let mut text = format!("{} {}", hit.location.path, hit.location.name);
+    if !hit.snippet.is_empty() {
+        text.push(' ');
+        text.push_str(&hit.snippet);
+        return Ok(text);
+    }
+    let Some(Some(expected)) = checked.get(&hit.location.path) else {
+        return Ok(text);
+    };
+    let Some(src) = read(root, &hit.location.path)? else {
+        return Ok(text);
+    };
+    if digest(&src) != *expected {
+        return Ok(text);
+    }
+    let lines: Vec<_> = src.lines().collect();
+    let start = hit.location.start.saturating_sub(1);
+    let end = hit.location.end.min(lines.len());
+    if start < end {
+        text.push(' ');
+        text.push_str(&lines[start..end].join("\n"));
+    }
+    Ok(text)
 }
 
 fn file_slot(hits: &[Hit], file_index: usize) -> usize {
@@ -250,9 +276,15 @@ impl CodeIndex<'_> {
         Ok(())
     }
 
-    fn merge_definition_fallback(result: &mut Results, expanded: &[Hit], prompt: &str) {
+    fn merge_definition_fallback(
+        &self,
+        result: &mut Results,
+        expanded: &[Hit],
+        prompt: &str,
+    ) -> Result<()> {
         let top = super::context::TARGET_FILES;
         let expanded_top = unique_files(expanded);
+        let root = Path::new(self.project);
         let mut promoted = false;
         for hit in expanded
             .iter()
@@ -263,35 +295,38 @@ impl CodeIndex<'_> {
             if files.iter().take(top).any(|seen| seen == &path) {
                 continue;
             }
-            let last_coverage = files.get(top - 1).and_then(|last| {
+            let last_coverage = match files.get(top - 1).and_then(|last| {
                 result
                     .hits
                     .iter()
                     .find(|existing| existing.location.path == *last)
-                    .map(|existing| term_coverage(existing, prompt))
-            });
+            }) {
+                Some(existing) => Some(term_coverage(
+                    &hit_evidence(root, existing, &result.checked)?,
+                    prompt,
+                )),
+                None => None,
+            };
+            let hit_coverage = term_coverage(&hit_evidence(root, hit, &result.checked)?, prompt);
             let replace_last = !promoted
                 && files.len() >= top
                 && expanded_top.iter().take(top).any(|seen| seen == &path)
-                && last_coverage.is_some_and(|cover| term_coverage(hit, prompt) > cover);
+                && last_coverage.is_some_and(|cover| hit_coverage > cover);
             if replace_last {
-                if let Some(index) = result
+                // Keep the promoted definition as the file's primary hit.
+                // A lower-ranked function on the same path would otherwise
+                // win collect_context's first-excerpt rule.
+                result
                     .hits
-                    .iter()
-                    .position(|existing| existing.location.path == path)
-                {
-                    let existing = result.hits.remove(index);
-                    let at = file_slot(&result.hits, top - 1);
-                    result.hits.insert(at, existing);
-                } else {
-                    let at = file_slot(&result.hits, top - 1);
-                    result.hits.insert(at, hit.clone());
-                }
+                    .retain(|existing| existing.location.path != path);
+                let at = file_slot(&result.hits, top - 1);
+                result.hits.insert(at, hit.clone());
                 promoted = true;
             } else if !files.iter().any(|seen| seen == &path) {
                 result.hits.push(hit.clone());
             }
         }
+        Ok(())
     }
 
     pub(super) fn compact_candidates(
@@ -339,7 +374,7 @@ impl CodeIndex<'_> {
         // Weak function votes must not push a stronger translated type,
         // enum or constant out of the four-file context page.
         if prompt != task {
-            Self::merge_definition_fallback(&mut result, &symbols, &prompt);
+            self.merge_definition_fallback(&mut result, &symbols, &prompt)?;
         }
         Ok((result, prompt, Some(symbols)))
     }
