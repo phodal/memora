@@ -31,29 +31,18 @@ fn peripheral(statement: &str, question: &str) -> bool {
     {
         return false;
     }
-    // An opening question is usually a real constraint. Only set aside
-    // short requests for assistance with a pronoun in place of the topic.
+    // Pronouns alone cannot establish that an opening question is filler.
+    // Every word must belong to the request for help.
     let question_lead = statement.trim().ends_with(['?', '？']);
-    if question_lead {
-        let personal = lower
-            .split_ascii_whitespace()
-            .any(|w| matches!(w, "you" | "me" | "us"));
-        let indirect = lower
-            .split_ascii_whitespace()
-            .any(|w| matches!(w, "this" | "that" | "it" | "help"));
-        if intent::token(&lower).1 != "aux"
-            || !((personal && indirect) || (lower.contains('帮') && lower.contains(['我', '你'])))
-        {
-            return false;
-        }
+    if question_lead && !assistance(&lower) {
+        return false;
     }
     let mut rest = lower.as_str();
     let mut prose = false;
     while !rest.is_empty() {
         let (len, tag) = intent::token(rest);
         let connective = function_word(&rest[..len]);
-        if (question_lead && tag == "adp" && &rest[..len] != "for")
-            || matches!(tag, "neg" | "wh" | "wh-det")
+        if matches!(tag, "neg" | "wh" | "wh-det")
             || (rest.len() == lower.len() && (tag == "adp" || (connective && !question_lead)))
         {
             return false;
@@ -64,6 +53,41 @@ fn peripheral(statement: &str, question: &str) -> bool {
     }
     // Bare terms and terse failure reports may carry all the useful context.
     prose
+}
+
+fn assistance(text: &str) -> bool {
+    let (len, tag) = intent::token(text);
+    if tag != "aux" {
+        return false;
+    }
+    let mut rest = text[len..].trim();
+    if text.chars().any(super::han) {
+        if !rest.contains('帮') || !rest.contains(['我', '你']) {
+            return false;
+        }
+        while !rest.is_empty() {
+            let Some(tail) = [
+                "请", "你", "帮", "我", "们", "看", "查", "确认", "一下", "这个", "吗", "呢",
+            ]
+            .iter()
+            .find_map(|word| rest.strip_prefix(word)) else {
+                return false;
+            };
+            rest = tail.trim_start();
+        }
+        return true;
+    }
+    let mut personal = false;
+    let mut request = false;
+    for word in rest.split_ascii_whitespace() {
+        match word {
+            "you" | "me" | "us" => personal = true,
+            "help" | "check" | "confirm" | "explain" => request = true,
+            "please" | "this" | "that" | "it" | "for" => (),
+            _ => return false,
+        }
+    }
+    personal && request
 }
 
 pub(super) fn question<'a>(task: &'a str, hits: &[Hit], translate: bool) -> &'a str {
@@ -149,6 +173,16 @@ mod tests {
                 false,
             ),
             ("能帮我看看吗？", "队列中的文件在哪里进行批量处理？", true),
+            (
+                "可以帮我确认一下吗？",
+                "队列中的文件在哪里进行批量处理？",
+                true,
+            ),
+            (
+                "Would you please check it? ",
+                "Where is the outgoing parcel weight checked?",
+                false,
+            ),
         ] {
             let task = format!("{lead}{q}");
             assert_eq!(question(&task, &[], translate), q);
@@ -158,6 +192,9 @@ mod tests {
             "Who checks this? Where is the outgoing parcel weight checked?",
             "Can you skip this on Linux? What is the minimum supported queue size?",
             "Could you check it on unix? What is the minimum supported queue size?",
+            "Can you make this thread safe? Where are pending queue writes committed?",
+            "Can you help me preserve ordering? Where are pending queue writes committed?",
+            "能帮我确认线程安全吗？队列中的文件在哪里进行批量处理？",
             "调用哪种缓存？队列中的文件在哪里进行批量处理？",
         ] {
             assert_eq!(question(q, &[], true), q);

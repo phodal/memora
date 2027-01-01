@@ -1390,8 +1390,42 @@ fn compact_default_requires_an_unambiguous_write_before_a_real_call() -> Result<
     let db = Connection::open_in_memory()?;
     let index = || CodeIndex::new(&db, path.to_str().unwrap());
     let q = "In computeUsage how does capacity determine usage when the default applies?";
+    let call = |params: &str, args: &str| {
+        source
+            .replace(
+                "function computeUsage(settings)",
+                &format!("function computeUsage({params})"),
+            )
+            .replace(
+                "return computeUsage(settings);",
+                &format!("return computeUsage({args});"),
+            )
+    };
     for (code, expected) in [
         (source.clone(), true),
+        (call("settings, other", "previous, settings"), false),
+        (call("other, settings", "previous, settings"), true),
+        (call("other, settings", "'a,b', /* slot */ settings"), true),
+        (call("other, settings", "...previous, settings"), false),
+        (
+            call("settings", "{ignored: true, settings, extra: true}"),
+            false,
+        ),
+        (call("...settings", "settings"), false),
+        (
+            source.replace(
+                "settings.capacity ??= 42;",
+                "function configure(settings) {\n        settings.capacity ??= 42;\n    }",
+            ),
+            false,
+        ),
+        (
+            source.replace(
+                "settings.capacity ??= 42;",
+                "records.map(settings => {\n        settings.capacity ??= 42;\n    });",
+            ),
+            false,
+        ),
         (
             source.replace(
                 "return computeUsage(settings);",
@@ -1419,15 +1453,61 @@ fn compact_default_requires_an_unambiguous_write_before_a_real_call() -> Result<
             false,
         ),
     ] {
-        fs::write(path.join("jobs.js"), code)?;
+        fs::write(path.join("jobs.js"), &code)?;
         index().refresh()?;
         let page = index().context(q)?;
         assert_eq!(page.targets[0].name, "computeUsage");
+        let default = page
+            .related_definitions
+            .iter()
+            .find(|e| e.snippet.trim() == "settings.capacity ??= 42;");
+        assert_eq!(
+            default.map(|e| e.name.as_str()),
+            expected.then_some("submit"),
+            "{:?}",
+            code.lines()
+                .filter(|s| s.contains("computeUsage") || s.contains("??="))
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_full_file_can_supply_a_call_to_an_uncovered_helper() -> Result<()> {
+    let caller = "from helpers import allocate_slot\n\ndef submit(record):\n    return allocate_slot(record)\n";
+    let helpers = format!(
+        "def slot_count():\n    return len(records)\n\n{}def allocate_slot(record):\n    return record.index\n{}",
+        "# filler\n".repeat(500),
+        "# footer\n".repeat(400)
+    );
+    let tmp = repo(&[("jobs.py", caller), ("helpers.py", &helpers)])?;
+    let path = tmp.path().canonicalize()?;
+    let db = Connection::open_in_memory()?;
+    let index = CodeIndex::new(&db, path.to_str().unwrap());
+    index.refresh()?;
+    let q = "How does submit use the slot count?";
+    for linked in [true, false] {
+        if !linked {
+            db.execute("UPDATE code_call SET resolution='heuristic'", [])?;
+        }
+        let page = index.context(q)?;
+        assert!(
+            page.targets
+                .iter()
+                .any(|e| e.path == "jobs.py" && e.start == 1 && e.end == 4),
+            "{page:?}"
+        );
+        assert!(
+            page.targets.iter().any(|e| e.name == "slot_count"),
+            "{page:?}"
+        );
         assert_eq!(
             page.related_definitions
                 .iter()
-                .any(|e| e.name == "submit" && e.snippet.trim() == "settings.capacity ??= 42;"),
-            expected
+                .any(|e| e.name == "allocate_slot" && e.snippet.contains("return record.index")),
+            linked,
+            "{page:?}"
         );
     }
     Ok(())

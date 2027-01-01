@@ -317,7 +317,23 @@ impl CodeIndex<'_> {
             let Some(src) = source.as_deref().filter(|_| !results.literal_only) else {
                 continue;
             };
+            // A fully displayed file can still call a helper outside the
+            // displayed range of another file. Keep it as a call origin.
+            let hash = results.checked[&path].as_deref().unwrap();
+            let mut capture = |display: Option<String>| {
+                if follow
+                    && src.len() <= 512 * 1024
+                    && let Some(source) = display
+                {
+                    snapshots.push(links::Snapshot {
+                        rank: index + 1,
+                        hash: hash.to_owned(),
+                        source,
+                    });
+                }
+            };
             if covered.start() == &1 && *covered.end() >= lines.len() {
+                capture(display_source);
                 continue;
             }
             // The statement planner would reread and parse the selected
@@ -372,7 +388,6 @@ impl CodeIndex<'_> {
                  JOIN code_file f ON f.id=s.file WHERE f.project=? AND f.path=? AND f.digest=?
                  ORDER BY s.first_line,s.id",
             )?;
-            let hash = digest(src);
             let mut rows = stmt.query(params![self.project, path, hash])?;
             while let Some(row) = rows.next()? {
                 let name: String = row.get(0)?;
@@ -439,18 +454,9 @@ impl CodeIndex<'_> {
                         && loc.end == primary.end
                         && primary.end - primary.start <= 5,
                 };
-                branch = layout.supplement(self, primary, &lines, &hash, request)?;
+                branch = layout.supplement(self, primary, &lines, hash, request)?;
             }
-            if follow
-                && src.len() <= 512 * 1024
-                && let Some(source) = display_source
-            {
-                snapshots.push(links::Snapshot {
-                    rank: index + 1,
-                    hash,
-                    source,
-                });
-            }
+            capture(display_source);
         }
         // Primary files get their share first. Charge only complete lines
         // from the remaining budget for explicitly named definitions.

@@ -244,7 +244,7 @@ impl Evidence {
                 .len()
         };
         let cutoff = support(&boundary.name);
-        let replacement = shallow.iter().enumerate().find(|(i, h)| {
+        let candidates = shallow.iter().enumerate().filter(|(i, h)| {
             let loc = &h.location;
             if !matches!(loc.kind.as_str(), "function" | "constant" | "type")
                 || query.excludes(&loc.path)
@@ -278,7 +278,7 @@ impl Evidence {
                 && support(name) >= 2
                 && support(&loc.name) > cutoff
         });
-        if let Some((_, h)) = replacement {
+        for (_, h) in candidates {
             // A test inside a production file can have a perfect lexical
             // match. Check the actual symbol before using the file slot.
             let loc = &h.location;
@@ -302,13 +302,14 @@ impl Evidence {
                     |r| r.get(0),
                 )?;
             if !production {
-                return Ok(());
+                continue;
             }
             self.scores.entry(h.location.path.clone()).or_default();
             result
                 .hits
                 .retain(|old| old.location.path != h.location.path);
             result.hits.insert(at, h.clone());
+            break;
         }
         Ok(())
     }
@@ -806,6 +807,13 @@ mod tests {
         evidence.recover(&index, &mut result, &query, prompt)?;
         assert_eq!(result.hits[4].location.path, "d.rs");
         db.execute("UPDATE code_symbol SET is_test=0", [])?;
+        db.execute(
+            "INSERT INTO code_symbol VALUES(1,'test_flush_queue',15,15,'function',1)",
+            [],
+        )?;
+        evidence
+            .symbols
+            .insert(0, function("spool.rs", "test_flush_queue", 15));
         evidence.recover(&index, &mut result, &query, "where does the queue start")?;
         assert_eq!(result.hits[4].location.path, "d.rs");
         evidence.recover(&index, &mut result, &query, prompt)?;
