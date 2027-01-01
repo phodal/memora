@@ -6,7 +6,10 @@ use std::{cell::LazyCell, collections::HashSet};
 // Only consider a shorter, standalone statement. Leave clauses, mixed-script
 // identifiers, numbers, negation and code punctuation attached to the question.
 fn peripheral(statement: &str, question: &str) -> bool {
-    let Some(text) = statement.trim().strip_suffix(['.', '。', '!', '！']) else {
+    let Some(text) = statement
+        .trim()
+        .strip_suffix(['.', '。', '!', '！', '?', '？'])
+    else {
         return false;
     };
     if text.is_empty()
@@ -28,13 +31,30 @@ fn peripheral(statement: &str, question: &str) -> bool {
     {
         return false;
     }
+    // An opening question is usually a real constraint. Only set aside
+    // short requests for assistance with a pronoun in place of the topic.
+    let question_lead = statement.trim().ends_with(['?', '？']);
+    if question_lead {
+        let personal = lower
+            .split_ascii_whitespace()
+            .any(|w| matches!(w, "you" | "me" | "us"));
+        let indirect = lower
+            .split_ascii_whitespace()
+            .any(|w| matches!(w, "this" | "that" | "it" | "help"));
+        if intent::token(&lower).1 != "aux"
+            || !((personal && indirect) || (lower.contains('帮') && lower.contains(['我', '你'])))
+        {
+            return false;
+        }
+    }
     let mut rest = lower.as_str();
     let mut prose = false;
     while !rest.is_empty() {
         let (len, tag) = intent::token(rest);
         let connective = function_word(&rest[..len]);
-        if matches!(tag, "neg" | "wh" | "wh-det")
-            || (rest.len() == lower.len() && (tag == "adp" || connective))
+        if (question_lead && tag == "adp" && &rest[..len] != "for")
+            || matches!(tag, "neg" | "wh" | "wh-det")
+            || (rest.len() == lower.len() && (tag == "adp" || (connective && !question_lead)))
         {
             return false;
         }
@@ -51,8 +71,8 @@ pub(super) fn question<'a>(task: &'a str, hits: &[Hit], translate: bool) -> &'a 
         return task;
     };
     let (before, tail) = task.split_at(i + mark.len());
-    let (lead, middle) = before
-        .match_indices(['.', '。', '!', '！'])
+    let (lead, middle) = before[..i]
+        .match_indices(['.', '。', '!', '！', '?', '？'])
         .find(|(i, mark)| *mark != "." || before[i + 1..].starts_with(char::is_whitespace))
         .map_or(("", before), |(i, mark)| before.split_at(i + mark.len()));
     // Keep an outer sentence that reinforces the question or describes a
@@ -118,6 +138,30 @@ mod tests {
         let q = "队列中的文件在哪里进行批量处理？";
         let request = format!("我想了解详情。{q} 希望能简单说明。");
         assert_eq!(question(&request, &[], true), q);
+    }
+
+    #[test]
+    fn distinguish_an_offer_of_help_from_a_second_technical_question() {
+        for (lead, q, translate) in [
+            (
+                "Can you help me? ",
+                "Where is the outgoing parcel weight checked?",
+                false,
+            ),
+            ("能帮我看看吗？", "队列中的文件在哪里进行批量处理？", true),
+        ] {
+            let task = format!("{lead}{q}");
+            assert_eq!(question(&task, &[], translate), q);
+        }
+        for q in [
+            "Can you compress logs? Where is the outgoing parcel weight checked?",
+            "Who checks this? Where is the outgoing parcel weight checked?",
+            "Can you skip this on Linux? What is the minimum supported queue size?",
+            "Could you check it on unix? What is the minimum supported queue size?",
+            "调用哪种缓存？队列中的文件在哪里进行批量处理？",
+        ] {
+            assert_eq!(question(q, &[], true), q);
+        }
     }
 
     #[test]

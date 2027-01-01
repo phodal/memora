@@ -131,6 +131,7 @@ struct Candidate {
     symbols: HashMap<(usize, usize), f64>,
 }
 
+#[derive(Default)]
 struct FileScore {
     selection: f64,
     agreement: f64,
@@ -198,6 +199,118 @@ impl Evidence {
         if let Some(i) = winner {
             boundary[..=i].rotate_right(1);
         }
+    }
+
+    // Give the independent symbol search one chance at the boundary. A
+    // definition corroborated by both searches is already a strong candidate,
+    // even if it only becomes the first file after source-based reranking.
+    fn recover(
+        &mut self,
+        index: &CodeIndex<'_>,
+        result: &mut Results,
+        query: &Query<'_>,
+        prompt: &str,
+    ) -> Result<()> {
+        let page: Vec<_> = first_in_files(&result.hits).take(TARGET_FILES).collect();
+        let Some(&(at, last)) = page.get(TARGET_FILES - 1) else {
+            return Ok(());
+        };
+        let boundary = &last.location;
+        let shallow = &self.symbols[..SHALLOW_SYMBOLS.min(self.symbols.len())];
+        if !self.scores.contains_key(&boundary.path)
+            || context_concepts::names_topic(boundary, &self.concepts)
+            || shallow
+                .iter()
+                .any(|h| same_definition(boundary, &h.location))
+        {
+            return Ok(());
+        }
+        let named: HashSet<_> = query
+            .retrieval
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|s| super::intent::compound_identifier(s))
+            .collect();
+        if named.contains(boundary.name.rsplit("::").next().unwrap()) {
+            return Ok(());
+        }
+        let norm = terms(prompt);
+        let words: HashSet<_> = query_terms(&norm).map(super::stem).collect();
+        let support = |s: &str| {
+            let normalized = context_concepts::code_terms(s);
+            query_terms(&normalized)
+                .map(super::stem)
+                .filter(|w| words.contains(w))
+                .collect::<HashSet<_>>()
+                .len()
+        };
+        let cutoff = support(&boundary.name);
+        let replacement = shallow.iter().enumerate().find(|(i, h)| {
+            let loc = &h.location;
+            if !matches!(loc.kind.as_str(), "function" | "constant" | "type")
+                || query.excludes(&loc.path)
+                || query.excluded_name(&loc.name)
+                || query.source.deprioritize(&loc.path)
+                || crate::navigation::test_file(&loc.path)
+                || page.iter().any(|(_, p)| p.location.path == loc.path)
+                || !result.checked.get(&loc.path).is_some_and(Option::is_some)
+            {
+                return false;
+            }
+            let name = loc.name.rsplit("::").next().unwrap();
+            // Require two independent words in the operation itself. A
+            // receiver or directory alone cannot justify replacing a file.
+            if named.contains(name) {
+                return true;
+            }
+            // Extra methods on a receiver already represented in the page
+            // can crowd out a different component of the question.
+            if let Some((owner, _)) = loc.name.rsplit_once("::")
+                && page.iter().any(|(_, p)| {
+                    p.location
+                        .name
+                        .rsplit_once("::")
+                        .is_some_and(|(other, _)| other == owner)
+                })
+            {
+                return false;
+            }
+            (*i < 2 || (*i < TARGET_FILES && loc.kind == "constant"))
+                && support(name) >= 2
+                && support(&loc.name) > cutoff
+        });
+        if let Some((_, h)) = replacement {
+            // A test inside a production file can have a perfect lexical
+            // match. Check the actual symbol before using the file slot.
+            let loc = &h.location;
+            let production: bool = index
+                .db
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM code_file f JOIN code_symbol s ON s.file=f.id
+                 WHERE f.project=?1 AND f.path=?2 AND f.digest=?3 AND s.qualified=?4
+                 AND s.first_line=?5 AND s.last_line=?6 AND s.kind=?7 AND s.is_test=0)",
+                )?
+                .query_row(
+                    rusqlite::params![
+                        index.project,
+                        loc.path,
+                        result.checked[&loc.path],
+                        loc.name,
+                        loc.start as i64,
+                        loc.end as i64,
+                        loc.kind
+                    ],
+                    |r| r.get(0),
+                )?;
+            if !production {
+                return Ok(());
+            }
+            self.scores.entry(h.location.path.clone()).or_default();
+            result
+                .hits
+                .retain(|old| old.location.path != h.location.path);
+            result.hits.insert(at, h.clone());
+        }
+        Ok(())
     }
 
     // Only reorder the already selected primary files. Voting after source
@@ -613,6 +726,15 @@ impl CodeIndex<'_> {
         if prompt != task {
             self.merge_definition_fallback(&mut result, &evidence.symbols, &prompt)?;
         }
+        if may_rerank && !parsed.quoted_call && parsed.requested.is_empty() && quantities.is_empty()
+        {
+            evidence.recover(
+                self,
+                &mut result,
+                parsed,
+                focused.as_deref().unwrap_or(&prompt),
+            )?;
+        }
         // Explicit scope, quoted literals and direct lookups retain priority.
         if may_rerank
             && !parsed.quoted_call
@@ -641,6 +763,56 @@ mod tests {
         let mut hit = literal::line_hit(path, name, start, String::new());
         hit.location.kind = "function".into();
         hit
+    }
+
+    #[test]
+    fn recovery_requires_verified_support_and_protects_agreement() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut result = literal::search(root.path(), &["unused.rs".into()], "test", 4)?;
+        let db = rusqlite::Connection::open_in_memory()?;
+        let index = CodeIndex::new(&db, "repo");
+        db.execute_batch(
+            "CREATE TABLE code_file(id,project,path,digest);
+            CREATE TABLE code_symbol(file,qualified,first_line,last_line,kind,is_test);
+            INSERT INTO code_file VALUES(1,'repo','spool.rs','verified');
+            INSERT INTO code_symbol VALUES(1,'flush_queue',7,7,'function',1);",
+        )?;
+        let last = function("d.rs", "open", 2);
+        let target = function("spool.rs", "flush_queue", 7);
+        result.hits = vec![
+            function("a.rs", "run", 1),
+            function("a.rs", "other", 9),
+            function("b.rs", "main", 1),
+            function("c.rs", "init", 1),
+            last.clone(),
+            function("spool.rs", "write", 1),
+        ];
+        let mut evidence = Evidence {
+            symbols: vec![target.clone()],
+            ..Default::default()
+        };
+        evidence.scores.insert("d.rs".into(), FileScore::default());
+        let prompt = "where does the queue flush";
+        let query = Query::parse(prompt);
+        evidence.recover(&index, &mut result, &query, prompt)?;
+        assert_eq!(result.hits[4].location.path, "d.rs");
+        result
+            .checked
+            .insert("spool.rs".into(), Some("verified".into()));
+        evidence.symbols.push(last);
+        evidence.recover(&index, &mut result, &query, prompt)?;
+        assert_eq!(result.hits[4].location.path, "d.rs");
+        evidence.symbols.pop();
+        evidence.recover(&index, &mut result, &query, prompt)?;
+        assert_eq!(result.hits[4].location.path, "d.rs");
+        db.execute("UPDATE code_symbol SET is_test=0", [])?;
+        evidence.recover(&index, &mut result, &query, "where does the queue start")?;
+        assert_eq!(result.hits[4].location.path, "d.rs");
+        evidence.recover(&index, &mut result, &query, prompt)?;
+        assert_eq!(result.hits[4].location.name, "flush_queue");
+        assert_eq!(result.hits[5].location.path, "d.rs");
+        assert_eq!(result.hits.len(), 6);
+        Ok(())
     }
 
     #[test]

@@ -1077,7 +1077,7 @@ fn verify(cache: &mut Verified, root: &Path, path: &str, hash: String) -> Result
             .insert(path.into(), observed.filter(|_| matched));
         return Ok(matched);
     }
-    Ok(verified_source(cache, root, path, hash)?.is_some())
+    Ok(read_uncached(cache, root, path, hash)?.is_some())
 }
 
 fn verified_source(
@@ -1103,6 +1103,17 @@ fn verified_source(
             .insert(path.into(), src.as_ref().map(|_| hash.clone()));
         return Ok(src);
     }
+    read_uncached(cache, root, path, hash)
+}
+
+// Both entry points have already checked visibility and the stamp cache.
+// read() still checks confinement before reading from the working tree.
+fn read_uncached(
+    cache: &mut Verified,
+    root: &Path,
+    path: &str,
+    hash: String,
+) -> Result<Option<String>> {
     let mut timer = crate::IndexTimer::start();
     let before = crate::tree::Stamp::of(&root.join(path))?;
     let src = read(root, path)?;
@@ -1113,7 +1124,7 @@ fn verified_source(
     {
         remember_digest(root, path, stamp, observed.clone())?;
     }
-    let src = src.filter(|s| digest(s) == hash);
+    let src = src.filter(|_| observed.as_ref() == Some(&hash));
     timer.lap("verify.read", 1);
     cache
         .checked

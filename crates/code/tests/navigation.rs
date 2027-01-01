@@ -1376,3 +1376,59 @@ fn compact_quantity_checks_shared_imports_when_a_macro_hides_the_declaration() -
     assert!(missing()?);
     Ok(())
 }
+
+#[test]
+fn compact_default_requires_an_unambiguous_write_before_a_real_call() -> Result<()> {
+    let source = format!(
+        "function computeUsage(settings) {{\n    return settings.capacity - used;\n}}\n\n{}\nfunction submit(settings) {{\n    settings.capacity ??= 42;\n{}    return computeUsage(settings);\n}}\n{}",
+        "// filler\n".repeat(330),
+        "    // work\n".repeat(370),
+        "// footer\n".repeat(280)
+    );
+    let tmp = repo(&[("jobs.js", &source)])?;
+    let path = tmp.path().canonicalize()?;
+    let db = Connection::open_in_memory()?;
+    let index = || CodeIndex::new(&db, path.to_str().unwrap());
+    let q = "In computeUsage how does capacity determine usage when the default applies?";
+    for (code, expected) in [
+        (source.clone(), true),
+        (
+            source.replace(
+                "return computeUsage(settings);",
+                "log(settings); return computeUsage(previous);",
+            ),
+            false,
+        ),
+        (
+            source.replace("return computeUsage(settings);", "return 0;"),
+            false,
+        ),
+        (
+            source.replace("settings.capacity ??= 42;", "other.capacity ??= 42;"),
+            false,
+        ),
+        (
+            source.replace(
+                "settings.capacity ??= 42;",
+                "settings.capacity ??= 42;\n    settings.capacity ||= 7;",
+            ),
+            false,
+        ),
+        (
+            source.replace("settings.capacity ??= 42;", "// settings.capacity ??= 42;"),
+            false,
+        ),
+    ] {
+        fs::write(path.join("jobs.js"), code)?;
+        index().refresh()?;
+        let page = index().context(q)?;
+        assert_eq!(page.targets[0].name, "computeUsage");
+        assert_eq!(
+            page.related_definitions
+                .iter()
+                .any(|e| e.name == "submit" && e.snippet.trim() == "settings.capacity ??= 42;"),
+            expected
+        );
+    }
+    Ok(())
+}
