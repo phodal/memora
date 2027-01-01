@@ -148,6 +148,8 @@ The first result contains [`len(token) > 32<<10`](https://github.com/phodal/pero
 
 The [December 31, 2026 comparison](docs/context-quantities.md) scored the first 4,096 tokens of each response on the same source snapshots, using a live Auggie run. These development questions measure retrieval only.
 
+The [follow-up evaluation](docs/context-evidence.md) measures how often the response includes all required lines and checks answers on six additional public repositories.
+
 </details>
 
 ## Architecture
