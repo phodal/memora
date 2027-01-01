@@ -2,8 +2,14 @@
 use super::{CodeIndex, ContextExcerpt, HashSet, Path, Result, gaps, params, sensitive};
 use crate::search::{self, stem};
 use rusqlite::OptionalExtension;
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 pub(super) struct Request<'a> {
+    pub source: &'a str,
     pub names: &'a HashSet<&'a str>,
     pub terms: &'a HashSet<&'a str>,
     pub definitions: &'a [ContextExcerpt],
@@ -14,10 +20,84 @@ pub(super) struct Request<'a> {
 pub(super) struct Layout {
     pub(super) cuts: Vec<usize>,
     changes: Vec<Change>,
+    defaults: Vec<DefaultWrite>,
+    slots: Vec<Slot>,
+}
+
+#[derive(Debug, PartialEq)]
+struct DefaultWrite {
+    line: usize,
+    lhs: Range<usize>,
+    scope_end: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Site {
+    Function { start: usize, end: usize },
+    Call { line: usize, col: usize },
+}
+
+struct Slot {
+    site: Site,
+    position: usize,
+    name: Range<usize>,
+}
+
+// Record positions while the syntax tree is live. A comma inside an object
+// or string is never a separator here. A spread makes later slots uncertain.
+fn record_slots(list: tree_sitter::Node<'_>, slots: &mut Vec<Slot>) {
+    let Some(owner) = list.parent().filter(|_| !list.has_error()) else {
+        return;
+    };
+    let site = match list.kind() {
+        "formal_parameters" if crate::parse::function_boundary(owner) => Site::Function {
+            start: owner.start_position().row + 1,
+            end: owner.end_position().row + 1,
+        },
+        "arguments" if owner.kind() == "call_expression" => {
+            let Some(name) = owner
+                .child_by_field_name("function")
+                .filter(|n| n.kind() == "identifier")
+            else {
+                return;
+            };
+            let point = name.start_position();
+            Site::Call {
+                line: point.row + 1,
+                col: point.column + 1,
+            }
+        }
+        _ => return,
+    };
+    let before = slots.len();
+    let mut cursor = list.walk();
+    for (position, node) in list
+        .named_children(&mut cursor)
+        .filter(|n| !n.is_extra())
+        .enumerate()
+    {
+        let name = match node.kind() {
+            "identifier" => Some(node),
+            "required_parameter" if node.child_by_field_name("value").is_none() => node
+                .child_by_field_name("pattern")
+                .filter(|p| p.kind() == "identifier"),
+            _ => None,
+        };
+        if let Some(name) = name {
+            slots.push(Slot {
+                site,
+                position,
+                name: name.byte_range(),
+            });
+        } else if matches!(site, Site::Function { .. }) || node.kind() == "spread_element" {
+            slots.truncate(before);
+            return;
+        }
+    }
 }
 
 struct Change {
-    field: String,
+    field: Range<usize>,
     member: bool,
     copy: bool,
     start: usize,
@@ -62,10 +142,8 @@ impl Change {
         ) {
             return None;
         }
-        let lhs = assignment
-            .child_by_field_name("left")?
-            .utf8_text(source.as_bytes())
-            .ok()?;
+        let left = assignment.child_by_field_name("left")?;
+        let lhs = left.utf8_text(source.as_bytes()).ok()?;
         let ident = |c: char| c.is_alphanumeric() || c == '_';
         if lhs.is_empty() || !lhs.chars().all(|c| ident(c) || c == '.') {
             return None;
@@ -104,7 +182,7 @@ impl Change {
             .utf8_text(source.as_bytes())
             .ok()?;
         Some(Self {
-            field: field.to_owned(),
+            field: left.end_byte() - field.len()..left.end_byte(),
             member: lhs.contains('.'),
             copy: lhs != rhs
                 && lhs.contains('.')
@@ -153,7 +231,7 @@ impl Change {
         if self.end > lines.len() {
             return None;
         }
-        if request.names.contains(self.field.as_str()) {
+        if request.names.contains(&request.source[self.field.clone()]) {
             return Some(Support::Name);
         }
         if !self.member {
@@ -248,6 +326,112 @@ impl Layout {
         Ok(rows.next()?.is_none().then_some(target))
     }
 
+    // A helper can use a field whose default is set in its caller. Require a
+    // single matching dotted access, a real short-circuit assignment and a
+    // resolved, later call in the same verified file. This is evidence of a
+    // related default, not a claim about the runtime value of the argument.
+    fn caller_default(
+        &self,
+        index: &CodeIndex<'_>,
+        primary: &ContextExcerpt,
+        lines: &[&str],
+        hash: &str,
+        request: &Request<'_>,
+    ) -> Result<Option<ContextExcerpt>> {
+        if self.defaults.is_empty() || primary.rank != 1 {
+            return Ok(None);
+        }
+        let body = executable(&lines[primary.start - 1..primary.end]);
+        let mut matches = self.defaults.iter().filter(|write| {
+            let n = write.line;
+            let lhs = &request.source[write.lhs.clone()];
+            let Some((_, field)) = lhs.rsplit_once('.') else {
+                return false;
+            };
+            n <= lines.len()
+                && !(primary.start..=primary.end).contains(&n)
+                && lines[n - 1] != "[redacted]"
+                && support(field, request.terms) > 0
+                && body
+                    .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '$')))
+                    .any(|word| word == lhs)
+        });
+        let Some(write) = matches.next() else {
+            return Ok(None);
+        };
+        let n = write.line;
+        if matches.next().is_some() || lines[n - 1].len() > 512 || sensitive(lines[n - 1]) {
+            return Ok(None);
+        }
+        let mut stmt = index.db.prepare_cached(
+            "SELECT s.qualified,s.first_line,s.last_line,c.line,c.col,t.first_line,t.last_line FROM code_file f
+            JOIN code_symbol t ON t.file=f.id JOIN code_call c ON c.target=t.id JOIN code_symbol s ON s.id=c.caller AND s.file=f.id
+            WHERE f.project=?1 AND f.path=?2 AND f.digest=?3 AND t.qualified=?4 AND t.kind='function'
+            AND t.first_line<=?5 AND t.last_line>=?6 AND s.kind='function' AND s.is_test=0
+            AND s.id=(SELECT d.id FROM code_symbol d WHERE d.file=f.id AND d.kind='function'
+              AND ?7 BETWEEN d.first_line AND d.last_line ORDER BY d.last_line-d.first_line,d.id LIMIT 1)
+            AND c.line BETWEEN ?7+1 AND min(s.last_line,?8)
+            AND c.resolution!='heuristic' AND c.forwarded IS NULL AND c.declared IS NULL
+            ORDER BY c.line,c.col LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![
+            index.project,
+            primary.path,
+            hash,
+            primary.name,
+            primary.start as i64,
+            primary.end as i64,
+            n as i64,
+            write.scope_end as i64
+        ])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let name: String = row.get(0)?;
+        let start = row.get::<_, u32>(1)? as usize;
+        let end = row.get::<_, u32>(2)? as usize;
+        let line = row.get::<_, u32>(3)? as usize;
+        let call = Site::Call {
+            line,
+            col: row.get::<_, u32>(4)? as usize,
+        };
+        let function = Site::Function {
+            start: row.get::<_, u32>(5)? as usize,
+            end: row.get::<_, u32>(6)? as usize,
+        };
+        if start == 0 || end > lines.len() || sensitive(&name) || lines[line - 1] == "[redacted]" {
+            return Ok(None);
+        }
+        let Some((receiver, _)) = request.source[write.lhs.clone()].rsplit_once('.') else {
+            return Ok(None);
+        };
+        let matches = |s: &Slot| &request.source[s.name.clone()] == receiver;
+        let mut params = self
+            .slots
+            .iter()
+            .filter(|s| s.site == function && matches(s));
+        let Some(param) = params.next() else {
+            return Ok(None);
+        };
+        if params.next().is_some()
+            || !self
+                .slots
+                .iter()
+                .any(|s| s.site == call && s.position == param.position && matches(s))
+        {
+            return Ok(None);
+        }
+        Ok(Some(ContextExcerpt {
+            rank: primary.rank,
+            path: primary.path.clone(),
+            name,
+            start: n,
+            end: n,
+            snippet: lines[n - 1].into(),
+            omitted_ranges: gaps(start, end, 0, n, n),
+        }))
+    }
+
     // Look up only the smallest enclosing function for an unambiguous
     // write. Never follow a declaration to another file or an inferred call.
     pub(super) fn supplement(
@@ -268,9 +452,10 @@ impl Layout {
         let mut target = None;
         if request.wrapper
             && self.changes.iter().any(|c| {
-                request.names.contains(c.field.as_str())
-                    && search::compound_identifier(&c.field)
-                    && declared(&c.field)
+                let field = &request.source[c.field.clone()];
+                request.names.contains(field)
+                    && search::compound_identifier(field)
+                    && declared(field)
             })
         {
             let Some((id, start, end)) = Self::forwarded(index, primary, hash)? else {
@@ -281,6 +466,9 @@ impl Layout {
         }
         let Some((change, evidence)) = self.strongest(lines, &request, primary.rank == 1, scope)
         else {
+            if target.is_none() {
+                return self.caller_default(index, primary, lines, hash, &request);
+            }
             return Ok(None);
         };
         if change.start <= primary.end && primary.start <= change.end {
@@ -294,12 +482,13 @@ impl Layout {
         if snippet.len() > 512 || sensitive(&snippet) {
             return Ok(None);
         }
-        let declared = declared(&change.field);
-        let compound = search::compound_identifier(&change.field);
+        let field = &request.source[change.field.clone()];
+        let declared = declared(field);
+        let compound = search::compound_identifier(field);
         if evidence == Support::Name
             && change.member
             && !compound
-            && !(declared && change.field.starts_with(char::is_uppercase))
+            && !(declared && field.starts_with(char::is_uppercase))
         {
             return Ok(None);
         }
@@ -345,7 +534,7 @@ impl Layout {
                 "SELECT d.first_line FROM code_symbol s JOIN code_symbol d ON d.file=s.file
                  WHERE s.id=?1 AND d.qualified=?2 AND d.kind='field' AND d.is_test=0 LIMIT 2",
             )?;
-            let mut rows = stmt.query(params![id, format!("{receiver}::{}", change.field)])?;
+            let mut rows = stmt.query(params![id, format!("{receiver}::{field}")])?;
             let Some(row) = rows.next()? else {
                 return Ok(None);
             };
@@ -384,8 +573,7 @@ impl Layout {
             let text =
                 search::context_concepts::code_terms(&format!("{name} {}", executable(body)));
             if !search::query_terms(&text).any(|t| {
-                stem(t) != stem(&change.field)
-                    && request.terms.iter().any(|word| stem(t) == stem(word))
+                stem(t) != stem(field) && request.terms.iter().any(|word| stem(t) == stem(word))
             }) {
                 return Ok(None);
             }
@@ -402,36 +590,103 @@ impl Layout {
     }
 }
 
+// Cache coordinates only. Grammar, full contents and the displayed line count
+// must agree. An edit cannot reuse the old cuts, even at the same path.
+type Key = (tree_sitter::Language, blake3::Hash, usize);
+#[derive(Default)]
+struct LayoutCache {
+    entries: VecDeque<(Key, Arc<Layout>)>,
+    bytes: usize,
+}
+
+impl Layout {
+    fn bytes(&self) -> usize {
+        self.cuts.capacity() * size_of::<usize>()
+            + self.changes.capacity() * size_of::<Change>()
+            + self.defaults.capacity() * size_of::<DefaultWrite>()
+            + self.slots.capacity() * size_of::<Slot>()
+    }
+}
+
+pub(super) fn syntax_layout(path: &str, source: &str, lines: usize) -> Arc<Layout> {
+    static CACHE: LazyLock<Mutex<LayoutCache>> = LazyLock::new(Mutex::default);
+    const MAX_BYTES: usize = 4 * 1024 * 1024;
+    let Some(lang) = crate::parse::grammar(Path::new(path)) else {
+        return Arc::default();
+    };
+    let key = (lang, blake3::hash(source.as_bytes()), lines);
+    if let Ok(cache) = CACHE.lock()
+        && let Some((_, layout)) = cache.entries.iter().rev().find(|(k, _)| k == &key)
+    {
+        return layout.clone();
+    }
+    let layout = Arc::new(parse(&key.0, source, lines));
+    let size = layout.bytes();
+    if size > 0
+        && size <= MAX_BYTES
+        && let Ok(mut cache) = CACHE.lock()
+        && !cache.entries.iter().any(|(k, _)| k == &key)
+    {
+        while cache.entries.len() >= 256 || cache.bytes + size > MAX_BYTES {
+            let (_, old) = cache.entries.pop_front().unwrap();
+            cache.bytes -= old.bytes();
+        }
+        cache.bytes += size;
+        cache.entries.push_back((key, layout.clone()));
+    }
+    layout
+}
+
 // Count named syntax nodes split at each line boundary. The prefix sum
 // makes comparisons independent of nesting depth and language keywords.
-pub(super) fn syntax_layout(path: &str, source: &str, lines: usize) -> Layout {
+fn parse(lang: &tree_sitter::Language, source: &str, lines: usize) -> Layout {
     let mut layout = Layout::default();
     let mut parser = tree_sitter::Parser::new();
-    let Some(lang) = crate::parse::grammar(Path::new(path)) else {
-        return layout;
-    };
-    if parser.set_language(&lang).is_err() {
+    if parser.set_language(lang).is_err() {
         return layout;
     }
     let Some(tree) = parser.parse(source, None) else {
         return layout;
     };
     let mut delta = vec![0isize; lines + 2];
+    let check_slots = source.contains("??=") || source.contains("||=");
     let mut cursor = tree.walk();
     loop {
         let node = cursor.node();
         let start = node.start_position().row;
         let end = node.end_position().row;
+        if check_slots && matches!(node.kind(), "arguments" | "formal_parameters") {
+            record_slots(node, &mut layout.slots);
+        }
         if matches!(node.kind(), "if_statement" | "if_expression")
             && let Some(change) = Change::read(node, source)
         {
             layout.changes.push(change);
         }
+        if start == end
+            && node.kind() == "expression_statement"
+            && !node.has_error()
+            && let Some(expr) = node.named_child(0)
+            && expr.kind() == "augmented_assignment_expression"
+            && expr
+                .child_by_field_name("operator")
+                .is_some_and(|op| matches!(op.kind(), "??=" | "||="))
+            && let Some(left) = expr.child_by_field_name("left")
+            && left.kind() == "member_expression"
+            && let Some(owner) = std::iter::successors(node.parent(), |n| n.parent())
+                .find(|n| crate::parse::function_boundary(*n))
+        {
+            layout.defaults.push(DefaultWrite {
+                line: start + 1,
+                lhs: left.byte_range(),
+                scope_end: owner.end_position().row + 1,
+            });
+        }
         if node.is_named() && start < end && end <= lines {
             delta[start + 1] += 1;
             delta[end + 1] -= 1;
         }
-        if start < end && cursor.goto_first_child() {
+        if (start < end || check_slots) && cursor.goto_first_child() {
             continue;
         }
         while !cursor.goto_next_sibling() {
@@ -453,6 +708,23 @@ pub(super) fn syntax_layout(path: &str, source: &str, lines: usize) -> Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn syntax_coordinates_are_bound_to_source_and_grammar() {
+        let src = "function send(o) {\n  o.size ??= 14;\n  o.mode ||= 1;\n  o.extra += 3;\n  // o.path ??= 4;\n}";
+        let layout = syntax_layout("x.js", src, 6);
+        let fields = layout
+            .defaults
+            .iter()
+            .map(|write| (write.line, &src[write.lhs.clone()]))
+            .collect::<Vec<_>>();
+        assert_eq!(fields, [(2, "o.size"), (3, "o.mode")]);
+        let changed = src.replace("??=", " +=");
+        assert_eq!(syntax_layout("x.js", &changed, 6).defaults.len(), 1);
+        assert!(syntax_layout("x.rs", src, 6).defaults.is_empty());
+        assert_eq!(syntax_layout("y.js", src, 6).defaults, layout.defaults);
+        assert_eq!(syntax_layout("y.js", src, 7).cuts.len(), 9);
+    }
 
     #[test]
     fn guard_reads_the_same_receiver_and_field_as_the_write() {
@@ -477,7 +749,7 @@ mod tests {
             let layout = syntax_layout(file, code, code.lines().count());
             assert_eq!(layout.changes.len(), 1, "{file}");
             let change = &layout.changes[0];
-            assert_eq!(change.field, "depth");
+            assert_eq!(&code[change.field.clone()], "depth");
             assert!(change.member && !change.copy);
             assert_eq!(
                 change.start,
@@ -532,6 +804,7 @@ mod tests {
         let lines: Vec<_> = src.lines().collect();
         let layout = syntax_layout("queue.js", src, lines.len());
         let request = Request {
+            source: src,
             names: &HashSet::from(["jobCount"]),
             terms: &HashSet::from(["worker", "workers"]),
             definitions: &[],
@@ -567,6 +840,7 @@ mod tests {
             let lines: Vec<_> = src.lines().collect();
             let layout = syntax_layout("task.js", &src, lines.len());
             let r = Request {
+                source: &src,
                 names: &HashSet::new(),
                 terms: &HashSet::from(["inherit", "settings"]),
                 definitions: &[],

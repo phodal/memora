@@ -240,6 +240,18 @@ impl Analysis {
                         Intent::CALLERS
                     }
                 }
+                // In a Han verb-object question the interrogative after the
+                // call verb asks for its target, not for incoming callers.
+                "call"
+                    if part.chars().all(super::han)
+                        && !passive
+                        && result.question.is_none()
+                        && ["哪", "什么"]
+                            .iter()
+                            .any(|word| text[end..].trim_start().starts_with(word)) =>
+                {
+                    Intent::IMPLEMENTATION
+                }
                 "call" => {
                     call |= !negated;
                     Intent::GENERAL
@@ -720,6 +732,21 @@ fn project_with_names(task: &str, mut name: impl FnMut(usize, &str)) -> Projecti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn han_call_questions_distinguish_the_object_from_the_subject() {
+        for q in ["结束时调用哪个函数？", "刷新之前调用 什么方法？"] {
+            assert_eq!(Intent::detect(q), Intent::IMPLEMENTATION, "{q}");
+        }
+        for q in [
+            "谁调用提交函数？",
+            "哪些模块调用提交函数？",
+            "谁调用哪个方法？",
+        ] {
+            assert_eq!(Intent::detect(q), Intent::CALLERS, "{q}");
+        }
+        assert!(!Intent::detect("不要调用哪个方法？").has(Intent::IMPLEMENTATION));
+    }
 
     #[test]
     fn explicit_test_scope_keeps_test_anchor_before_a_question() {

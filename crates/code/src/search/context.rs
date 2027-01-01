@@ -2,6 +2,7 @@
 use super::{CodeIndex, digest, read};
 use anyhow::Result;
 mod layout;
+mod links;
 use layout::syntax_layout;
 use memora_storage::sensitive;
 use rusqlite::params;
@@ -141,6 +142,19 @@ impl CodeIndex<'_> {
         let mut windows = Vec::new();
         let mut definitions = Vec::new();
         let mut branch = None;
+        let mut snapshots = Vec::new();
+        let follow = !expand
+            && !results.semantic
+            && !results.literal_only
+            && parsed.rejected.is_empty()
+            && !parsed
+                .source
+                .files
+                .iter()
+                .any(|(path, direct)| *direct && results.checked.contains_key(path))
+            && !parsed.quoted_call
+            && !super::literal::identifier(query.trim())
+            && terms.len() >= 3;
         let mut min_block_cost = usize::MAX;
         if !results.hits.iter().any(|h| {
             crate::navigation::test_file(&h.location.path)
@@ -303,7 +317,23 @@ impl CodeIndex<'_> {
             let Some(src) = source.as_deref().filter(|_| !results.literal_only) else {
                 continue;
             };
+            // A fully displayed file can still call a helper outside the
+            // displayed range of another file. Keep it as a call origin.
+            let hash = results.checked[&path].as_deref().unwrap();
+            let mut capture = |display: Option<String>| {
+                if follow
+                    && src.len() <= 512 * 1024
+                    && let Some(source) = display
+                {
+                    snapshots.push(links::Snapshot {
+                        rank: index + 1,
+                        hash: hash.to_owned(),
+                        source,
+                    });
+                }
+            };
             if covered.start() == &1 && *covered.end() >= lines.len() {
+                capture(display_source);
                 continue;
             }
             // The statement planner would reread and parse the selected
@@ -358,7 +388,6 @@ impl CodeIndex<'_> {
                  JOIN code_file f ON f.id=s.file WHERE f.project=? AND f.path=? AND f.digest=?
                  ORDER BY s.first_line,s.id",
             )?;
-            let hash = digest(src);
             let mut rows = stmt.query(params![self.project, path, hash])?;
             while let Some(row) = rows.next()? {
                 let name: String = row.get(0)?;
@@ -416,6 +445,7 @@ impl CodeIndex<'_> {
             {
                 let primary = out.targets.last().unwrap();
                 let request = layout::Request {
+                    source: src,
                     names: &names,
                     terms: focused.as_ref().unwrap_or(&terms),
                     definitions: &definitions,
@@ -424,8 +454,9 @@ impl CodeIndex<'_> {
                         && loc.end == primary.end
                         && primary.end - primary.start <= 5,
                 };
-                branch = layout.supplement(self, primary, &lines, &hash, request)?;
+                branch = layout.supplement(self, primary, &lines, hash, request)?;
             }
+            capture(display_source);
         }
         // Primary files get their share first. Charge only complete lines
         // from the remaining budget for explicitly named definitions.
@@ -524,6 +555,14 @@ impl CodeIndex<'_> {
                 out.related_definitions.pop();
             }
         }
+        links::append(
+            self,
+            &mut out,
+            &snapshots,
+            &names,
+            focused.as_ref().unwrap_or(&terms),
+            &mut remaining,
+        )?;
         if let Some(mut evidence) = evidence {
             if remaining >= min_block_cost && primary > 0 {
                 results.hits = std::mem::take(&mut evidence.symbols);
@@ -577,9 +616,12 @@ fn focused_window(
     let cut = |i: usize| cuts.get(offset + i).copied().unwrap_or_default();
     for (i, line) in lines.iter().enumerate() {
         let normalized = super::terms(line);
-        let words: HashSet<_> = super::query_terms(&normalized)
-            .filter_map(|word| terms.get(word).copied())
-            .collect();
+        let mut words = Vec::new();
+        for word in super::query_terms(&normalized).filter_map(|w| terms.get(w).copied()) {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
         for &w in &words {
             *counts.entry(w).or_insert(0usize) += 1;
         }
@@ -702,14 +744,14 @@ mod tests {
     #[test]
     fn syntax_boundaries_favor_a_complete_block() {
         let src = "fn first() {\n    work();\n}\nfn second() {\n    work();\n}";
-        let cuts = syntax_layout("src.rs", src, 6).cuts;
+        let cuts = &syntax_layout("src.rs", src, 6).cuts;
         assert!(cuts[1] > cuts[3]);
         let lines: Vec<_> = src.lines().collect();
         let window = best_window(
             &lines,
             &HashSet::from(["work"]),
             lines[..3].join("\n").len(),
-            &cuts,
+            cuts,
             0,
         )
         .unwrap();
@@ -720,15 +762,15 @@ mod tests {
     fn skip_unmatched_prefix_when_it_splits_a_neighboring_function() {
         let src = "fn previous() {\n    other();\n}\nfn target() {\n    alpha(omega);\n}";
         let lines: Vec<_> = src.lines().collect();
-        let cuts = syntax_layout("lib.rs", src, lines.len()).cuts;
+        let cuts = &syntax_layout("lib.rs", src, lines.len()).cuts;
         let words = HashSet::from(["other", "alpha", "omega"]);
         let budget = lines[2..].join("\n").len();
         assert_eq!(
-            best_window(&lines, &words, budget, &cuts, 0),
+            best_window(&lines, &words, budget, cuts, 0),
             Some((3, 6, (2, 2)))
         );
         assert_eq!(
-            best_window(&lines[1..], &words, budget, &cuts, 1),
+            best_window(&lines[1..], &words, budget, cuts, 1),
             Some((2, 5, (2, 2)))
         );
     }

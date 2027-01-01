@@ -49,6 +49,14 @@ impl CodeIndex<'_> {
             !branch.literal_only && branch.project == self.project,
             "index unavailable"
         );
+        // Validate a whole expansion against this request's Git visibility in
+        // one batch. The per-file digest checks below still run independently.
+        verified.allowed.prime(
+            branch
+                .checked
+                .iter()
+                .filter_map(|(path, hash)| hash.as_ref().map(|_| path.as_str())),
+        )?;
         for (path, hash) in &branch.checked {
             if let Some(hash) = hash {
                 ensure!(
